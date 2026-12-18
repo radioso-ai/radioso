@@ -1,5 +1,5 @@
-import { workspaceSetupSteps, type WorkspaceSetupStep } from "../../../db/repositories/workspaceSetupStateRepository.js";
-import { buildCopilotSetupStepLink, isLinkedCopilotSetupStep } from "../dashboardLinks.js";
+import { deriveSetupGuidance, type SetupGuidance } from "../../onboarding/public.js";
+import { buildCopilotSetupOutcomeLink, copilotActionableSetupOutcomes } from "../dashboardLinks.js";
 import {
   workspaceSetupStatePermissions,
   type CopilotWorkspaceSetupStatePort,
@@ -7,51 +7,16 @@ import {
 } from "../tools/workspaceSetupState.js";
 import type { CopilotContextBlock, CopilotContextContributor, CopilotContextScope } from "./contributor.js";
 
-type WorkspaceSetupStepStatus = "done" | "skipped" | "todo";
+/** What Ray needs to know about setup, derived from the five outcomes and nothing else. */
+export type WorkspaceSetupGuidance = SetupGuidance;
 
-/**
- * What Ray needs to know about onboarding, derived from the server-owned setup state and nothing
- * else. `phase` is `setup` while an operator can still complete a step from the dashboard and has
- * not dismissed setup; once it is `open`, Ray's suggestions move to the open-ended tail.
- */
-export interface WorkspaceSetupGuidance {
-  readonly phase: "setup" | "open";
-  /** The only thing that licenses Ray to talk about what visitors asked or how the agent answered. */
-  readonly firstConversationHappened: boolean;
-  readonly steps: ReadonlyArray<{ readonly step: WorkspaceSetupStep; readonly status: WorkspaceSetupStepStatus }>;
-  /** Incomplete steps with a dashboard surface that completes them, in flow order. */
-  readonly nextSteps: ReadonlyArray<WorkspaceSetupStep>;
-}
-
-const NEXT_STEP_LIMIT = 3;
-
-const stepOutcomeExists = (summary: CopilotWorkspaceSetupSignals, step: WorkspaceSetupStep): boolean => {
-  switch (step) {
-    case "purpose": return summary.setup.purpose !== null && summary.setup.purpose.trim().length > 0;
-    case "documents": return summary.hasReadyDocuments;
-    case "conversation": return summary.hasCompletedChat;
-    case "directives_or_routines": return summary.setup.hasDirectivesOrRoutines;
-    // A destination that has never received a delivery has not been proven; the step is the receipt.
-    case "notify_destination": return summary.setup.hasNotifyDeliveryConfirmed;
-    case "credential": return summary.setup.hasCredential;
-  }
-};
-
-export const deriveWorkspaceSetupGuidance = (summary: CopilotWorkspaceSetupSignals): WorkspaceSetupGuidance => {
-  const steps = workspaceSetupSteps.map((step) => ({
-    step,
-    // An outcome outranks a skip: a step the operator skipped and later completed is done.
-    status: stepOutcomeExists(summary, step) ? "done" as const : summary.setup.skippedSteps.includes(step) ? "skipped" as const : "todo" as const,
-  }));
-  const completable = steps.filter((entry) => entry.status === "todo" && isLinkedCopilotSetupStep(entry.step)).map((entry) => entry.step);
-  const phase = !summary.setup.dismissed && completable.length > 0 ? "setup" : "open";
-  return {
-    phase,
-    firstConversationHappened: summary.hasCompletedChat,
-    steps,
-    nextSteps: phase === "setup" ? completable.slice(0, NEXT_STEP_LIMIT) : [],
-  };
-};
+export const deriveWorkspaceSetupGuidance = (summary: CopilotWorkspaceSetupSignals): WorkspaceSetupGuidance =>
+  deriveSetupGuidance(summary.setup, {
+    dismissed: summary.setup.dismissed,
+    skippedOutcomes: summary.setup.skippedOutcomes,
+    actionable: copilotActionableSetupOutcomes,
+    conversationsExist: summary.hasProductionConversation,
+  });
 
 /** What the empty state asks of the setup context; a narrower port than the contributor it is. */
 export interface CopilotSetupGuidancePort {
@@ -61,7 +26,7 @@ export interface CopilotSetupGuidancePort {
 
 const WORKSPACE_SETUP_CONTEXT_ID = "workspace_setup";
 
-/** The block Ray reads: the guidance plus, for each next step, where the operator completes it. */
+/** The block Ray reads: the guidance plus, for each next outcome, where the operator completes it. */
 export const workspaceSetupContextBlock = (guidance: WorkspaceSetupGuidance, workspaceKey: string): CopilotContextBlock | null => {
   // Once setup is over and a conversation has happened there is nothing left for Ray to steer.
   if (guidance.phase === "open" && guidance.firstConversationHappened) return null;
@@ -70,8 +35,8 @@ export const workspaceSetupContextBlock = (guidance: WorkspaceSetupGuidance, wor
     data: {
       phase: guidance.phase,
       firstConversationHappened: guidance.firstConversationHappened,
-      steps: guidance.steps,
-      nextSteps: guidance.nextSteps.map((step) => ({ step, dashboardUrl: buildCopilotSetupStepLink(workspaceKey, step) })),
+      outcomes: guidance.outcomes,
+      nextOutcomes: guidance.nextOutcomes.map((outcome) => ({ outcome, dashboardUrl: buildCopilotSetupOutcomeLink(workspaceKey, outcome) })),
     },
   };
 };

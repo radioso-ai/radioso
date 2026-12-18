@@ -57,7 +57,7 @@ export interface CopilotAvailability {
  * server could not say, which reads as no.
  */
 export type CopilotEmptySuggestion =
-  | { kind: 'setup_step'; step: string; text: string; href: string }
+  | { kind: 'setup_outcome'; outcome: string; text: string; href: string }
   | { kind: 'prompt'; intent: string; text: string }
 
 export interface CopilotEmptyState {

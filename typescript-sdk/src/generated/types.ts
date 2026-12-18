@@ -4931,7 +4931,7 @@ export interface paths {
         };
         /**
          * Read the greeting and suggestions Ray's empty panel shows
-         * @description Dashboard session only; bearer API tokens are rejected. The structure comes from the workspace setup state: while setup is open, each suggestion names a next incomplete step with the dashboard path that completes it; once setup is complete or dismissed, suggestions are open-ended requests to send Ray. The model writes only the words, in the requested locale. `greeting` is null when there is no copy to show.
+         * @description Dashboard session only; bearer API tokens are rejected. The structure comes from the workspace setup state: while setup is open, each suggestion names a next open setup outcome with the dashboard path that completes it; once setup is complete or dismissed, suggestions are open-ended requests to send Ray. The model writes only the words, in the requested locale. `greeting` is null when there is no copy to show.
          */
         get: operations["getCopilotEmptyState"];
         put?: never;
@@ -5930,20 +5930,73 @@ export interface components {
         WorkspaceListResponse: {
             workspaces: components["schemas"]["Workspace"][];
         };
+        SetupOutcome: {
+            /**
+             * @description job_description_signed, material_read, hand_off_tested, live, or first_conversation.
+             * @enum {string}
+             */
+            id: "job_description_signed" | "material_read" | "hand_off_tested" | "live" | "first_conversation";
+            /** @enum {string} */
+            state: "todo" | "in_progress" | "done";
+            /** @description A typed description of what the outcome looks like now; null when the state says it all. */
+            detail: {
+                /** @enum {string} */
+                kind: "drafting" | "reading" | "processing_file" | "nothing_readable" | "no_hand_off" | "destination_only" | "notice_sent" | "mail_not_sent" | "notice_refused" | "no_public_door" | "unconfirmed" | "by_operator" | "by_visitor";
+                /** @description With kind reading: pages read so far. */
+                pagesReady?: number;
+                /** @description With kind reading: pages found so far. */
+                pagesKnown?: number;
+                /**
+                 * Format: uuid
+                 * @description With kind processing_file: the document still being read.
+                 */
+                documentId?: string;
+            } | null;
+        };
         WorkspaceSetupState: {
             purpose: string | null;
             dismissed: boolean;
+            /**
+             * @deprecated
+             * @description Deprecated: computed from the setup outcomes. Read skippedOutcomes.
+             */
             skippedSteps: ("purpose" | "documents" | "conversation" | "directives_or_routines" | "notify_destination" | "credential")[];
+            /** @description Outcomes the operator chose to skip. An outcome that is done is never offered, skipped or not. */
+            skippedOutcomes: ("job_description_signed" | "material_read" | "hand_off_tested" | "live" | "first_conversation")[];
+            /** @description True while onboarding.state is eligible or open. */
             shouldShowFirstRun: boolean;
             hasDirectivesOrRoutines: boolean;
+            /**
+             * @deprecated
+             * @description Deprecated: computed from the setup outcomes. True when the hand_off_tested outcome has a destination, the workspace owner included.
+             */
             hasNotifyDestination: boolean;
+            /**
+             * @deprecated
+             * @description Deprecated: computed from the setup outcomes. True when the latest hand-off notice was sent.
+             */
             hasNotifyDeliveryConfirmed: boolean;
             hasCredential: boolean;
+            /**
+             * Format: uuid
+             * @description The agent the outcomes describe: the agent of the workspace's open onboarding brief, else its default agent.
+             */
+            agentId: string | null;
+            /** @description The five setup outcomes in flow order. */
+            outcomes: components["schemas"]["SetupOutcome"][];
+            /** @description eligible: a workspace nothing has happened in. open: an onboarding brief is in progress. done: its first conversation was confirmed. ineligible: dismissed, already live, or already talked to. */
+            onboarding: {
+                /** @enum {string} */
+                state: "eligible" | "open" | "done" | "ineligible";
+                /** Format: uuid */
+                briefId: string | null;
+            };
         };
         UpdateWorkspaceSetupStateRequest: {
             purpose?: string | null;
             dismissed?: boolean;
             skippedSteps?: ("purpose" | "documents" | "conversation" | "directives_or_routines" | "notify_destination" | "credential")[];
+            skippedOutcomes?: ("job_description_signed" | "material_read" | "hand_off_tested" | "live" | "first_conversation")[];
         };
         WorkspaceSummaryResponse: {
             documentCount: number;
@@ -5955,6 +6008,7 @@ export interface components {
             hasDocuments: boolean;
             hasPendingDocuments: boolean;
             hasReadyDocuments: boolean;
+            /** @description True when a production conversation on the hosted link or the website embed got a reply from the agent. Test Chat, Ray's probe turns, API channels and a teammate's replies do not count. */
             hasCompletedChat: boolean;
             sampleDocumentsImported: boolean;
             websiteCrawlerEnabled: boolean;
@@ -34679,11 +34733,11 @@ export interface operations {
                         greeting: string | null;
                         suggestions: ({
                             /** @enum {string} */
-                            kind: "setup_step";
+                            kind: "setup_outcome";
                             /** @enum {string} */
-                            step: "purpose" | "documents" | "conversation" | "directives_or_routines" | "notify_destination" | "credential";
+                            outcome: "job_description_signed" | "material_read" | "hand_off_tested" | "live" | "first_conversation";
                             text: string;
-                            /** @description The dashboard path that completes the step. */
+                            /** @description The dashboard path that completes the outcome. */
                             href: string;
                         } | {
                             /** @enum {string} */

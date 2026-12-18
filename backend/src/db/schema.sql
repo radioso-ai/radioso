@@ -2565,6 +2565,24 @@ CREATE TABLE public.copilot_conversations (
 
 
 --
+-- Name: copilot_message_cards; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.copilot_message_cards (
+    id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    conversation_id uuid NOT NULL,
+    message_id uuid,
+    card_type text NOT NULL,
+    card_ref jsonb DEFAULT '{}'::jsonb NOT NULL,
+    answered_at timestamp with time zone,
+    answer_message_id uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT copilot_message_cards_card_type_check CHECK ((card_type ~ '^[a-z][a-z0-9_]{0,62}$'::text))
+);
+
+
+--
 -- Name: copilot_messages; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3575,6 +3593,71 @@ CREATE TABLE public.notification_recipient_confirmations (
     CONSTRAINT notification_recipient_confirmations_check CHECK (((state = 'grandfathered'::text) = (grandfathered_until IS NOT NULL))),
     CONSTRAINT notification_recipient_confirmations_normalized_email_check CHECK (((normalized_email = lower(btrim(normalized_email))) AND (normalized_email <> ''::text))),
     CONSTRAINT notification_recipient_confirmations_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'confirmed'::text, 'grandfathered'::text, 'revoked'::text])))
+);
+
+
+--
+-- Name: onboarding_brief_slots; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.onboarding_brief_slots (
+    brief_id uuid NOT NULL,
+    slot_key text NOT NULL,
+    value jsonb NOT NULL,
+    origin text NOT NULL,
+    status text NOT NULL,
+    source_ref jsonb,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT onboarding_brief_slots_origin_check CHECK ((origin = ANY (ARRAY['source'::text, 'operator'::text, 'operator_choice'::text, 'operator_kept'::text, 'assumed'::text, 'generated'::text, 'fixed'::text]))),
+    CONSTRAINT onboarding_brief_slots_slot_key_check CHECK ((slot_key ~ '^[a-z][a-z0-9_]{0,62}$'::text)),
+    CONSTRAINT onboarding_brief_slots_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'proposed'::text, 'settled'::text, 'skipped'::text, 'declined'::text])))
+);
+
+
+--
+-- Name: onboarding_brief_sources; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.onboarding_brief_sources (
+    id uuid NOT NULL,
+    brief_id uuid NOT NULL,
+    kind text NOT NULL,
+    document_source_id uuid,
+    document_id uuid,
+    crawl_job_id uuid,
+    submitted_at timestamp with time zone DEFAULT now() NOT NULL,
+    before_first_question boolean DEFAULT false NOT NULL,
+    CONSTRAINT onboarding_brief_sources_kind_check CHECK ((kind = ANY (ARRAY['website'::text, 'file'::text, 'text'::text, 'tell_myself'::text])))
+);
+
+
+--
+-- Name: onboarding_briefs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.onboarding_briefs (
+    id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    agent_id uuid NOT NULL,
+    operator_user_id uuid NOT NULL,
+    copilot_conversation_id uuid,
+    version integer DEFAULT 1 NOT NULL,
+    operator_language text,
+    agent_language text,
+    signed_at timestamp with time zone,
+    signed_by_user_id uuid,
+    signed_version integer,
+    signed_proposal_id uuid,
+    setup_completed_at timestamp with time zone,
+    first_conversation_id uuid,
+    first_conversation_by text,
+    first_conversation_answered_at timestamp with time zone,
+    observed jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT onboarding_briefs_agent_language_check CHECK ((char_length(agent_language) <= 35)),
+    CONSTRAINT onboarding_briefs_first_conversation_by_check CHECK ((first_conversation_by = ANY (ARRAY['operator'::text, 'visitor'::text]))),
+    CONSTRAINT onboarding_briefs_operator_language_check CHECK ((char_length(operator_language) <= 35))
 );
 
 
@@ -6354,6 +6437,14 @@ ALTER TABLE ONLY public.copilot_conversations
 
 
 --
+-- Name: copilot_message_cards copilot_message_cards_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.copilot_message_cards
+    ADD CONSTRAINT copilot_message_cards_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: copilot_messages copilot_messages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6727,6 +6818,46 @@ ALTER TABLE ONLY public.notification_recipient_confirmation_daily_usage
 
 ALTER TABLE ONLY public.notification_recipient_confirmations
     ADD CONSTRAINT notification_recipient_confirmations_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: onboarding_brief_slots onboarding_brief_slots_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.onboarding_brief_slots
+    ADD CONSTRAINT onboarding_brief_slots_pkey PRIMARY KEY (brief_id, slot_key);
+
+
+--
+-- Name: onboarding_brief_sources onboarding_brief_sources_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.onboarding_brief_sources
+    ADD CONSTRAINT onboarding_brief_sources_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: onboarding_briefs onboarding_briefs_agent_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.onboarding_briefs
+    ADD CONSTRAINT onboarding_briefs_agent_id_key UNIQUE (agent_id);
+
+
+--
+-- Name: onboarding_briefs onboarding_briefs_copilot_conversation_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.onboarding_briefs
+    ADD CONSTRAINT onboarding_briefs_copilot_conversation_id_key UNIQUE (copilot_conversation_id);
+
+
+--
+-- Name: onboarding_briefs onboarding_briefs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.onboarding_briefs
+    ADD CONSTRAINT onboarding_briefs_pkey PRIMARY KEY (id);
 
 
 --
@@ -8539,6 +8670,27 @@ CREATE INDEX copilot_conversations_updated_at_idx ON public.copilot_conversation
 
 
 --
+-- Name: copilot_message_cards_answer_message_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX copilot_message_cards_answer_message_idx ON public.copilot_message_cards USING btree (answer_message_id) WHERE (answer_message_id IS NOT NULL);
+
+
+--
+-- Name: copilot_message_cards_conversation_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX copilot_message_cards_conversation_idx ON public.copilot_message_cards USING btree (conversation_id, created_at);
+
+
+--
+-- Name: copilot_message_cards_message_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX copilot_message_cards_message_idx ON public.copilot_message_cards USING btree (message_id) WHERE (message_id IS NOT NULL);
+
+
+--
 -- Name: copilot_messages_conversation_created_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -10041,6 +10193,48 @@ CREATE INDEX notification_delivery_outcomes_workspace_day_idx ON public.notifica
 --
 
 CREATE INDEX notification_recipient_confirmations_workspace_idx ON public.notification_recipient_confirmations USING btree (workspace_id, state);
+
+
+--
+-- Name: onboarding_brief_sources_brief_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX onboarding_brief_sources_brief_idx ON public.onboarding_brief_sources USING btree (brief_id);
+
+
+--
+-- Name: onboarding_brief_sources_crawl_job_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX onboarding_brief_sources_crawl_job_idx ON public.onboarding_brief_sources USING btree (crawl_job_id) WHERE (crawl_job_id IS NOT NULL);
+
+
+--
+-- Name: onboarding_brief_sources_document_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX onboarding_brief_sources_document_idx ON public.onboarding_brief_sources USING btree (document_id) WHERE (document_id IS NOT NULL);
+
+
+--
+-- Name: onboarding_brief_sources_document_source_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX onboarding_brief_sources_document_source_idx ON public.onboarding_brief_sources USING btree (document_source_id) WHERE (document_source_id IS NOT NULL);
+
+
+--
+-- Name: onboarding_briefs_first_conversation_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX onboarding_briefs_first_conversation_idx ON public.onboarding_briefs USING btree (first_conversation_id) WHERE (first_conversation_id IS NOT NULL);
+
+
+--
+-- Name: onboarding_briefs_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX onboarding_briefs_open_idx ON public.onboarding_briefs USING btree (workspace_id) WHERE (setup_completed_at IS NULL);
 
 
 --
@@ -12603,6 +12797,38 @@ ALTER TABLE ONLY public.copilot_conversations
 
 
 --
+-- Name: copilot_message_cards copilot_message_cards_answer_message_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.copilot_message_cards
+    ADD CONSTRAINT copilot_message_cards_answer_message_id_fkey FOREIGN KEY (answer_message_id) REFERENCES public.copilot_messages(id) ON DELETE SET NULL;
+
+
+--
+-- Name: copilot_message_cards copilot_message_cards_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.copilot_message_cards
+    ADD CONSTRAINT copilot_message_cards_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES public.copilot_conversations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: copilot_message_cards copilot_message_cards_message_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.copilot_message_cards
+    ADD CONSTRAINT copilot_message_cards_message_id_fkey FOREIGN KEY (message_id) REFERENCES public.copilot_messages(id) ON DELETE CASCADE;
+
+
+--
+-- Name: copilot_message_cards copilot_message_cards_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.copilot_message_cards
+    ADD CONSTRAINT copilot_message_cards_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
 -- Name: copilot_messages copilot_messages_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -13312,6 +13538,78 @@ ALTER TABLE ONLY public.notification_recipient_confirmation_daily_usage
 
 ALTER TABLE ONLY public.notification_recipient_confirmations
     ADD CONSTRAINT notification_recipient_confirmations_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: onboarding_brief_slots onboarding_brief_slots_brief_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.onboarding_brief_slots
+    ADD CONSTRAINT onboarding_brief_slots_brief_id_fkey FOREIGN KEY (brief_id) REFERENCES public.onboarding_briefs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: onboarding_brief_sources onboarding_brief_sources_brief_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.onboarding_brief_sources
+    ADD CONSTRAINT onboarding_brief_sources_brief_id_fkey FOREIGN KEY (brief_id) REFERENCES public.onboarding_briefs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: onboarding_brief_sources onboarding_brief_sources_crawl_job_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.onboarding_brief_sources
+    ADD CONSTRAINT onboarding_brief_sources_crawl_job_id_fkey FOREIGN KEY (crawl_job_id) REFERENCES public.website_crawl_jobs(id) ON DELETE SET NULL;
+
+
+--
+-- Name: onboarding_brief_sources onboarding_brief_sources_document_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.onboarding_brief_sources
+    ADD CONSTRAINT onboarding_brief_sources_document_id_fkey FOREIGN KEY (document_id) REFERENCES public.documents(id) ON DELETE SET NULL;
+
+
+--
+-- Name: onboarding_brief_sources onboarding_brief_sources_document_source_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.onboarding_brief_sources
+    ADD CONSTRAINT onboarding_brief_sources_document_source_id_fkey FOREIGN KEY (document_source_id) REFERENCES public.document_sources(id) ON DELETE SET NULL;
+
+
+--
+-- Name: onboarding_briefs onboarding_briefs_agent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.onboarding_briefs
+    ADD CONSTRAINT onboarding_briefs_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES public.agents(id) ON DELETE CASCADE;
+
+
+--
+-- Name: onboarding_briefs onboarding_briefs_copilot_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.onboarding_briefs
+    ADD CONSTRAINT onboarding_briefs_copilot_conversation_id_fkey FOREIGN KEY (copilot_conversation_id) REFERENCES public.copilot_conversations(id) ON DELETE SET NULL;
+
+
+--
+-- Name: onboarding_briefs onboarding_briefs_first_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.onboarding_briefs
+    ADD CONSTRAINT onboarding_briefs_first_conversation_id_fkey FOREIGN KEY (first_conversation_id) REFERENCES public.conversations(id) ON DELETE SET NULL;
+
+
+--
+-- Name: onboarding_briefs onboarding_briefs_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.onboarding_briefs
+    ADD CONSTRAINT onboarding_briefs_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
 
 --

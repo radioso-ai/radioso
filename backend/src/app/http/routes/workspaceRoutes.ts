@@ -8,6 +8,7 @@ import { requireWorkspaceSession, type WorkspaceSessionDependencies } from "../m
 import { requireAccountPermission, requireWorkspacePermission } from "../middleware/requirePermission.js";
 import { validateBody } from "../middleware/validate.js";
 import { workspaceSetupSteps } from "../../../db/repositories/workspaceSetupStateRepository.js";
+import { setupOutcomeIds } from "../../../modules/onboarding/contracts/setupOutcomes.js";
 
 export const createWorkspaceSchema = z.object({
   name: z.string().min(1).max(100),
@@ -29,6 +30,7 @@ export const updateWorkspaceSetupStateSchema = z.object({
   purpose: z.string().trim().min(1).max(2_000).nullable().optional(),
   dismissed: z.boolean().optional(),
   skippedSteps: z.array(z.enum(workspaceSetupSteps)).max(workspaceSetupSteps.length).optional(),
+  skippedOutcomes: z.array(z.enum(setupOutcomeIds)).max(setupOutcomeIds.length).optional(),
 }).strict().refine((input) => Object.keys(input).length > 0, { message: "At least one setup state field is required" });
 
 type WorkspaceRouteDependencies = SessionDependencies & WorkspaceSessionDependencies & Pick<

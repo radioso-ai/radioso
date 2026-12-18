@@ -4,6 +4,9 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 
 import { ConversationRepository } from "../../src/db/repositories/conversationRepository.js";
 import { documentEventEraser } from "../../src/app/composition/workspaceEventLog.js";
+import { AgentRepository } from "../../src/db/repositories/agentRepository.js";
+import { SetupOutcomeFactsRepository } from "../../src/db/repositories/setupOutcomeFactsRepository.js";
+import { SetupOutcomesService } from "../../src/modules/onboarding/public.js";
 import { DocumentRepository } from "../../src/db/repositories/documentRepository.js";
 import { WorkspaceSetupStateRepository } from "../../src/db/repositories/workspaceSetupStateRepository.js";
 import { WorkspaceSummaryService } from "../../src/modules/workspace/services/workspaceSummaryService.js";
@@ -19,7 +22,14 @@ describeIntegration("workspace setup signals (Postgres)", () => {
     new DocumentRepository(database.kysely, documentEventEraser),
     new ConversationRepository(database.kysely, postgresWorkspaceEventRecorder),
     new WorkspaceSetupStateRepository(database.kysely),
-    { websiteCrawlerEnabled: true, chatReadiness: { isChatConfigured: async () => true } },
+    {
+      websiteCrawlerEnabled: true,
+      chatReadiness: { isChatConfigured: async () => true },
+      setupOutcomes: new SetupOutcomesService({
+        facts: new SetupOutcomeFactsRepository(database.kysely, new AgentRepository(database.kysely)),
+        handOff: { hasDestination: async () => false },
+      }),
+    },
   );
   const accountId = randomUUID();
   const workspaceId = randomUUID();
@@ -55,16 +65,27 @@ describeIntegration("workspace setup signals (Postgres)", () => {
     expect((await service.getSetupSignals(workspaceId)).hasReadyDocuments).toBe(false);
   });
 
-  it("agrees with the summary once a document is ready and a conversation exists, and reads only its own workspace", async () => {
+  it("agrees with the summary once a document is ready and a visitor conversation was answered, and reads only its own workspace", async () => {
     await insertDocument(otherWorkspaceId, "ready");
     expect((await service.getSetupSignals(workspaceId)).hasReadyDocuments).toBe(false);
 
     await insertDocument(workspaceId, "ready");
-    await database.query("INSERT INTO conversations (id, workspace_id) VALUES ($1,$2)", [randomUUID(), workspaceId]);
+    const agentId = randomUUID();
+    const conversationId = randomUUID();
+    await database.query("INSERT INTO agents (id, workspace_id, name) VALUES ($1,$2,'Mira')", [agentId, workspaceId]);
+    await database.query("UPDATE workspaces SET default_agent_id = $1 WHERE id = $2", [agentId, workspaceId]);
+    // A conversation row alone, or a Ray probe's, does not count.
+    await database.query("INSERT INTO conversations (id, workspace_id, agent_id) VALUES ($1,$2,$3)", [randomUUID(), workspaceId, agentId]);
+    await database.query("INSERT INTO conversations (id, workspace_id, agent_id, source_channel) VALUES ($1,$2,$3,'operator_copilot_probe')", [randomUUID(), workspaceId, agentId]);
+    // Ray's gate is wider than the outcome: any non-test production conversation opens it.
+    expect(await service.getSetupSignals(workspaceId)).toMatchObject({ hasCompletedChat: false, hasProductionConversation: true });
+
+    await database.query("INSERT INTO conversations (id, workspace_id, agent_id, source_channel) VALUES ($1,$2,$3,'anonymous')", [conversationId, workspaceId, agentId]);
+    await database.query("INSERT INTO messages (id, conversation_id, role, content, workspace_id) VALUES ($1,$2,'assistant','Hello',$3)", [randomUUID(), conversationId, workspaceId]);
 
     const signals = await service.getSetupSignals(workspaceId);
     const summary = await service.getSummary(workspaceId);
-    expect(signals).toEqual({ hasReadyDocuments: true, hasCompletedChat: true, setup: summary.setup });
+    expect(signals).toEqual({ hasReadyDocuments: true, hasCompletedChat: true, hasProductionConversation: true, setup: summary.setup });
     expect(signals.setup.shouldShowFirstRun).toBe(false);
   });
 });

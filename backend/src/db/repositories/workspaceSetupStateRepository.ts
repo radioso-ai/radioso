@@ -1,7 +1,9 @@
+import { setupOutcomeIds, type SetupOutcomeId } from "../../modules/onboarding/contracts/setupOutcomes.js";
 import { currentTimestamp } from "../../shared/infra/kysely/sqlHelpers.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
 
 export const workspaceSetupSteps = ["purpose", "documents", "conversation", "directives_or_routines", "notify_destination", "credential"] as const;
+/** Deprecated: the six steps the five setup outcomes replace. Stored skips of them stay readable. */
 export type WorkspaceSetupStep = (typeof workspaceSetupSteps)[number];
 
 export interface WorkspaceSetupStateRecord {
@@ -9,6 +11,7 @@ export interface WorkspaceSetupStateRecord {
   purpose: string | null;
   dismissedAt: Date | null;
   skippedSteps: WorkspaceSetupStep[];
+  skippedOutcomes: SetupOutcomeId[];
 }
 
 interface WorkspaceSetupStateRow {
@@ -23,19 +26,31 @@ const mapRow = (row: WorkspaceSetupStateRow): WorkspaceSetupStateRecord => ({
   purpose: row.purpose,
   dismissedAt: row.dismissed_at,
   skippedSteps: row.skipped_steps.filter((step): step is WorkspaceSetupStep => workspaceSetupSteps.includes(step as WorkspaceSetupStep)),
+  skippedOutcomes: row.skipped_steps.filter((id): id is SetupOutcomeId => setupOutcomeIds.includes(id as SetupOutcomeId)),
 });
+
+/**
+ * One column holds both vocabularies: the step names and the outcome ids never overlap, so a write
+ * of one list keeps the other as stored.
+ */
+const mergeSkips = (current: WorkspaceSetupStateRecord, input: SetupStateUpdate): string[] => [
+  ...(input.skippedSteps ?? current.skippedSteps),
+  ...(input.skippedOutcomes ?? current.skippedOutcomes),
+];
+
+interface SetupStateUpdate {
+  purpose?: string | null;
+  dismissed?: boolean;
+  skippedSteps?: WorkspaceSetupStep[];
+  skippedOutcomes?: SetupOutcomeId[];
+}
 
 export interface WorkspaceSetupStateRepositoryPort {
   get(workspaceId: string): Promise<WorkspaceSetupStateRecord>;
-  update(workspaceId: string, input: {
-    purpose?: string | null;
-    dismissed?: boolean;
-    skippedSteps?: WorkspaceSetupStep[];
-  }): Promise<WorkspaceSetupStateRecord>;
+  update(workspaceId: string, input: SetupStateUpdate): Promise<WorkspaceSetupStateRecord>;
+  /** The facts no setup outcome covers; the hand-off facts come from the setup outcomes. */
   getOutcomeFlags(workspaceId: string): Promise<{
     hasDirectivesOrRoutines: boolean;
-    hasNotifyDestination: boolean;
-    hasNotifyDeliveryConfirmed: boolean;
     hasCredential: boolean;
   }>;
 }
@@ -50,11 +65,13 @@ export class WorkspaceSetupStateRepository implements WorkspaceSetupStateReposit
     return mapRow(row);
   }
 
-  async update(workspaceId: string, input: { purpose?: string | null; dismissed?: boolean; skippedSteps?: WorkspaceSetupStep[] }): Promise<WorkspaceSetupStateRecord> {
+  async update(workspaceId: string, input: SetupStateUpdate): Promise<WorkspaceSetupStateRecord> {
+    const touchesSkips = input.skippedSteps !== undefined || input.skippedOutcomes !== undefined;
+    const skipped = touchesSkips ? mergeSkips(await this.get(workspaceId), input) : null;
     const row = await this.db.updateTable("workspace_setup_state").set({
       ...(input.purpose !== undefined ? { purpose: input.purpose } : {}),
       ...(input.dismissed !== undefined ? { dismissed_at: input.dismissed ? currentTimestamp() : null } : {}),
-      ...(input.skippedSteps !== undefined ? { skipped_steps: input.skippedSteps } : {}),
+      ...(skipped !== null ? { skipped_steps: skipped } : {}),
       updated_at: currentTimestamp(),
     }).where("workspace_id", "=", workspaceId).returning(columns).executeTakeFirstOrThrow();
     return mapRow(row);
@@ -74,13 +91,6 @@ export class WorkspaceSetupStateRepository implements WorkspaceSetupStateReposit
             .select("routine_definition.id")
             .where("agents.workspace_id", "=", workspaceId)),
         ]).as("has_directives_or_routines"),
-        exists(selectFrom("workspace_webhook_destinations")
-          .select("id")
-          .where("workspace_id", "=", workspaceId)).as("has_notify_destination"),
-        exists(selectFrom("workspace_webhook_destinations")
-          .select("id")
-          .where("workspace_id", "=", workspaceId)
-          .where("last_delivery_status", "=", "success")).as("has_notify_delivery_confirmed"),
         exists(selectFrom("api_credentials")
           .select("id")
           .where("workspace_id", "=", workspaceId)
@@ -95,8 +105,6 @@ export class WorkspaceSetupStateRepository implements WorkspaceSetupStateReposit
 
     return {
       hasDirectivesOrRoutines: Boolean(row.has_directives_or_routines),
-      hasNotifyDestination: Boolean(row.has_notify_destination),
-      hasNotifyDeliveryConfirmed: Boolean(row.has_notify_delivery_confirmed),
       hasCredential: Boolean(row.has_credential),
     };
   }

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { WorkspaceSummaryService } from "../../src/modules/workspace/public.js";
+import { fixedSetupOutcomes } from "../support/setupSignals.js";
 import { InMemoryWorkspaceSetupStateRepository } from "../support/inMemoryWorkspaceSetupState.js";
 
 const documentRepository = {
@@ -19,7 +20,7 @@ const summaryService = (isChatConfigured: (workspaceId: string) => Promise<boole
     documentRepository as never,
     conversationRepository as never,
     new InMemoryWorkspaceSetupStateRepository(),
-    { websiteCrawlerEnabled: true, chatReadiness: { isChatConfigured: vi.fn(isChatConfigured) } },
+    { websiteCrawlerEnabled: true, chatReadiness: { isChatConfigured: vi.fn(isChatConfigured) }, setupOutcomes: fixedSetupOutcomes() },
   );
 
 describe("WorkspaceSummaryService llmConfigured", () => {

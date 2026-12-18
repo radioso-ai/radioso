@@ -828,11 +828,11 @@ safety boundaries; a contributor that fails costs the turn its block, not the tu
 The workspace-setup contributor reads the same `CopilotWorkspaceSetupStatePort`
 that `workspace_setup_state` reads, through `WorkspaceSummaryService.getSetupSignals`:
 existence checks rather than the counts `GET /workspace/summary` reports, because
-it runs on every turn. It derives the next incomplete steps, each with
-the dashboard path that completes it (`dashboardLinks.ts`). The empty panel's
-greeting and suggestions come from that same derivation through
-`services/emptyStateService.ts`: the module decides which steps may be offered and
-where each one is completed, and the model writes only the words, in the
+it runs on every turn. It derives the next open setup outcomes through
+`onboarding/setupOutcomes.ts`, each with the dashboard path that completes it
+(`dashboardLinks.ts`). The empty panel's greeting and suggestions come from that
+same derivation through `services/emptyStateService.ts`: the module decides which
+outcomes may be offered and where each one is completed, and the model writes only the words, in the
 operator's language, from `backend/prompts/copilot/empty-state.md`.
 
 Ray's operational envelope has three parts, all keyed off the turn/tool boundary.
@@ -2709,6 +2709,35 @@ Related docs and specs:
 
 - [Conversational Routines](conversational-routines.md), [Authoring routines](../authoring-routines.md)
 - `specs/082-routines-as-data/`, `specs/069-conversation-routines/`
+
+## Onboarding Setup Outcomes
+
+Defines what "set up" means for a workspace: five outcomes (job description
+signed, reading finished, hand-off tested, live, first conversation) derived from
+what the server observed, and the onboarding state (`eligible`, `open`, `done`,
+`ineligible`). The module owns the rules; Postgres rows reach it through
+`SetupOutcomeFactsStore` and the contact-delivery resolver through
+`HandOffDestinationPort`, both wired in `app/composition/setupOutcomes.ts`.
+The workspace summary, the setup-state route, Ray's context block, the
+`workspace_setup_state` tool and the empty-state chips all read
+`SetupOutcomesReader`. See the module brief in
+`backend/src/modules/onboarding/README.md`.
+
+Public surfaces and contracts:
+
+- `backend/src/modules/onboarding/public.ts`, `backend/src/modules/onboarding/contracts/setupOutcomes.ts`
+- `backend/src/db/repositories/setupOutcomeFactsRepository.ts`, `backend/src/app/composition/setupOutcomes.ts`
+- `backend/src/modules/workspace/services/workspaceSummaryService.ts` (setup fields on the summary)
+- `backend/src/app/http/routes/workspaceRoutes.ts` (`GET`/`PATCH /workspace/setup-state`), migration `292`
+
+Focused tests:
+
+- `cd backend && pnpm exec vitest run tests/unit/onboarding tests/unit/workspace-summary-setup-signals.test.ts tests/unit/operatorCopilot/copilot-setup-context.test.ts`
+- `cd backend && pnpm exec vitest run tests/contract/workspace-summary.contract.test.ts tests/integration/setup-outcomes.integration.test.ts`
+
+Related docs and specs:
+
+- `docs-portal/content/api/workspace-setup.mdx`, `specs/1153-colleague-onboarding/`
 
 ## Agent Starter Pack
 

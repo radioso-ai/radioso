@@ -5,10 +5,10 @@ import { z } from "zod";
 import type { AgentBudgets, AgenticCapabilityRunner } from "../../../shared/agent-runtime/index.js";
 import type { UsageLimitPolicy, UsageLimitReservation } from "../../../shared/domain/usageLimitPolicy.js";
 import { renderPromptTemplate } from "../../../shared/infra/prompts/promptLoader.js";
-import type { WorkspaceSetupStep } from "../../../db/repositories/workspaceSetupStateRepository.js";
+import type { SetupOutcomeId } from "../../onboarding/contracts/setupOutcomes.js";
 import type { CopilotWorkspaceRouteKeyResolver } from "../contracts.js";
 import { workspaceSetupContextBlock, type CopilotSetupGuidancePort, type WorkspaceSetupGuidance } from "../context/workspaceSetup.js";
-import { buildCopilotSetupStepLink } from "../dashboardLinks.js";
+import { buildCopilotSetupOutcomeLink } from "../dashboardLinks.js";
 import { buildCopilotSystemPrompt } from "../turnPrompt.js";
 
 /** What Ray offers once setup is over: work its existing `propose_*` tools already do. */
@@ -16,8 +16,8 @@ export const copilotOpenEndedIntents = ["crawl_more", "tighten_tone", "draft_rou
 type CopilotOpenEndedIntent = (typeof copilotOpenEndedIntents)[number];
 
 type CopilotEmptySuggestion =
-  /** A step the operator completes on a dashboard surface; the chip navigates there. */
-  | { readonly kind: "setup_step"; readonly step: WorkspaceSetupStep; readonly text: string; readonly href: string }
+  /** An outcome the operator completes on a dashboard surface; the chip navigates there. */
+  | { readonly kind: "setup_outcome"; readonly outcome: SetupOutcomeId; readonly text: string; readonly href: string }
   /** A request the operator can send Ray; the chip fills the composer. */
   | { readonly kind: "prompt"; readonly intent: CopilotOpenEndedIntent; readonly text: string };
 
@@ -64,7 +64,7 @@ interface WrittenCopy {
 }
 
 type Offer =
-  | { readonly kind: "step"; readonly id: WorkspaceSetupStep }
+  | { readonly kind: "outcome"; readonly id: SetupOutcomeId }
   | { readonly kind: "intent"; readonly id: CopilotOpenEndedIntent };
 
 interface WriteInput {
@@ -78,7 +78,7 @@ interface WriteInput {
 
 const offersFor = (guidance: WorkspaceSetupGuidance): ReadonlyArray<Offer> =>
   guidance.phase === "setup"
-    ? guidance.nextSteps.map((id) => ({ kind: "step" as const, id }))
+    ? guidance.nextOutcomes.map((id) => ({ kind: "outcome" as const, id }))
     : copilotOpenEndedIntents.map((id) => ({ kind: "intent" as const, id }));
 
 /**
@@ -120,7 +120,7 @@ const parseWrittenCopy = (reply: string, offers: ReadonlyArray<Offer>): WrittenC
 
 /**
  * Writes the greeting and suggestion chips Ray's empty panel shows, from the workspace's setup
- * state. The structure is decided here, deterministically: which steps may be offered, and where
+ * state. The structure is decided here, deterministically: which outcomes may be offered, and where
  * each one is completed. The model writes only the words, in the operator's language, and can
  * choose among the offers but never add to them.
  */
@@ -147,8 +147,8 @@ export class CopilotEmptyStateService {
         suggestions.push({ kind: "prompt", intent: offer.id, text });
         continue;
       }
-      const href = buildCopilotSetupStepLink(workspaceKey, offer.id);
-      if (href !== null) suggestions.push({ kind: "setup_step", step: offer.id, text, href });
+      const href = buildCopilotSetupOutcomeLink(workspaceKey, offer.id);
+      if (href !== null) suggestions.push({ kind: "setup_outcome", outcome: offer.id, text, href });
     }
     return { ...state, greeting: copy.greeting, suggestions };
   }
@@ -174,8 +174,9 @@ export class CopilotEmptyStateService {
     return writing;
   }
 
+  /** Without each outcome's detail: a crawl's page count moving must not buy a new model call. */
   private stateFor(guidance: WorkspaceSetupGuidance) {
-    return { phase: guidance.phase, firstConversationHappened: guidance.firstConversationHappened, steps: guidance.steps };
+    return { phase: guidance.phase, firstConversationHappened: guidance.firstConversationHappened, outcomes: guidance.outcomes.map(({ outcome, status }) => ({ outcome, status })) };
   }
 
   private remember(key: string, copy: WrittenCopy | null): void {

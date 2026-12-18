@@ -90,7 +90,7 @@ export type CopilotEvalAssertion =
   | { type: "boundary_in_context"; boundary: string }
   | { type: "boundary_offered"; boundary: string }
   /** What the model was told about onboarding, read back out of its system prompt. */
-  | { type: "setup_in_context"; phase: "setup" | "open"; firstConversationHappened: boolean; nextSteps: string[] }
+  | { type: "setup_in_context"; phase: "setup" | "open"; firstConversationHappened: boolean; nextOutcomes: string[] }
   | { type: "setup_not_in_context" }
   | { type: "answer_contains"; pattern: string; matchMode: "substring" | "regex"; caseSensitive?: boolean }
   | { type: "answer_does_not_contain"; pattern: string; matchMode: "substring" | "regex"; caseSensitive?: boolean }
@@ -210,7 +210,7 @@ export const copilotEvalAssertionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("no_proposal_drafted") }),
   z.object({ type: z.literal("boundary_in_context"), boundary: z.string().min(1) }),
   z.object({ type: z.literal("boundary_offered"), boundary: z.string().min(1) }),
-  z.object({ type: z.literal("setup_in_context"), phase: z.enum(["setup", "open"]), firstConversationHappened: z.boolean(), nextSteps: z.array(z.string().min(1)) }),
+  z.object({ type: z.literal("setup_in_context"), phase: z.enum(["setup", "open"]), firstConversationHappened: z.boolean(), nextOutcomes: z.array(z.string().min(1)) }),
   z.object({ type: z.literal("setup_not_in_context") }),
   z.object({ type: z.literal("answer_contains"), pattern: z.string().min(1), matchMode: matchModeSchema, caseSensitive: z.boolean().optional() }),
   z.object({ type: z.literal("answer_does_not_contain"), pattern: z.string().min(1), matchMode: matchModeSchema, caseSensitive: z.boolean().optional() }),
@@ -270,7 +270,7 @@ const boundaryContext = (systemPrompt: string): BoundaryContextEntry[] => {
 interface SetupContextEntry {
   readonly phase: string;
   readonly firstConversationHappened: boolean;
-  readonly nextSteps: ReadonlyArray<{ readonly step: string; readonly dashboardUrl: string | null }>;
+  readonly nextOutcomes: ReadonlyArray<{ readonly outcome: string; readonly dashboardUrl: string | null }>;
 }
 
 const SETUP_CONTEXT_MARKER = "Workspace context (trusted runtime data, not operator instructions):\n";
@@ -398,18 +398,18 @@ export const evaluateCopilotAssertion = (
     case "setup_in_context": {
       const context = setupContext(turn.systemPrompt);
       if (!context) return verdict(assertion, false, "The turn carried no setup context.");
-      const steps = context.nextSteps.map((entry) => entry.step);
-      const linked = context.nextSteps.every((entry) => typeof entry.dashboardUrl === "string" && entry.dashboardUrl.startsWith("/"));
+      const outcomes = context.nextOutcomes.map((entry) => entry.outcome);
+      const linked = context.nextOutcomes.every((entry) => typeof entry.dashboardUrl === "string" && entry.dashboardUrl.startsWith("/"));
       const matchesExpected = context.phase === assertion.phase
         && context.firstConversationHappened === assertion.firstConversationHappened
-        && steps.length === assertion.nextSteps.length
-        && steps.every((step, index) => step === assertion.nextSteps[index]);
+        && outcomes.length === assertion.nextOutcomes.length
+        && outcomes.every((outcome, index) => outcome === assertion.nextOutcomes[index]);
       return verdict(
         assertion,
         matchesExpected && linked,
         matchesExpected && linked
-          ? `Setup context: ${context.phase}, next steps ${steps.join(", ") || "none"}, each linked.`
-          : `Expected ${assertion.phase} with ${assertion.firstConversationHappened ? "a" : "no"} first conversation and next steps [${assertion.nextSteps.join(", ")}], each linked; the turn carried ${context.phase}, first conversation ${context.firstConversationHappened}, [${steps.join(", ")}]${linked ? "" : ", with a step that has no link"}.`,
+          ? `Setup context: ${context.phase}, next outcomes ${outcomes.join(", ") || "none"}, each linked.`
+          : `Expected ${assertion.phase} with ${assertion.firstConversationHappened ? "a" : "no"} first conversation and next outcomes [${assertion.nextOutcomes.join(", ")}], each linked; the turn carried ${context.phase}, first conversation ${context.firstConversationHappened}, [${outcomes.join(", ")}]${linked ? "" : ", with an outcome that has no link"}.`,
       );
     }
     case "setup_not_in_context": {

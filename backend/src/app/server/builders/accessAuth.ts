@@ -31,6 +31,7 @@ import type { Database } from "../../../shared/infra/database.js";
 import { connectorEncryptionKeys, type Env } from "../../config/env.js";
 import { createMailAccountInvitationNotifier } from "../../composition/accountInvitationNotifier.js";
 import { buildInfrastructure, buildRepositories } from "./infra.js";
+import type { SetupOutcomesReader } from "../../../modules/onboarding/public.js";
 import {
   ApiPrincipalAuthenticator,
   CredentialExpiryWarningService,
@@ -227,6 +228,7 @@ export const buildWorkspaceServices = (input: {
   workspaceRepository: WorkspaceRepository;
   workspaceSetupStateRepository: WorkspaceSetupStateRepository;
   chatReadiness: Pick<ChatReadiness, "isChatConfigured">;
+  setupOutcomes: SetupOutcomesReader;
 }) => {
   const workspaceService = new WorkspaceService(
     input.workspaceRepository,
@@ -241,6 +243,7 @@ export const buildWorkspaceServices = (input: {
     workspaceSummaryService: new WorkspaceSummaryService(input.documentRepository, input.conversationRepository, input.workspaceSetupStateRepository, {
       websiteCrawlerEnabled: input.env.WEBSITE_CRAWLER_ENABLED,
       chatReadiness: input.chatReadiness,
+      setupOutcomes: input.setupOutcomes,
     }),
   };
 };

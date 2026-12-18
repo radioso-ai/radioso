@@ -836,6 +836,18 @@ export interface CopilotConversations {
   workspace_id: string;
 }
 
+export interface CopilotMessageCards {
+  answer_message_id: string | null;
+  answered_at: Timestamp | null;
+  card_ref: Generated<Json>;
+  card_type: string;
+  conversation_id: string;
+  created_at: Generated<Timestamp>;
+  id: string;
+  message_id: string | null;
+  workspace_id: string;
+}
+
 export interface CopilotMessages {
   activity: Json | null;
   content: string;
@@ -1538,6 +1550,49 @@ export interface NotificationRecipientConfirmations {
   undelivered_alert_sent_at: Timestamp | null;
   updated_at: Generated<Timestamp>;
   workspace_id: string;
+}
+
+export interface OnboardingBriefs {
+  agent_id: string;
+  agent_language: string | null;
+  copilot_conversation_id: string | null;
+  created_at: Generated<Timestamp>;
+  first_conversation_answered_at: Timestamp | null;
+  first_conversation_by: string | null;
+  first_conversation_id: string | null;
+  id: string;
+  observed: Generated<Json>;
+  operator_language: string | null;
+  operator_user_id: string;
+  setup_completed_at: Timestamp | null;
+  signed_at: Timestamp | null;
+  signed_by_user_id: string | null;
+  signed_proposal_id: string | null;
+  signed_version: number | null;
+  updated_at: Generated<Timestamp>;
+  version: Generated<number>;
+  workspace_id: string;
+}
+
+export interface OnboardingBriefSlots {
+  brief_id: string;
+  origin: string;
+  slot_key: string;
+  source_ref: Json | null;
+  status: string;
+  updated_at: Generated<Timestamp>;
+  value: Json;
+}
+
+export interface OnboardingBriefSources {
+  before_first_question: Generated<boolean>;
+  brief_id: string;
+  crawl_job_id: string | null;
+  document_id: string | null;
+  document_source_id: string | null;
+  id: string;
+  kind: string;
+  submitted_at: Generated<Timestamp>;
 }
 
 export interface OperatorMcpAccessCredentials {
@@ -2544,6 +2599,7 @@ export interface DB {
   conversation_turn_leases: ConversationTurnLeases;
   conversations: Conversations;
   copilot_conversations: CopilotConversations;
+  copilot_message_cards: CopilotMessageCards;
   copilot_messages: CopilotMessages;
   copilot_proposals: CopilotProposals;
   copilot_replay_evidence: CopilotReplayEvidence;
@@ -2584,6 +2640,9 @@ export interface DB {
   notification_email_suppressions: NotificationEmailSuppressions;
   notification_recipient_confirmation_daily_usage: NotificationRecipientConfirmationDailyUsage;
   notification_recipient_confirmations: NotificationRecipientConfirmations;
+  onboarding_brief_slots: OnboardingBriefSlots;
+  onboarding_brief_sources: OnboardingBriefSources;
+  onboarding_briefs: OnboardingBriefs;
   operator_mcp_access_credentials: OperatorMcpAccessCredentials;
   operator_mcp_authorization_transactions: OperatorMcpAuthorizationTransactions;
   operator_mcp_client_metadata_snapshots: OperatorMcpClientMetadataSnapshots;

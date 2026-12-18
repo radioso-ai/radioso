@@ -7,15 +7,28 @@ import type {
 
 type WorkspaceSetupStep = 'purpose' | 'documents' | 'conversation' | 'directives_or_routines' | 'notify_destination' | 'credential'
 
+type WorkspaceSetupOutcomeId = 'job_description_signed' | 'material_read' | 'hand_off_tested' | 'live' | 'first_conversation'
+
+interface WorkspaceSetupOutcome {
+  id: WorkspaceSetupOutcomeId
+  state: 'todo' | 'in_progress' | 'done'
+  detail: { kind: string; pagesReady?: number; pagesKnown?: number; documentId?: string } | null
+}
+
 interface WorkspaceSetupState {
   purpose: string | null
   dismissed: boolean
+  /** The six steps are computed from the outcomes; read `outcomes`. */
   skippedSteps: WorkspaceSetupStep[]
+  skippedOutcomes: WorkspaceSetupOutcomeId[]
   shouldShowFirstRun: boolean
   hasDirectivesOrRoutines: boolean
   hasNotifyDestination: boolean
   hasNotifyDeliveryConfirmed: boolean
   hasCredential: boolean
+  agentId: string | null
+  outcomes: WorkspaceSetupOutcome[]
+  onboarding: { state: 'eligible' | 'open' | 'done' | 'ineligible'; briefId: string | null }
 }
 
 type WorkspaceSummaryResponse = Omit<WorkspaceSummaryResponseApi, 'setup'> & { setup?: WorkspaceSetupState }
@@ -64,7 +77,7 @@ export const workspaceApi = {
     return request<WorkspaceSetupState>("/workspace/setup-state", { method: "GET" }, { withSession: true })
   },
 
-  async updateSetupState(input: Partial<Pick<WorkspaceSetupState, 'purpose' | 'dismissed' | 'skippedSteps'>>): Promise<WorkspaceSetupState> {
+  async updateSetupState(input: Partial<Pick<WorkspaceSetupState, 'purpose' | 'dismissed' | 'skippedSteps' | 'skippedOutcomes'>>): Promise<WorkspaceSetupState> {
     return request<WorkspaceSetupState>("/workspace/setup-state", {
       method: "PATCH",
       body: JSON.stringify(input),

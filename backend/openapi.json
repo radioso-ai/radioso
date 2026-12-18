@@ -479,6 +479,80 @@
           "workspaces"
         ]
       },
+      "SetupOutcome": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "job_description_signed",
+              "material_read",
+              "hand_off_tested",
+              "live",
+              "first_conversation"
+            ],
+            "description": "job_description_signed, material_read, hand_off_tested, live, or first_conversation."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "todo",
+              "in_progress",
+              "done"
+            ]
+          },
+          "detail": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "drafting",
+                  "reading",
+                  "processing_file",
+                  "nothing_readable",
+                  "no_hand_off",
+                  "destination_only",
+                  "notice_sent",
+                  "mail_not_sent",
+                  "notice_refused",
+                  "no_public_door",
+                  "unconfirmed",
+                  "by_operator",
+                  "by_visitor"
+                ]
+              },
+              "pagesReady": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "With kind reading: pages read so far."
+              },
+              "pagesKnown": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "With kind reading: pages found so far."
+              },
+              "documentId": {
+                "type": "string",
+                "format": "uuid",
+                "description": "With kind processing_file: the document still being read."
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "description": "A typed description of what the outcome looks like now; null when the state says it all."
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "detail"
+        ]
+      },
       "WorkspaceSetupState": {
         "type": "object",
         "properties": {
@@ -503,33 +577,99 @@
                 "notify_destination",
                 "credential"
               ]
-            }
+            },
+            "deprecated": true,
+            "description": "Deprecated: computed from the setup outcomes. Read skippedOutcomes."
+          },
+          "skippedOutcomes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "job_description_signed",
+                "material_read",
+                "hand_off_tested",
+                "live",
+                "first_conversation"
+              ]
+            },
+            "description": "Outcomes the operator chose to skip. An outcome that is done is never offered, skipped or not."
           },
           "shouldShowFirstRun": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "True while onboarding.state is eligible or open."
           },
           "hasDirectivesOrRoutines": {
             "type": "boolean"
           },
           "hasNotifyDestination": {
-            "type": "boolean"
+            "type": "boolean",
+            "deprecated": true,
+            "description": "Deprecated: computed from the setup outcomes. True when the hand_off_tested outcome has a destination, the workspace owner included."
           },
           "hasNotifyDeliveryConfirmed": {
-            "type": "boolean"
+            "type": "boolean",
+            "deprecated": true,
+            "description": "Deprecated: computed from the setup outcomes. True when the latest hand-off notice was sent."
           },
           "hasCredential": {
             "type": "boolean"
+          },
+          "agentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The agent the outcomes describe: the agent of the workspace's open onboarding brief, else its default agent."
+          },
+          "outcomes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SetupOutcome"
+            },
+            "description": "The five setup outcomes in flow order."
+          },
+          "onboarding": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "eligible",
+                  "open",
+                  "done",
+                  "ineligible"
+                ]
+              },
+              "briefId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "state",
+              "briefId"
+            ],
+            "description": "eligible: a workspace nothing has happened in. open: an onboarding brief is in progress. done: its first conversation was confirmed. ineligible: dismissed, already live, or already talked to."
           }
         },
         "required": [
           "purpose",
           "dismissed",
           "skippedSteps",
+          "skippedOutcomes",
           "shouldShowFirstRun",
           "hasDirectivesOrRoutines",
           "hasNotifyDestination",
           "hasNotifyDeliveryConfirmed",
-          "hasCredential"
+          "hasCredential",
+          "agentId",
+          "outcomes",
+          "onboarding"
         ]
       },
       "UpdateWorkspaceSetupStateRequest": {
@@ -560,6 +700,20 @@
               ]
             },
             "maxItems": 6
+          },
+          "skippedOutcomes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "job_description_signed",
+                "material_read",
+                "hand_off_tested",
+                "live",
+                "first_conversation"
+              ]
+            },
+            "maxItems": 5
           }
         },
         "additionalProperties": false
@@ -603,7 +757,8 @@
             "type": "boolean"
           },
           "hasCompletedChat": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "True when a production conversation on the hosted link or the website embed got a reply from the agent. Test Chat, Ray's probe turns, API channels and a teammate's replies do not count."
           },
           "sampleDocumentsImported": {
             "type": "boolean"
@@ -67341,7 +67496,7 @@
           "Copilot"
         ],
         "summary": "Read the greeting and suggestions Ray's empty panel shows",
-        "description": "Dashboard session only; bearer API tokens are rejected. The structure comes from the workspace setup state: while setup is open, each suggestion names a next incomplete step with the dashboard path that completes it; once setup is complete or dismissed, suggestions are open-ended requests to send Ray. The model writes only the words, in the requested locale. `greeting` is null when there is no copy to show.",
+        "description": "Dashboard session only; bearer API tokens are rejected. The structure comes from the workspace setup state: while setup is open, each suggestion names a next open setup outcome with the dashboard path that completes it; once setup is complete or dismissed, suggestions are open-ended requests to send Ray. The model writes only the words, in the requested locale. `greeting` is null when there is no copy to show.",
         "operationId": "getCopilotEmptyState",
         "security": [
           {
@@ -67400,18 +67555,17 @@
                               "kind": {
                                 "type": "string",
                                 "enum": [
-                                  "setup_step"
+                                  "setup_outcome"
                                 ]
                               },
-                              "step": {
+                              "outcome": {
                                 "type": "string",
                                 "enum": [
-                                  "purpose",
-                                  "documents",
-                                  "conversation",
-                                  "directives_or_routines",
-                                  "notify_destination",
-                                  "credential"
+                                  "job_description_signed",
+                                  "material_read",
+                                  "hand_off_tested",
+                                  "live",
+                                  "first_conversation"
                                 ]
                               },
                               "text": {
@@ -67419,12 +67573,12 @@
                               },
                               "href": {
                                 "type": "string",
-                                "description": "The dashboard path that completes the step."
+                                "description": "The dashboard path that completes the outcome."
                               }
                             },
                             "required": [
                               "kind",
-                              "step",
+                              "outcome",
                               "text",
                               "href"
                             ]

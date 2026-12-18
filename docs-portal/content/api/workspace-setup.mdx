@@ -1,14 +1,24 @@
 ---
 title: "Workspace setup state"
-description: "Read outcome-based workspace setup progress and save the operator choices that belong to the workspace."
-last_updated: 2026-11-11
+description: "Read the five setup outcomes of a workspace and save the operator choices that belong to it."
+last_updated: 2026-12-18
 ---
 
 # Workspace setup state
 
-Use workspace setup state to show an operator what is actually ready in a workspace. The checklist reports outcomes: a ready document, a completed conversation, an authored directive or routine, a configured notification destination, a confirmed receipt, and an active API credential. Opening a settings page does not complete an item.
+Use workspace setup state to show an operator what is actually ready in a workspace. Setup is five outcomes, each something Radioso observed rather than a page someone visited:
 
-`GET /api/v1/workspace/setup-state` returns the state for the workspace selected by `X-Workspace-Id`. Workspace members can read it. The same state is included as `setup` in `GET /api/v1/workspace/summary`, which also carries document and conversation outcomes.
+| Outcome | Done when |
+|---|---|
+| `job_description_signed` | Read from the agent's onboarding brief. It is `todo` for an agent without one. |
+| `material_read` | Every source is read and at least one produced a ready document. |
+| `hand_off_tested` | Stays `in_progress` once a hand-off destination exists; the response reports what the latest notice did. |
+| `live` | The agent is published. |
+| `first_conversation` | A visitor used the hosted chat link or the website embed and the agent answered. |
+
+`first_conversation` counts production conversations on the `anonymous` and `website_embed` channels that have a reply from the agent. Test Chat, Ray's test turns, API channels, and conversations where only a teammate replied do not count.
+
+`GET /api/v1/workspace/setup-state` returns the state for the workspace selected by `X-Workspace-Id`. Workspace members can read it. The same state is included as `setup` in `GET /api/v1/workspace/summary`, which also carries document and conversation counts.
 
 ```bash
 curl -sS -b cookies.txt \
@@ -16,24 +26,51 @@ curl -sS -b cookies.txt \
   https://api.radioso.ai/api/v1/workspace/setup-state
 ```
 
-The response includes `shouldShowFirstRun`, which the dashboard uses for the first-run experience. It is workspace state, so dismissing setup follows the operator to another browser or device.
+For a workspace nothing has happened in, the setup state includes:
 
-[Ray](/operators/copilot#start-from-an-empty-conversation) reads this same state. Its empty conversation suggests the next steps that are still open, each linking to the screen that completes it, and its `workspace_setup_state` tool reports the checklist when an operator asks what is left.
+```json
+{
+  "agentId": "6f0f4d1e-5a0b-4a52-9a41-3d1c5b9e2a10",
+  "outcomes": [
+    { "id": "job_description_signed", "state": "todo", "detail": null },
+    { "id": "material_read", "state": "todo", "detail": null },
+    { "id": "hand_off_tested", "state": "in_progress", "detail": { "kind": "destination_only" } },
+    { "id": "live", "state": "todo", "detail": null },
+    { "id": "first_conversation", "state": "todo", "detail": null }
+  ],
+  "skippedOutcomes": [],
+  "onboarding": { "state": "eligible", "briefId": null },
+  "shouldShowFirstRun": true
+}
+```
+
+`agentId` names the agent the outcomes describe: the agent of the workspace's open onboarding brief, otherwise its default agent. Every outcome is `todo` when the workspace has no agent. Each outcome has a `state` of `todo`, `in_progress`, or `done`, and a typed `detail` where the state alone does not say enough:
+
+- `material_read` reports `reading` with `pagesReady` and `pagesKnown` while a website is read, `processing_file` with a `documentId`, or `nothing_readable` when every source ended without a ready document.
+- `hand_off_tested` reports `no_hand_off` (state `todo`) when nobody would be told, `destination_only` when a destination exists, and `notice_sent`, `mail_not_sent`, or `notice_refused` for the latest notice of a visitor conversation. The workspace owner counts as a destination. `mail_not_sent` means the notice was recorded and the deployment's mail driver did not send it, as with the `log` driver in local development.
+- `live` reports `no_public_door` when the agent is published and neither the hosted chat link nor the website embed is on.
+- `first_conversation` reports `unconfirmed` once it is done.
+
+`onboarding.state` is `eligible` for a workspace nothing has happened in and `ineligible` once the workspace is live, has been talked to, or has dismissed setup. `shouldShowFirstRun` is true while the state is `eligible`. It is workspace state, so dismissing setup follows the operator to another browser or device.
+
+The step fields `skippedSteps`, `hasNotifyDestination`, and `hasNotifyDeliveryConfirmed` are computed from the outcomes and stay in the response for clients that read them. New code reads `outcomes`.
+
+[Ray](/operators/copilot#start-from-an-empty-conversation) reads this same state. Its empty conversation suggests the outcomes that are still open, each linking to the screen that completes it, and its `workspace_setup_state` tool reports the outcomes when an operator asks what is left.
 
 ## Save operator choices
 
-Owners and administrators can update `purpose`, `dismissed`, and `skippedSteps` with `PATCH /api/v1/workspace/setup-state`. Derived outcome fields are read-only.
+Owners and administrators can update `purpose`, `dismissed`, `skippedOutcomes`, and `skippedSteps` with `PATCH /api/v1/workspace/setup-state`. Outcome states are read-only.
 
 ```bash
 curl -sS -b cookies.txt -X PATCH \
   -H 'Content-Type: application/json' \
   -H 'X-Workspace-Id: <workspace-id>' \
   -H 'X-Radioso-CSRF: 1' \
-  -d '{"purpose":"Answer product questions","dismissed":true}' \
+  -d '{"skippedOutcomes":["hand_off_tested"]}' \
   https://api.radioso.ai/api/v1/workspace/setup-state
 ```
 
-`skippedSteps` accepts `purpose`, `documents`, `conversation`, `directives_or_routines`, `notify_destination`, and `credential`. A skip records an operator preference; it does not change the matching outcome.
+`skippedOutcomes` accepts `job_description_signed`, `material_read`, `hand_off_tested`, `live`, and `first_conversation`. A skip tells Ray and the dashboard to stop suggesting the outcome; it does not change the outcome's state, and an outcome that is done is never offered again whether or not it was skipped. `skippedSteps` accepts `purpose`, `documents`, `conversation`, `directives_or_routines`, `notify_destination`, and `credential`, and records the same kind of preference for the step fields. A skip of `purpose`, `documents`, `conversation`, or `notify_destination` is also reported in `skippedOutcomes` as `job_description_signed`, `material_read`, `first_conversation`, or `hand_off_tested`.
 
 ## Common failure modes
 

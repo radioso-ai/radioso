@@ -1,5 +1,5 @@
 import type { CopilotEntityReference } from "./contracts.js";
-import type { WorkspaceSetupStep } from "../../db/repositories/workspaceSetupStateRepository.js";
+import type { SetupOutcomeId } from "../onboarding/contracts/setupOutcomes.js";
 import { appUrl } from "../../shared/domain/appUrl.js";
 
 /**
@@ -64,24 +64,27 @@ export const buildCopilotDashboardLink = (
 };
 
 /**
- * Where an operator completes each workspace setup step, relative to the workspace's own route.
- * `purpose` has no entry on purpose: it is saved through the setup-state API only, and no dashboard
- * surface completes it, so Ray has nowhere to send an operator for it.
+ * Where an operator completes each setup outcome, relative to the workspace's own route.
+ * `job_description_signed` has no entry on purpose: it is signed in Ray's thread, which has no
+ * dashboard surface yet, so Ray has nowhere to send an operator for it. `hand_off_tested` has none
+ * either until a receipt can complete it (slice 2, #2050); until then it never holds setup open.
  */
-const SETUP_STEP_ROUTES = {
-  documents: "/knowledge",
-  conversation: "/agents?tab=chat",
-  directives_or_routines: "/agents?tab=behavior&anchor=assistant-directives",
-  notify_destination: "/settings?anchor=webhook-destinations",
-  credential: "/settings?tab=api-access",
-} as const satisfies Partial<Record<WorkspaceSetupStep, string>>;
+const SETUP_OUTCOME_ROUTES = {
+  material_read: "/knowledge",
+  live: "/agents?tab=channels&anchor=web-chat",
+  // Test Chat never completes this outcome; the web chat channel is where the link is shared.
+  first_conversation: "/agents?tab=channels&anchor=web-chat",
+} as const satisfies Partial<Record<SetupOutcomeId, string>>;
 
-type LinkedSetupStep = keyof typeof SETUP_STEP_ROUTES;
+type LinkedSetupOutcome = keyof typeof SETUP_OUTCOME_ROUTES;
 
-export const isLinkedCopilotSetupStep = (step: WorkspaceSetupStep): step is LinkedSetupStep => Object.hasOwn(SETUP_STEP_ROUTES, step);
+/** The outcomes a dashboard surface completes, in flow order. */
+export const copilotActionableSetupOutcomes: ReadonlyArray<SetupOutcomeId> = Object.keys(SETUP_OUTCOME_ROUTES) as LinkedSetupOutcome[];
 
-export const buildCopilotSetupStepLink = (workspaceKey: string, step: WorkspaceSetupStep): string | null =>
-  isLinkedCopilotSetupStep(step) ? `/w/${encodeURIComponent(workspaceKey)}${SETUP_STEP_ROUTES[step]}` : null;
+const isLinkedCopilotSetupOutcome = (outcome: SetupOutcomeId): outcome is LinkedSetupOutcome => Object.hasOwn(SETUP_OUTCOME_ROUTES, outcome);
+
+export const buildCopilotSetupOutcomeLink = (workspaceKey: string, outcome: SetupOutcomeId): string | null =>
+  isLinkedCopilotSetupOutcome(outcome) ? `/w/${encodeURIComponent(workspaceKey)}${SETUP_OUTCOME_ROUTES[outcome]}` : null;
 
 export const buildOperatorMcpProposalLink =(proposalId: string): string =>
   `/oauth/operator-mcp/proposal/${encodeURIComponent(proposalId)}`;

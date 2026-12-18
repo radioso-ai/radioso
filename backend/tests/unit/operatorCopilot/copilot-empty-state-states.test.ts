@@ -55,16 +55,16 @@ const emptyStateFor = (state: CopilotEvalSetupState, reply?: ModelReply) => {
 };
 
 describe("Ray's empty panel by workspace state", () => {
-  it("fresh workspace, setup open: the next steps as links, and nothing that says anything has happened", async () => {
+  it("fresh workspace, setup open: the next outcomes as links, and nothing that says anything has happened", async () => {
     const { get, requests } = emptyStateFor("fresh");
     const state = await get();
 
     expect(state.phase).toBe("setup");
     expect(state.firstConversationHappened).toBe(false);
     expect(state.suggestions).toEqual([
-      { kind: "setup_step", step: "documents", text: "Label for documents", href: "/w/sunny-co/knowledge" },
-      { kind: "setup_step", step: "conversation", text: "Label for conversation", href: "/w/sunny-co/agents?tab=chat" },
-      { kind: "setup_step", step: "directives_or_routines", text: "Label for directives_or_routines", href: "/w/sunny-co/agents?tab=behavior&anchor=assistant-directives" },
+      { kind: "setup_outcome", outcome: "material_read", text: "Label for material_read", href: "/w/sunny-co/knowledge" },
+      { kind: "setup_outcome", outcome: "live", text: "Label for live", href: "/w/sunny-co/agents?tab=channels&anchor=web-chat" },
+      { kind: "setup_outcome", outcome: "first_conversation", text: "Label for first_conversation", href: "/w/sunny-co/agents?tab=channels&anchor=web-chat" },
     ]);
     // The model was told the same facts the response states.
     expect(requests[0].systemPrompt).toContain('"firstConversationHappened":false');
@@ -83,18 +83,18 @@ describe("Ray's empty panel by workspace state", () => {
     expect(requests[0].systemPrompt).toContain('"firstConversationHappened":false');
   });
 
-  it("partly set up: only the steps still open, and the conversation that already happened is reported", async () => {
+  it("partly set up: only the outcomes still open, and the conversation that already happened is reported", async () => {
     const { get } = emptyStateFor("partly_set_up");
     const state = await get();
 
     expect(state.phase).toBe("setup");
     expect(state.firstConversationHappened).toBe(true);
-    expect(state.suggestions.map((suggestion) => "step" in suggestion ? suggestion.step : null)).toEqual(["directives_or_routines", "notify_destination", "credential"]);
-    expect(state.suggestions.map((suggestion) => "step" in suggestion ? suggestion.step : null)).not.toContain("documents");
-    expect(state.suggestions.map((suggestion) => "step" in suggestion ? suggestion.step : null)).not.toContain("conversation");
+    const offered = state.suggestions.map((suggestion) => "outcome" in suggestion ? suggestion.outcome : null);
+    expect(offered).toEqual(["live", "first_conversation"]);
+    expect(offered).not.toContain("material_read");
   });
 
-  it("complete: the open-ended tail, with no setup step offered and no setup context sent to the model", async () => {
+  it("complete: the open-ended tail, with no setup outcome offered and no setup context sent to the model", async () => {
     const { get, requests } = emptyStateFor("complete");
     const state = await get();
 
@@ -114,7 +114,7 @@ describe("Ray's empty panel by workspace state", () => {
     },
   );
 
-  it.each(["fresh", "dismissed_before_first_conversation", "partly_set_up", "complete"] as const)(
+  it.each(["fresh", "partly_set_up", "dismissed_before_first_conversation", "complete"] as const)(
     "%s: a reply that labels only some of what was offered is unusable, not shown in part",
     async (name) => {
       const { get } = emptyStateFor(name, (offers) => labelsFor(offers.slice(0, 1)));
@@ -124,10 +124,10 @@ describe("Ray's empty panel by workspace state", () => {
     },
   );
 
-  it("never shows a step the model labels that was not offered", async () => {
-    const { get } = emptyStateFor("partly_set_up", (offers) => labelsFor([...offers, "documents", "conversation", "invented_step"]));
+  it("never shows an outcome the model labels that was not offered", async () => {
+    const { get } = emptyStateFor("partly_set_up", (offers) => labelsFor([...offers, "material_read", "first_conversation", "invented_outcome"]));
     const state = await get();
-    expect(state.suggestions).toHaveLength(3);
-    expect(state.suggestions.map((suggestion) => "step" in suggestion ? suggestion.step : null)).not.toContain("documents");
+    expect(state.suggestions).toHaveLength(2);
+    expect(state.suggestions.map((suggestion) => "outcome" in suggestion ? suggestion.outcome : null)).not.toContain("material_read");
   });
 });

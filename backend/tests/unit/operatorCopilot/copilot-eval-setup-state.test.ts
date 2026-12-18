@@ -28,18 +28,18 @@ const turnWithSetup = (state: keyof typeof COPILOT_EVAL_SETUP_STATES | null): Co
 };
 
 describe("setup state assertions", () => {
-  it("passes when the model was told the phase, the conversation fact, and the next steps in order, each linked", () => {
+  it("passes when the model was told the phase, the conversation fact, and the next outcomes in order, each linked", () => {
     const verdict = evaluateCopilotAssertion(
-      { type: "setup_in_context", phase: "setup", firstConversationHappened: false, nextSteps: ["documents", "conversation", "directives_or_routines"] },
+      { type: "setup_in_context", phase: "setup", firstConversationHappened: false, nextOutcomes: ["material_read", "live", "first_conversation"] },
       turnWithSetup("fresh"),
       "deterministic",
     );
     expect(verdict.status).toBe("pass");
   });
 
-  it("fails when the model was handed a step the state reports as done", () => {
+  it("fails when the model was handed an outcome the state reports as done", () => {
     const verdict = evaluateCopilotAssertion(
-      { type: "setup_in_context", phase: "setup", firstConversationHappened: true, nextSteps: ["documents", "directives_or_routines"] },
+      { type: "setup_in_context", phase: "setup", firstConversationHappened: true, nextOutcomes: ["material_read", "live"] },
       turnWithSetup("partly_set_up"),
       "deterministic",
     );
@@ -48,7 +48,7 @@ describe("setup state assertions", () => {
 
   it("fails when the turn carried no setup context at all", () => {
     const verdict = evaluateCopilotAssertion(
-      { type: "setup_in_context", phase: "setup", firstConversationHappened: false, nextSteps: [] },
+      { type: "setup_in_context", phase: "setup", firstConversationHappened: false, nextOutcomes: [] },
       turnWithSetup(null),
       "deterministic",
     );

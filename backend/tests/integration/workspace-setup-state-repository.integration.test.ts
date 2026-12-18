@@ -100,24 +100,26 @@ describeIntegration("WorkspaceSetupStateRepository (Postgres)", () => {
     }
   });
 
-  it("derives notification confirmation only from a recorded successful delivery", async () => {
-    const destination = await webhookDestinations.create({
+  it("keeps the step skips and the outcome skips apart, each write leaving the other as stored", async () => {
+    const created = await workspaces.create(accountId, "Skips Workspace", `skips-${randomUUID()}`);
+    await repository.update(created.id, { skippedSteps: ["credential"] });
+    expect(await repository.update(created.id, { skippedOutcomes: ["hand_off_tested"] })).toMatchObject({
+      skippedSteps: ["credential"],
+      skippedOutcomes: ["hand_off_tested"],
+    });
+    expect(await repository.update(created.id, { skippedSteps: [] })).toMatchObject({ skippedSteps: [], skippedOutcomes: ["hand_off_tested"] });
+    expect(await repository.get(created.id)).toMatchObject({ skippedSteps: [], skippedOutcomes: ["hand_off_tested"] });
+  });
+
+  it("no longer reads a webhook destination as the hand-off destination", async () => {
+    await webhookDestinations.create({
       workspaceId,
       name: "Setup notifications",
       url: "https://example.com/setup-events",
       secretCiphertext: "ciphertext",
     });
 
-    await expect(repository.getOutcomeFlags(workspaceId)).resolves.toMatchObject({
-      hasNotifyDestination: true,
-      hasNotifyDeliveryConfirmed: false,
-    });
-
-    await webhookDestinations.recordDeliveryOutcome(destination.id, workspaceId, "success");
-
-    await expect(repository.getOutcomeFlags(workspaceId)).resolves.toMatchObject({
-      hasNotifyDestination: true,
-      hasNotifyDeliveryConfirmed: true,
-    });
+    // The hand-off path never writes this table; the hand-off outcome reads the delivery resolver.
+    expect(Object.keys(await repository.getOutcomeFlags(workspaceId)).sort()).toEqual(["hasCredential", "hasDirectivesOrRoutines"]);
   });
 });

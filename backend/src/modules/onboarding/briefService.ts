@@ -1,0 +1,248 @@
+import type { BackgroundJobQueue } from "../../shared/background-jobs/index.js";
+import { conflict, notFound, tooManyRequests } from "../../shared/domain/errors.js";
+import type { TelemetryService } from "../../shared/observability/telemetry/telemetryService.js";
+import { traceOperation } from "../../shared/observability/tracing/operations.js";
+import { readBriefFacts, slotOf, type BriefFacts } from "./briefFacts.js";
+import type { BriefObserved, BriefRecord, BriefSourceRecord, BriefStore } from "./contracts/briefs.js";
+import type { DocumentIntake, SourceProgress, WebsiteSources } from "./contracts/reading.js";
+import type { SetupOutcome, SetupOutcomesReader } from "./contracts/setupOutcomes.js";
+import type { AnswerableSlotKey } from "./domain/slots.js";
+import { CRAWL_WAITS_FOR_QUESTION_MS, onboardingJobRequests, questionDigest } from "./jobs.js";
+import { presentBrief, type OnboardingBriefView } from "./briefView.js";
+
+/** The site read fetches up to ten pages, and no HTTP limit covers a service call, so a brief reads at most this many sites an hour. */
+const WEBSITE_SOURCES_PER_HOUR = 3;
+
+export type AddSourceInput =
+  | { readonly kind: "website"; readonly url: string }
+  | { readonly kind: "file"; readonly documentIds: readonly string[] }
+  | { readonly kind: "text"; readonly text: string; readonly title?: string }
+  | { readonly kind: "tell_myself" };
+
+export type BriefAnswerInput =
+  | { readonly slot: AnswerableSlotKey; readonly text: string }
+  | { readonly slot: AnswerableSlotKey; readonly skip: true };
+
+/** The document title pasted text gets when the operator names none; interface copy, in the onboarding languages. */
+const PASTED_TEXT_TITLES: Readonly<Record<string, string>> = { en: "Pasted text", de: "Eingefügter Text" };
+const pastedTextTitle = (language: string | null): string =>
+  PASTED_TEXT_TITLES[(language ?? "en").split("-")[0]?.toLowerCase() ?? "en"] ?? "Pasted text";
+
+export interface OnboardingServiceDependencies {
+  readonly briefs: BriefStore;
+  readonly progress: SourceProgress;
+  readonly websites: Pick<WebsiteSources, "register">;
+  readonly documents: DocumentIntake;
+  readonly jobs: Pick<BackgroundJobQueue, "enqueue">;
+  readonly outcomes: SetupOutcomesReader;
+  readonly telemetry?: Pick<TelemetryService, "emit"> | null;
+  readonly now?: () => Date;
+}
+
+/**
+ * The brief an operator fills with Ray: start it, give it material, answer its questions, and sync
+ * it with what the workers have read since. Routes and, later, Ray's tools call this; the reading
+ * itself runs in the onboarding jobs.
+ */
+export class OnboardingService {
+  constructor(private readonly deps: OnboardingServiceDependencies) {}
+
+  async startBrief(input: { workspaceId: string; operatorUserId: string; agentId: string | null; operatorLanguage: string | null }): Promise<{ created: boolean; brief: OnboardingBriefView }> {
+    const agentId = await this.deps.briefs.resolveAgentId({ workspaceId: input.workspaceId, agentId: input.agentId });
+    if (agentId === null) throw notFound(input.agentId ? "Agent not found" : "The workspace has no default agent to set up");
+    const { brief, created } = await this.deps.briefs.findOrCreate({ workspaceId: input.workspaceId, agentId, operatorUserId: input.operatorUserId, operatorLanguage: input.operatorLanguage });
+    if (created) this.emit("onboarding.brief_started", brief, {});
+    return { created, brief: await this.view(brief) };
+  }
+
+  async getBrief(input: { workspaceId: string; briefId: string }): Promise<OnboardingBriefView> {
+    return this.view(await this.requireBrief(input));
+  }
+
+  async addSource(input: { workspaceId: string; briefId: string; source: AddSourceInput }): Promise<{ sourceIds: string[]; brief: OnboardingBriefView }> {
+    const brief = await this.requireBrief(input);
+    const existing = await this.deps.briefs.listSources(brief.id);
+    const slots = await this.deps.briefs.listSlots(brief.id);
+    const question = slotOf(slots, "first_question")?.record ?? null;
+    const beforeFirstQuestion = question === null || question.status === "pending" || question.status === "proposed";
+    const sourceIds = await this.addSourceRows(brief, existing, input.source, beforeFirstQuestion, question?.status ?? null);
+    return { sourceIds, brief: await this.view(await this.requireBrief(input)) };
+  }
+
+  async recordAnswer(input: { workspaceId: string; briefId: string; answer: BriefAnswerInput }): Promise<OnboardingBriefView> {
+    const brief = await this.requireBrief(input);
+    if (brief.signedAt !== null) throw conflict("The job description is signed, so its answers no longer change here");
+    const { answer } = input;
+    const skip = "skip" in answer;
+    if (answer.slot === "notes") {
+      if (skip) {
+        await this.deps.briefs.writeSlot({ briefId: brief.id, key: "notes", value: { items: [] }, origin: "operator", status: "skipped", sourceRef: null, replaceOnlyOrigins: [] });
+      } else {
+        const notes = slotOf(await this.deps.briefs.listSlots(brief.id), "notes")?.value?.items ?? [];
+        await this.deps.briefs.writeSlot({ briefId: brief.id, key: "notes", value: { items: [...notes, { text: answer.text, origin: "operator" }] }, origin: "operator", status: "settled", sourceRef: null });
+      }
+    } else {
+      const value = skip ? {} : answer.slot === "first_question" ? { text: answer.text, language: null } : { text: answer.text };
+      await this.deps.briefs.writeSlot({ briefId: brief.id, key: answer.slot, value, origin: "operator", status: skip ? "skipped" : "settled", sourceRef: null });
+    }
+    if (answer.slot === "first_question") await this.afterFirstQuestion(brief, skip);
+    this.emit("onboarding.answer_recorded", brief, { slot: answer.slot, answerKind: skip ? "skip" : "typed" });
+    return this.view(await this.requireBrief(input));
+  }
+
+  /**
+   * Reconciles the brief with what the workers did since the last look: asks for the first answer
+   * once its gate opens, asks the first read to read a document that just became ready, and
+   * reports each setup outcome that moved. Every request is idempotent, so a sync repeated by the
+   * polling view enqueues nothing twice.
+   */
+  async sync(input: { workspaceId: string; briefId: string }): Promise<OnboardingBriefView> {
+    const brief = await this.requireBrief(input);
+    return traceOperation({
+      name: "onboarding.reconcile",
+      attributes: { "radioso.workspace_id": brief.workspaceId, "radioso.onboarding.brief_id": brief.id },
+      run: async () => {
+        const facts = await readBriefFacts(this.deps, brief);
+        const snapshot = await this.deps.outcomes.read({ workspaceId: brief.workspaceId, dismissed: false });
+        const transitions = await this.reconcile(facts, snapshot.briefId === brief.id ? snapshot.outcomes : null);
+        return { view: presentBrief(facts, snapshot.outcomes), transitions };
+      },
+      resultAttributes: ({ transitions }) => ({ "radioso.onboarding.transitions": transitions.join(",") }),
+    }).then(({ view }) => view);
+  }
+
+  private async reconcile(facts: BriefFacts, outcomes: readonly SetupOutcome[] | null): Promise<string[]> {
+    const { brief } = facts;
+    const transitions: string[] = [];
+    if (facts.gate.state === "open" && facts.question.kind === "recorded") {
+      const receipt = await this.deps.jobs.enqueue(onboardingJobRequests.firstAnswer({ workspaceId: brief.workspaceId, briefId: brief.id, questionDigest: questionDigest(facts.question.text) }));
+      if (receipt.inserted) transitions.push("first_answer");
+    }
+
+    const seen = new Set(brief.observed.firstReadDocumentIds ?? []);
+    const freshlyReady = facts.sources.flatMap((source) => source.document?.status === "ready" && !seen.has(source.document.documentId) ? [source.document.documentId] : []);
+    if (freshlyReady.length > 0) {
+      await this.deps.jobs.enqueue(onboardingJobRequests.firstRead({ workspaceId: brief.workspaceId, briefId: brief.id }));
+      transitions.push("first_read");
+    }
+
+    const moved = (outcomes ?? []).filter((outcome) => {
+      const before = brief.observed.outcomes?.[outcome.id];
+      return before === undefined ? outcome.state !== "todo" : before !== outcome.state;
+    });
+    const observedOutcomes = outcomes === null ? brief.observed.outcomes : Object.fromEntries(outcomes.map((outcome) => [outcome.id, outcome.state]));
+    const unseenOutcome = outcomes !== null && outcomes.some((outcome) => brief.observed.outcomes?.[outcome.id] === undefined);
+    if (moved.length === 0 && freshlyReady.length === 0 && !unseenOutcome) return transitions;
+    const next: BriefObserved = {
+      ...brief.observed,
+      ...(observedOutcomes ? { outcomes: observedOutcomes } : {}),
+      ...(freshlyReady.length > 0 ? { firstReadDocumentIds: [...seen, ...freshlyReady] } : {}),
+    };
+    // Another sync that moved the snapshot first already reported these transitions.
+    if (!(await this.deps.briefs.replaceObserved({ briefId: brief.id, expected: brief.observed, next }))) return transitions;
+    for (const outcome of moved) {
+      this.emit("onboarding.outcome_changed", brief, { outcomeId: outcome.id, from: brief.observed.outcomes?.[outcome.id] ?? null, to: outcome.state });
+      transitions.push(`outcome:${outcome.id}`);
+    }
+    return transitions;
+  }
+
+  private async addSourceRows(
+    brief: BriefRecord,
+    existing: readonly BriefSourceRecord[],
+    source: AddSourceInput,
+    beforeFirstQuestion: boolean,
+    questionStatus: string | null,
+  ): Promise<string[]> {
+    const add = async (row: Omit<Parameters<BriefStore["addSource"]>[0], "briefId" | "beforeFirstQuestion">) => {
+      const added = await this.deps.briefs.addSource({ ...row, briefId: brief.id, beforeFirstQuestion });
+      this.emit("onboarding.source_added", brief, { sourceKind: row.kind, beforeFirstQuestion });
+      return added;
+    };
+    const payload = { workspaceId: brief.workspaceId, briefId: brief.id };
+
+    switch (source.kind) {
+      case "website": {
+        const since = new Date(this.now().getTime() - 60 * 60_000);
+        if (await this.deps.briefs.countWebsiteSourcesSince({ briefId: brief.id, since }) >= WEBSITE_SOURCES_PER_HOUR) {
+          throw tooManyRequests(`A brief reads at most ${WEBSITE_SOURCES_PER_HOUR} sites an hour. Try again later, or upload files or paste text meanwhile.`);
+        }
+        const site = await this.deps.websites.register({ workspaceId: brief.workspaceId, url: source.url });
+        const known = existing.find((row) => row.kind === "website" && row.documentSourceId === site.documentSourceId);
+        if (known) return [known.id];
+        const added = await add({ kind: "website", documentSourceId: site.documentSourceId });
+        const sourcePayload = { ...payload, sourceId: added.id };
+        await this.deps.jobs.enqueue(onboardingJobRequests.firstRead(payload));
+        await this.deps.jobs.enqueue(onboardingJobRequests.startCrawl({ ...sourcePayload, trigger: "timer" }, new Date(this.now().getTime() + CRAWL_WAITS_FOR_QUESTION_MS)));
+        if (questionStatus === "settled") await this.deps.jobs.enqueue(onboardingJobRequests.rankPages(sourcePayload));
+        if (questionStatus === "skipped") await this.deps.jobs.enqueue(onboardingJobRequests.startCrawl({ ...sourcePayload, trigger: "answer" }));
+        return [added.id];
+      }
+      case "file": {
+        const documentIds = [...new Set(source.documentIds)];
+        const documents = await this.deps.progress.documents({ workspaceId: brief.workspaceId, documentIds });
+        if (documents.length !== documentIds.length) throw notFound("Document not found");
+        const ids: string[] = [];
+        for (const documentId of documentIds) {
+          const known = existing.find((row) => row.documentId === documentId);
+          ids.push(known ? known.id : (await add({ kind: "file", documentId })).id);
+        }
+        // A file is read only once it is ready as a whole; reconcile asks the first read then.
+        if (documents.some((document) => document.status === "ready")) await this.deps.jobs.enqueue(onboardingJobRequests.firstRead(payload));
+        return ids;
+      }
+      case "text": {
+        const { documentId } = await this.deps.documents.createText({
+          workspaceId: brief.workspaceId,
+          title: source.title?.trim() || pastedTextTitle(brief.operatorLanguage),
+          content: source.text,
+        });
+        return [(await add({ kind: "text", documentId })).id];
+      }
+      case "tell_myself": {
+        const known = existing.find((row) => row.kind === "tell_myself");
+        return [known ? known.id : (await add({ kind: "tell_myself" })).id];
+      }
+    }
+  }
+
+  /** The question decides each site's crawl: ranked pages first when it was answered, unseeded at once when skipped. */
+  private async afterFirstQuestion(brief: BriefRecord, skipped: boolean): Promise<void> {
+    const websites = (await this.deps.briefs.listSources(brief.id)).filter((source) => source.kind === "website");
+    for (const source of websites) {
+      const payload = { workspaceId: brief.workspaceId, briefId: brief.id, sourceId: source.id };
+      if (!skipped) {
+        await this.deps.jobs.enqueue(onboardingJobRequests.rankPages(payload));
+      } else if (source.crawlJobId === null) {
+        await this.deps.jobs.enqueue(onboardingJobRequests.startCrawl({ ...payload, trigger: "answer" }));
+      }
+    }
+  }
+
+  private async view(brief: BriefRecord): Promise<OnboardingBriefView> {
+    const [facts, snapshot] = await Promise.all([
+      readBriefFacts(this.deps, brief),
+      this.deps.outcomes.read({ workspaceId: brief.workspaceId, dismissed: false }),
+    ]);
+    return presentBrief(facts, snapshot.outcomes);
+  }
+
+  private async requireBrief(input: { workspaceId: string; briefId: string }): Promise<BriefRecord> {
+    const brief = await this.deps.briefs.find(input);
+    if (!brief) throw notFound("Onboarding brief not found");
+    return brief;
+  }
+
+  private now(): Date {
+    return this.deps.now?.() ?? new Date();
+  }
+
+  private emit(eventType: string, brief: BriefRecord, metadata: Record<string, unknown>): void {
+    void this.deps.telemetry?.emit({
+      eventType,
+      correlation: { workspaceId: brief.workspaceId },
+      metadata: { briefId: brief.id, agentId: brief.agentId, ...metadata },
+    }).catch(() => undefined);
+  }
+}
+

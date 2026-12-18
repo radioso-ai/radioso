@@ -141,26 +141,24 @@ describe("adding sources", () => {
     expect(jobs.kinds()).toEqual(["onboarding.first_read", "onboarding.start_crawl", "onboarding.rank_pages"]);
   });
 
-  it("asks for the routine, the never list and the purpose once per procedure, and not when the procedure is skipped", async () => {
+  it("asks for the routine, the never list and the purpose once per procedure, and once for a skipped one", async () => {
     const { service, start, jobs } = setup();
     const brief = await start();
     await service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "procedure", skip: true } });
-    expect(jobs.ofKind("onboarding.assemble")).toHaveLength(0);
+    await service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "procedure", skip: true } });
+    expect(jobs.ofKind("onboarding.assemble")).toEqual([expect.objectContaining({ payload: expect.objectContaining({ procedureDigest: "skipped" }) })]);
 
     await service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "procedure", text: "Ask for the name, then hand the case to us." } });
     await service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "procedure", text: "Ask for the name, then hand the case to us." } });
-    expect(jobs.ofKind("onboarding.assemble")).toHaveLength(1);
-    await service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "procedure", text: "Ask for the date instead." } });
     expect(jobs.ofKind("onboarding.assemble")).toHaveLength(2);
+    await service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "procedure", text: "Ask for the date instead." } });
+    expect(jobs.ofKind("onboarding.assemble")).toHaveLength(3);
   });
 
-  it("waits for the job description once the procedure is recorded, so the assembly that finishes offers it", async () => {
+  it("waits for the job description once the procedure is answered or skipped, so the assembly that finishes offers it", async () => {
     const { service, start, briefs } = setup();
     const brief = await start();
     await service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "procedure", skip: true } });
-    expect((await briefs.find({ workspaceId: WORKSPACE, briefId: brief.id }))?.observed.jobDescriptionAwaited).toBeUndefined();
-
-    await service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "procedure", text: "Ask for the name, then hand the case to us." } });
     expect((await briefs.find({ workspaceId: WORKSPACE, briefId: brief.id }))?.observed.jobDescriptionAwaited).toBe(true);
   });
 

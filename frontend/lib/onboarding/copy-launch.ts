@@ -13,6 +13,15 @@ export type VisitorChannel = 'anonymous' | 'website_embed'
 
 const count = (value: number, one: string, many: string): string => `${value} ${value === 1 ? one : many}`
 
+/** A language tag as its name in the card's own language ("en" reads "English"); the tag itself when unknown. */
+const languageNameIn = (cardLanguage: string) => (tag: string): string => {
+  try {
+    return new Intl.DisplayNames([cardLanguage], { type: 'language' }).of(tag) ?? tag
+  } catch {
+    return tag
+  }
+}
+
 export const LAUNCH_COPY_EN = {
   // Voice and name
   useThisVoice: 'Use this voice',
@@ -45,12 +54,14 @@ export const LAUNCH_COPY_EN = {
     notes: 'Notes from you',
     hand_off: 'Hand-off',
   } satisfies Record<JobDescriptionItemKind, string>,
+  jdLanguageName: languageNameIn('en'),
   jdAppliesNow: 'Applies now',
   jdAppliesAtGoLive: 'Applies when you go live',
   jdNothingChangesForGuests: 'Nothing changes for guests until you go live.',
   jdAlwaysOn: 'Always on',
   jdAssumed: 'chosen for you',
   jdHandOffGuess: 'My guess, not tested',
+  jdNoRoutine: 'No routine for taking a message was written',
   jdNameTaken: 'Your assistant has one of this name already, so it is left out',
   jdShowExact: 'Show exact text',
   jdHideExact: 'Hide exact text',
@@ -169,12 +180,14 @@ export const LAUNCH_COPY_DE: LaunchCopy = {
     notes: 'Ihre Notizen',
     hand_off: 'Übergabe',
   },
+  jdLanguageName: languageNameIn('de'),
   jdAppliesNow: 'Gilt sofort',
   jdAppliesAtGoLive: 'Gilt, sobald Sie live gehen',
   jdNothingChangesForGuests: 'Für Gäste ändert sich nichts, bevor Sie live gehen.',
   jdAlwaysOn: 'Immer aktiv',
   jdAssumed: 'für Sie gewählt',
   jdHandOffGuess: 'Meine Vermutung, nicht getestet',
+  jdNoRoutine: 'Es wurde kein Ablauf zum Entgegennehmen einer Nachricht geschrieben',
   jdNameTaken: 'Ihr Assistent hat bereits einen mit diesem Namen, daher wird er ausgelassen',
   jdShowExact: 'Genauen Text anzeigen',
   jdHideExact: 'Genauen Text ausblenden',

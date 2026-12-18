@@ -7,7 +7,7 @@ import type { BriefRecord, BriefStore } from "./contracts/briefs.js";
 import type { JobDescriptionOffer } from "./jobDescriptionOffer.js";
 import type { OnboardingModelCalls, PackDraft, PackDrafter } from "./contracts/reading.js";
 import { OPERATOR_ORIGINS, PURPOSE_MAX_LENGTH, slotOrigins, type SlotKey, type SlotValue } from "./contracts/slots.js";
-import { assembleJob, procedureDigest } from "./jobs.js";
+import { assembleJob, procedureDigest, SKIPPED_PROCEDURE } from "./jobs.js";
 import { completed, logModelFailure, runOnboardingJob, skipped, type OnboardingJobResult, type OnboardingObservability } from "./observability.js";
 import { clipAtSentence, serializeForPrompt } from "./promptData.js";
 
@@ -40,14 +40,28 @@ const parsePurpose = (raw: string, language: string | null): string | null => {
   }
 };
 
-/** The operator's current procedure while it is the one this job was asked about; null once it changed or went. */
-const currentProcedure = async (briefs: BriefStore, brief: BriefRecord, digest: string): Promise<{ text: string } | null | "gone"> => {
+/**
+ * The operator's current procedure while it is the one this job was asked about: its text, or
+ * `{ text: null }` for a skipped one. Null once the answer changed; "gone" while there is none yet.
+ */
+const currentProcedure = async (briefs: BriefStore, brief: BriefRecord, digest: string): Promise<{ text: string | null } | null | "gone"> => {
   const slot = slotOf(await briefs.listSlots(brief.id), "procedure");
+  if (slot?.record.status === "skipped") return digest === SKIPPED_PROCEDURE ? { text: null } : null;
   if (!slot || slot.record.status !== "settled" || !slot.value) return "gone";
   return procedureDigest(slot.value.text) === digest ? slot.value : null;
 };
 
-const businessFacts = async (briefs: BriefStore, briefId: string) => {
+/** What the agent is for when there is no procedure: the business's own facts, as data for the models. */
+const purposeFromFacts = (facts: BusinessFacts): string =>
+  [facts.businessName, facts.firstQuestion, ...(facts.handOffSituations ?? [])].filter((part): part is string => part !== undefined).join("\n");
+
+interface BusinessFacts {
+  readonly businessName?: string;
+  readonly firstQuestion?: string;
+  readonly handOffSituations?: string[];
+}
+
+const businessFacts = async (briefs: BriefStore, briefId: string): Promise<BusinessFacts> => {
   const slots = await briefs.listSlots(briefId);
   const businessName = slotOf(slots, "business_name")?.value?.text;
   const firstQuestion = slotOf(slots, "first_question")?.value?.text;
@@ -78,8 +92,8 @@ const askPurpose = async (
   deps: AssembleJobDependencies,
   brief: BriefRecord,
   digest: string,
-  procedure: string,
-  facts: { businessName?: string; firstQuestion?: string },
+  procedure: string | null,
+  facts: BusinessFacts,
   signal: AbortSignal,
 ): Promise<string> => {
   const raw = await deps.models.complete({
@@ -128,11 +142,12 @@ const assemble = async (
     deps.packs.draft({
       workspaceId: brief.workspaceId,
       agentId: brief.agentId,
-      purpose: procedure.text,
-      procedure: procedure.text,
+      purpose: procedure.text ?? purposeFromFacts(facts),
+      ...(procedure.text === null ? {} : { procedure: procedure.text }),
       facts,
       language: brief.agentLanguage,
       // The procedure answers what should happen when a visitor needs a person, so its routine hands off.
+      // Without one, the message-taking routine is what carries the visitor to a person.
       requiresHandOff: true,
       signal,
     }),
@@ -144,7 +159,7 @@ const assemble = async (
     await writePack(deps, brief.id, pack.value);
     deps.metrics?.incrementCounter("onboarding_routine_origin_total", {
       help: "Routines drafted for a job description, by how they came to be.",
-      labels: { origin: pack.value.routine?.origin ?? "none" },
+      labels: { origin: procedure.text === null && pack.value.routine ? "message_taking" : pack.value.routine?.origin ?? "none" },
     });
   }
   if (purpose.status === "fulfilled") await writeGenerated(deps, brief.id, "purpose", { text: purpose.value }, "proposed");
@@ -168,7 +183,7 @@ const giveUp = async (deps: AssembleJobDependencies, payload: { workspaceId: str
   }
 };
 
-/** `onboarding.assemble`: the routine, the never list and the purpose, drafted from the operator's procedure. */
+/** `onboarding.assemble`: the routine, the never list and the purpose, drafted from the operator's procedure, or the message-taking routine when they skipped it. */
 export const createAssembleJobHandler = (deps: AssembleJobDependencies): BackgroundJobHandlerRegistration =>
   backgroundJobHandler(
     assembleJob,

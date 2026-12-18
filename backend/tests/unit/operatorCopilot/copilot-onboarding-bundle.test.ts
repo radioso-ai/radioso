@@ -111,7 +111,7 @@ const item = (itemKey: string, kind: JobDescriptionPayload["items"][number]["kin
 const payload: JobDescriptionPayload = {
   name: "Mira",
   summary: "Mira answers guests' questions about stays at Stillwater Retreat and takes booking changes for the team.",
-  presentation: { agentPublished: false },
+  presentation: { agentPublished: false, routineDrafted: true },
   briefId: BRIEF,
   briefVersion: 12,
   items: [item("name", "name", false, "live"), item("instruction", "instruction", false), item("greeting", "greeting", true), item("rule:directive-1", "rule", true), item("routine", "routine", true), item("hand_off", "hand_off", false, "fixed")],

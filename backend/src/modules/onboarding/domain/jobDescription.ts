@@ -82,7 +82,9 @@ const voiceOf = (slots: readonly BriefSlotRecord[]): JobDescriptionContent["voic
 
 const waitsOf = (slots: readonly BriefSlotRecord[], name: JobDescriptionContent["name"] | null): JobDescriptionWait[] => {
   const waits: JobDescriptionWait[] = [];
-  if (slotOf(slots, "procedure")?.record.status !== "settled") waits.push("procedure");
+  // A skipped procedure is answered: the drafting that follows it writes the message-taking routine.
+  const procedureStatus = slotOf(slots, "procedure")?.record.status;
+  if (procedureStatus !== "settled" && procedureStatus !== "skipped") waits.push("procedure");
   else if ((["routine", "never_list", "purpose"] as const).some((key) => slotOf(slots, key) === null)) waits.push("assemble");
   else if (!slotOf(slots, "purpose")?.value) waits.push("purpose_missing");
   if (slotOf(slots, "voice_options") === null) waits.push("identity_options");
@@ -179,7 +181,7 @@ export const readJobDescription = (facts: JobDescriptionFacts): JobDescriptionRe
   const payload: JobDescriptionPayload = {
     name: name.text,
     summary: purpose,
-    presentation: { agentPublished: facts.agent.published },
+    presentation: { agentPublished: facts.agent.published, routineDrafted: content.routine?.value != null },
     briefId: facts.brief.id,
     briefVersion: facts.brief.version,
     items: itemsOf(content, facts.agent.members),

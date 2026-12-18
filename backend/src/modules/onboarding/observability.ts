@@ -81,6 +81,16 @@ export const runOnboardingJob = async (
   });
 };
 
+/** URLs a job left out of the slot it writes for running past `SLOT_URL_MAX_LENGTH`; counted, never logged. */
+export const countDroppedUrls = (observability: OnboardingObservability, input: { readonly job: string; readonly count: number }): void => {
+  if (input.count === 0) return;
+  observability.metrics?.incrementCounter("onboarding_urls_dropped_total", {
+    help: "URLs onboarding left out of a slot for running past its length limit, by job.",
+    labels: { job: input.job },
+    value: input.count,
+  });
+};
+
 /** A model call that failed or answered out of shape, logged by class; the job carries on without it. */
 export const logModelFailure = (
   observability: OnboardingObservability,

@@ -1,10 +1,10 @@
-import { backgroundJobHandler, type BackgroundJobHandlerRegistration } from "../../shared/background-jobs/index.js";
+import { backgroundJobHandler, type BackgroundJobHandlerRegistration, type BackgroundJobQueue } from "../../shared/background-jobs/index.js";
 import { AppError } from "../../shared/domain/errors.js";
 import { USAGE_LIMIT_EXCEEDED_CODE } from "../../shared/domain/usageLimitPolicy.js";
 import { questionStateOf, slotOf } from "./briefFacts.js";
 import type { BriefStore } from "./contracts/briefs.js";
 import type { SiteUrlDiscovery, SourceProgress, WebsiteSources } from "./contracts/reading.js";
-import { startCrawlJob, UPLOAD_RESERVE, type CrawlStartTrigger } from "./jobs.js";
+import { onboardingJobRequests, startCrawlJob, UPLOAD_RESERVE, type CrawlStartTrigger } from "./jobs.js";
 import { completed, runOnboardingJob, skipped, type OnboardingJobResult, type OnboardingObservability } from "./observability.js";
 
 /** The crawler takes at most this many seeds. */
@@ -15,6 +15,7 @@ interface StartCrawlJobDependencies extends OnboardingObservability {
   readonly progress: SourceProgress;
   readonly websites: Pick<WebsiteSources, "pageLimit" | "startCrawl">;
   readonly discovery: SiteUrlDiscovery;
+  readonly jobs: Pick<BackgroundJobQueue, "enqueue">;
 }
 
 /** The ranked pages first, then the site's other pages shallowest first. */
@@ -47,8 +48,13 @@ const startCrawl = async (
   };
   const slots = await deps.briefs.listSlots(brief.id);
   const ranking = (slotOf(slots, "ranked_pages")?.value?.sources ?? []).find((entry) => entry.sourceId === source.id);
-  // The timer stands in for a question that never comes; once one is recorded, its ranking starts the crawl.
-  if (payload.trigger === "timer" && ranking === undefined && questionStateOf(slots).kind === "recorded") return skipped("not_ready");
+  // The timer stands in for a question that never comes; once one is recorded, its ranking starts the
+  // crawl. A question recorded while the site was being added can have asked for no ranking of it, so
+  // the timer asks (the request is keyed, so a ranking already queued is not asked twice).
+  if (payload.trigger === "timer" && ranking === undefined && questionStateOf(slots).kind === "recorded") {
+    await deps.jobs.enqueue(onboardingJobRequests.rankPages({ workspaceId: brief.workspaceId, briefId: brief.id, sourceId: source.id }));
+    return skipped("not_ready");
+  }
   const seedUrls = await seedOrder(deps, site.url, ranking?.urls ?? [], signal);
   let started: Awaited<ReturnType<WebsiteSources["startCrawl"]>>;
   try {

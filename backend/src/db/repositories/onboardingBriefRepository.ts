@@ -16,6 +16,7 @@ import {
 } from "../../modules/onboarding/contracts/briefs.js";
 import {
   InvalidSlotValueError,
+  RANKED_SOURCES_MAX,
   slotSourceRefSchema,
   slotValueSchemas,
   slotValueToStore,
@@ -225,8 +226,13 @@ export class OnboardingBriefRepository implements BriefStore {
   async recordRankedPages({ briefId, entry }: { briefId: string; entry: RankedPagesEntry }): Promise<void> {
     if (!slotValueSchemas.ranked_pages.shape.sources.element.safeParse(entry).success) throw new InvalidSlotValueError("ranked_pages");
     const entryJson = toJsonb(entry);
+    const others = sql`COALESCE((
+      SELECT jsonb_agg(entry) FROM jsonb_array_elements(COALESCE(onboarding_brief_slots.value -> 'sources', '[]'::jsonb)) AS entry
+      WHERE entry ->> 'sourceId' <> ${entry.sourceId}
+    ), '[]'::jsonb)`;
     await this.db.transaction().execute(async (trx) => {
-      // One statement, so two sites ranked at once each keep the other's entry.
+      // One statement, so two sites ranked at once each keep the other's entry. A full list keeps
+      // the sites it holds, so the whole list always reads back under its schema.
       await trx
         .insertInto("onboarding_brief_slots")
         .values({
@@ -239,10 +245,8 @@ export class OnboardingBriefRepository implements BriefStore {
           updated_at: currentTimestamp(),
         })
         .onConflict((conflict) => conflict.columns(["brief_id", "slot_key"]).doUpdateSet({
-          value: sql`jsonb_build_object('sources', COALESCE((
-            SELECT jsonb_agg(entry) FROM jsonb_array_elements(COALESCE(onboarding_brief_slots.value -> 'sources', '[]'::jsonb)) AS entry
-            WHERE entry ->> 'sourceId' <> ${entry.sourceId}
-          ), '[]'::jsonb) || jsonb_build_array(${entryJson}))`,
+          value: sql`CASE WHEN jsonb_array_length(${others}) >= ${RANKED_SOURCES_MAX}::int THEN onboarding_brief_slots.value
+            ELSE jsonb_build_object('sources', ${others} || jsonb_build_array(${entryJson})) END`,
           updated_at: currentTimestamp(),
         }))
         .execute();
@@ -320,6 +324,12 @@ export class OnboardingBriefRepository implements BriefStore {
     transaction?: BriefStoreTransaction,
   ): Promise<void> {
     const sources = sql`(SELECT count(*)::int FROM onboarding_brief_sources WHERE brief_id = ${briefId})`;
+    // The digest `questionDigest` in jobs.ts takes: the first 16 hex of the text's UTF-8 SHA-256.
+    const currentQuestion = sql<boolean>`EXISTS (
+      SELECT 1 FROM onboarding_brief_slots
+      WHERE brief_id = ${briefId} AND slot_key = 'first_question' AND status = 'settled'
+        AND left(encode(sha256(convert_to(value ->> 'text', 'UTF8')), 'hex'), 16) = ${questionDigest}
+    )`;
     await (transaction ?? this.db)
       .updateTable("onboarding_briefs")
       .set({
@@ -327,6 +337,16 @@ export class OnboardingBriefRepository implements BriefStore {
         updated_at: currentTimestamp(),
       })
       .where("id", "=", briefId)
+      .where(currentQuestion)
+      .execute();
+  }
+
+  async clearFirstAnswerEnded({ briefId }: { briefId: string }): Promise<void> {
+    await this.db
+      .updateTable("onboarding_briefs")
+      .set({ observed: sql`observed - 'firstAnswerEnded'`, updated_at: currentTimestamp() })
+      .where("id", "=", briefId)
+      .where(sql<boolean>`observed ? 'firstAnswerEnded'`)
       .execute();
   }
 

@@ -16,7 +16,8 @@ import type {
   WebsiteProgress,
 } from "../../src/modules/onboarding/contracts/reading.js";
 import { OnboardingService, type OnboardingServiceDependencies } from "../../src/modules/onboarding/briefService.js";
-import { slotValueToStore } from "../../src/modules/onboarding/contracts/slots.js";
+import { RANKED_SOURCES_MAX, slotValueToStore } from "../../src/modules/onboarding/contracts/slots.js";
+import { questionDigest as digestOf } from "../../src/modules/onboarding/jobs.js";
 import type { BackgroundJobEnqueueReceipt, BackgroundJobRequest } from "../../src/shared/background-jobs/index.js";
 import { fixedSetupOutcomes } from "./setupSignals.js";
 
@@ -99,7 +100,9 @@ export class InMemoryBriefStore implements BriefStore {
   async recordRankedPages({ briefId, entry }: { briefId: string; entry: RankedPagesEntry }) {
     const slots = this.slots.get(briefId) ?? [];
     const current = slots.find((slot) => slot.key === "ranked_pages")?.value as { sources: RankedPagesEntry[] } | undefined;
-    const sources = [...(current?.sources ?? []).filter((item) => item.sourceId !== entry.sourceId), entry];
+    const others = (current?.sources ?? []).filter((item) => item.sourceId !== entry.sourceId);
+    if (others.length >= RANKED_SOURCES_MAX) return;
+    const sources = [...others, entry];
     await this.writeSlot({ briefId, key: "ranked_pages", value: { sources }, origin: "generated", status: "settled", sourceRef: null });
   }
 
@@ -146,8 +149,18 @@ export class InMemoryBriefStore implements BriefStore {
   async recordFirstAnswerEnded({ briefId, questionDigest, reason }: { briefId: string; questionDigest: string; reason: FirstAnswerEndReason }) {
     const brief = this.briefs.get(briefId);
     if (!brief) return;
+    const question = this.slots.get(briefId)?.find((slot) => slot.key === "first_question");
+    const text = (question?.value as { text?: unknown } | undefined)?.text;
+    if (question?.status !== "settled" || typeof text !== "string" || digestOf(text) !== questionDigest) return;
     const sources = this.sources.filter((source) => source.briefId === briefId).length;
     this.briefs.set(briefId, { ...brief, observed: { ...brief.observed, firstAnswerEnded: { questionDigest, reason, sources } } });
+  }
+
+  async clearFirstAnswerEnded({ briefId }: { briefId: string }) {
+    const brief = this.briefs.get(briefId);
+    if (!brief?.observed.firstAnswerEnded) return;
+    const { firstAnswerEnded: _ended, ...observed } = brief.observed;
+    this.briefs.set(briefId, { ...brief, observed });
   }
 
   slotValue(briefId: string, key: string): unknown {

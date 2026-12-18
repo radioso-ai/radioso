@@ -225,6 +225,33 @@ describe("onboarding.rank_pages", () => {
     ]);
   });
 
+  it("offers only pages the ranking can store, and counts the ones it leaves out", async () => {
+    const w = await world();
+    w.progress.websites.set(SITE_SOURCE, { url: "https://stillwater.example", crawl: null, rankedPages: [] });
+    const site = await w.addSite();
+    await w.ask();
+    const long = { url: `https://stillwater.example/${"a".repeat(2100)}`, depth: 1 };
+    const complete = vi.fn(async () => JSON.stringify({ picks: [2], none: false }));
+    const { handler } = handlerFor(w, complete, [candidates[0], long, candidates[2]]);
+
+    await handler.run({ workspaceId: WORKSPACE, briefId: w.brief.id, sourceId: site.id }, context());
+
+    expect((complete.mock.calls as unknown as [{ prompt: string }][])[0]?.[0].prompt).not.toContain("a".repeat(2100));
+    expect(w.briefs.slotValue(w.brief.id, "ranked_pages")).toEqual({
+      sources: [{ sourceId: site.id, urls: ["https://stillwater.example/anreise/parken"], outcome: "ranked" }],
+    });
+    expect(w.observability.metrics.incrementCounter).toHaveBeenCalledWith("onboarding_urls_dropped_total", expect.objectContaining({ labels: { job: "onboarding.rank_pages" }, value: 1 }));
+  });
+
+  it("keeps the rankings of the sites a full list holds", async () => {
+    const w = await world();
+    const sites = Array.from({ length: 21 }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`);
+    for (const sourceId of sites) await w.briefs.recordRankedPages({ briefId: w.brief.id, entry: { sourceId, urls: [], outcome: "no_picks" } });
+    await w.briefs.recordRankedPages({ briefId: w.brief.id, entry: { sourceId: sites[0], urls: ["https://stillwater.example/rooms"], outcome: "ranked" } });
+    const stored = (w.briefs.slotValue(w.brief.id, "ranked_pages") as { sources: { sourceId: string }[] }).sources;
+    expect(stored.map((entry) => entry.sourceId).sort()).toEqual(sites.slice(0, 20).sort());
+  });
+
   it("waits for the question, and ranks a site once", async () => {
     const w = await world();
     w.progress.websites.set(SITE_SOURCE, { url: "https://stillwater.example", crawl: null, rankedPages: [] });
@@ -251,7 +278,7 @@ describe("onboarding.start_crawl", () => {
       { url: "https://stillwater.example/rooms", depth: 1 },
       { url: "https://stillwater.example/anreise/parken", depth: 2 },
     ]) };
-    const handler = createStartCrawlJobHandler({ ...w.observability, briefs: w.briefs, progress: w.progress, websites, discovery });
+    const handler = createStartCrawlJobHandler({ ...w.observability, briefs: w.briefs, progress: w.progress, websites, discovery, jobs: w.jobs });
     return { handler, websites, discovery };
   };
 
@@ -292,12 +319,16 @@ describe("onboarding.start_crawl", () => {
     expect(w.current().observed.crawlStartFailedSourceIds).toEqual([w.site.id]);
   });
 
-  it("leaves a recorded question's crawl to its ranking when the timer fires first", async () => {
+  it("asks for a recorded question's ranking when the timer finds none, and leaves the crawl to that ranking", async () => {
+    // The question was recorded while the site was being added, so neither call asked for the site's ranking.
     const w = await ready();
     await w.ask();
     const { handler, websites } = handlerFor(w);
     await expect(handler.run({ ...w.payload, trigger: "timer" }, context())).resolves.toEqual({ skipped: "not_ready" });
     expect(websites.startCrawl).not.toHaveBeenCalled();
+    expect(w.jobs.ofKind("onboarding.rank_pages").map((request) => request.payload)).toEqual([
+      { workspaceId: WORKSPACE, briefId: w.brief.id, sourceId: w.site.id },
+    ]);
 
     await w.briefs.recordRankedPages({ briefId: w.brief.id, entry: { sourceId: w.site.id, urls: [], outcome: "no_picks" } });
     await handler.run({ ...w.payload, trigger: "timer" }, context());
@@ -370,6 +401,16 @@ describe("onboarding.first_answer", () => {
     expect(w.observability.metrics.observeHistogram).toHaveBeenCalledWith("onboarding_first_answer_seconds", expect.objectContaining({ value: expect.any(Number) }));
   });
 
+  it("cites a source whose address the slot cannot store without its address, and counts it", async () => {
+    const long = `https://stillwater.example/${"a".repeat(2100)}`;
+    const w = await ready({ ...answered, citations: [{ documentId: PAGE_DOC, chunkId: "chunk-page", title: "Getting here", sourceUrl: long }] });
+    await w.handler.run(w.payload, context());
+    expect((w.briefs.slotValue(w.brief.id, "first_answer") as { cited: unknown[] }).cited).toEqual([
+      { documentId: PAGE_DOC, title: "Getting here", url: null, page: null, readPosition: { position: 2, of: 41 } },
+    ]);
+    expect(w.observability.metrics.incrementCounter).toHaveBeenCalledWith("onboarding_urls_dropped_total", expect.objectContaining({ labels: { job: "onboarding.first_answer" }, value: 1 }));
+  });
+
   it("answers a question once: a rerun of the same key changes nothing", async () => {
     const w = await ready();
     await w.handler.run(w.payload, context());
@@ -394,7 +435,11 @@ describe("onboarding.first_answer", () => {
     const w = await ready({ outcome: "in_progress" });
     await expect(w.handler.run(w.payload, context())).rejects.toThrow();
     expect(w.briefs.slotValue(w.brief.id, "first_answer")).toBeUndefined();
-    expect(firstAnswerJob.policy.retryDelaysSeconds?.every((seconds) => seconds > 300)).toBe(true);
+    const delays = firstAnswerJob.policy.retryDelaysSeconds ?? [];
+    const retries = Array.from({ length: firstAnswerJob.policy.maxAttempts - 1 }, (_, index) => delays[Math.min(index, delays.length - 1)] ?? 0);
+    // A provider blip is retried soon; the retries together outlast Test Chat's 300-second lease.
+    expect(retries[0]).toBeLessThan(60);
+    expect(retries.reduce((total, seconds) => total + seconds, 0)).toBeGreaterThan(300);
   });
 
   it("stops without an answer when the plan refuses the turn, and says so on the brief; retries a failed turn", async () => {
@@ -406,6 +451,14 @@ describe("onboarding.first_answer", () => {
     const failed = await ready({ outcome: "failed", failureCode: "provider_unavailable" });
     await expect(failed.handler.run(failed.payload, context())).rejects.toThrow();
     expect(failed.briefs.slotValue(failed.brief.id, "first_answer")).toBeUndefined();
+  });
+
+  it("keeps the current question's end when an earlier question's job gives up", async () => {
+    const w = await ready();
+    await w.ask("Do you have a sauna?");
+    await w.briefs.recordFirstAnswerEnded({ briefId: w.brief.id, questionDigest: questionDigest("Do you have a sauna?"), reason: "usage_limit" });
+    await w.handler.onDeadLetter?.(w.payload, { jobId: "job", attempt: 3, idempotencyKey: null, error: "FirstAnswerTurnFailedError", cause: undefined, transaction: undefined as never });
+    expect(w.current().observed.firstAnswerEnded).toMatchObject({ questionDigest: questionDigest("Do you have a sauna?"), reason: "usage_limit" });
   });
 
   it("records on the brief that the first answer gave up once its job is dead-lettered", async () => {

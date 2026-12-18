@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { OnboardingBriefRepository } from "../../src/db/repositories/onboardingBriefRepository.js";
 import { OnboardingMaterialRepository } from "../../src/db/repositories/onboardingMaterialRepository.js";
 import { InvalidSlotValueError } from "../../src/modules/onboarding/contracts/slots.js";
+import { questionDigest } from "../../src/modules/onboarding/jobs.js";
 import { Database } from "../../src/shared/infra/database.js";
 import { resolveIntegrationDatabase } from "./support/integrationDatabase.js";
 
@@ -118,7 +119,11 @@ describeIntegration("onboarding briefs and their material (Postgres)", () => {
     it("records what the jobs observed in a shape the reconcile snapshot still swaps against", async () => {
       const { brief } = await briefs.findOrCreate({ workspaceId, agentId, operatorUserId: operatorId, operatorLanguage: "en" });
       const sourceId = randomUUID();
-      await briefs.recordFirstAnswerEnded({ briefId: brief.id, questionDigest: "0123456789abcdef", reason: "usage_limit" });
+      const question = "Gibt es Parkplätze am Haus?";
+      await briefs.writeSlot({ briefId: brief.id, key: "first_question", value: { text: question, language: null }, origin: "operator", status: "settled", sourceRef: null });
+      await briefs.recordFirstAnswerEnded({ briefId: brief.id, questionDigest: questionDigest(question), reason: "usage_limit" });
+      // An earlier question's job never replaces the current question's end.
+      await briefs.recordFirstAnswerEnded({ briefId: brief.id, questionDigest: questionDigest("Do you have a sauna?"), reason: "answer_failed" });
       await briefs.recordCrawlStartFailed({ briefId: brief.id, sourceId });
       await briefs.recordCrawlStartFailed({ briefId: brief.id, sourceId });
       await briefs.markDocumentsRead({ briefId: brief.id, documentIds: ["doc-a", "doc-b"] });
@@ -127,7 +132,7 @@ describeIntegration("onboarding briefs and their material (Postgres)", () => {
 
       const observed = (await briefs.find({ workspaceId, briefId: brief.id }))!.observed;
       expect(observed).toMatchObject({
-        firstAnswerEnded: { questionDigest: "0123456789abcdef", reason: "usage_limit", sources },
+        firstAnswerEnded: { questionDigest: questionDigest(question), reason: "usage_limit", sources },
         crawlStartFailedSourceIds: [sourceId],
         firstReadDocumentIds: ["doc-a", "doc-b", "doc-c"],
       });
@@ -135,6 +140,23 @@ describeIntegration("onboarding briefs and their material (Postgres)", () => {
 
       await briefs.clearCrawlStartFailed({ briefId: brief.id, sourceId });
       expect((await briefs.find({ workspaceId, briefId: brief.id }))?.observed.crawlStartFailedSourceIds).toEqual([]);
+      await briefs.clearFirstAnswerEnded({ briefId: brief.id });
+      expect((await briefs.find({ workspaceId, briefId: brief.id }))?.observed.firstAnswerEnded).toBeUndefined();
+    });
+
+    it("keeps a full ranking list as it is, so the whole list reads back under its schema", async () => {
+      const { brief } = await briefs.findOrCreate({ workspaceId, agentId, operatorUserId: operatorId, operatorLanguage: "en" });
+      for (let n = 0; n < 25; n += 1) {
+        await briefs.recordRankedPages({ briefId: brief.id, entry: { sourceId: randomUUID(), urls: [], outcome: "no_picks" } });
+      }
+      const ranked = async () => ((await briefs.listSlots(brief.id)).find((entry) => entry.key === "ranked_pages")?.value as { sources: { sourceId: string; outcome: string }[] }).sources;
+      const full = await ranked();
+      expect(full).toHaveLength(20);
+
+      await briefs.recordRankedPages({ briefId: brief.id, entry: { sourceId: full[0].sourceId, urls: ["https://stillwater.example/rooms"], outcome: "ranked" } });
+      const replaced = await ranked();
+      expect(replaced).toHaveLength(20);
+      expect(replaced.find((entry) => entry.sourceId === full[0].sourceId)?.outcome).toBe("ranked");
     });
 
     it("refuses a slot value its key's schema does not take, and keeps a skipped slot's empty value", async () => {

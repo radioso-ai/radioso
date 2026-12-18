@@ -167,7 +167,7 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
     jobHandlers: [
       createFirstReadJobHandler({ ...observability, briefs, progress: material, keyPages: keyPageReader(input.keyPages), excerpts: material, languages, models }),
       createRankPagesJobHandler({ ...observability, briefs, progress: material, discovery, languages, models, jobs: input.queue }),
-      createStartCrawlJobHandler({ ...observability, briefs, progress: material, websites, discovery }),
+      createStartCrawlJobHandler({ ...observability, briefs, progress: material, websites, discovery, jobs: input.queue }),
       createFirstAnswerJobHandler({ ...observability, briefs, progress: material, probe: draftAnswerProbe(createKeyedTestTurns(input.executions), accountOf), excerpts: material }),
     ],
   };

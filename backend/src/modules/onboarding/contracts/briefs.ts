@@ -108,7 +108,11 @@ export interface BriefStore {
     sourceRef: SlotSourceRef | null;
     replaceOnlyOrigins?: readonly SlotOrigin[];
   }): Promise<boolean>;
-  /** Replaces one site's entry in `ranked_pages`, checked against the slot's schema, leaving the other sites' entries as they are. */
+  /**
+   * Replaces one site's entry in `ranked_pages`, checked against the slot's schema, leaving the other
+   * sites' entries as they are. A list already holding `RANKED_SOURCES_MAX` other sites keeps them,
+   * and the new site's crawl starts unranked.
+   */
   recordRankedPages(input: { briefId: string; entry: RankedPagesEntry }): Promise<void>;
   /** Sets the visitors' language while the brief has none. */
   setAgentLanguage(input: { briefId: string; tag: string }): Promise<void>;
@@ -121,6 +125,12 @@ export interface BriefStore {
   clearCrawlStartFailed(input: { briefId: string; sourceId: string }): Promise<void>;
   /** Adds documents to those the first read has read, so reconcile asks for no second read of them. */
   markDocumentsRead(input: { briefId: string; documentIds: readonly string[] }): Promise<void>;
-  /** Records that the first answer to the question ended without an answer, with the brief's source count now. */
+  /**
+   * Records that the first answer to the question ended without an answer, with the brief's source
+   * count now; only while the brief's recorded question has `questionDigest`, so an earlier
+   * question's job never replaces the current question's end.
+   */
   recordFirstAnswerEnded(input: { briefId: string; questionDigest: string; reason: FirstAnswerEndReason }, transaction?: BriefStoreTransaction): Promise<void>;
+  /** Forgets how the first answer ended, once the operator records the question again. */
+  clearFirstAnswerEnded(input: { briefId: string }): Promise<void>;
 }

@@ -2,9 +2,9 @@ import { backgroundJobHandler, type BackgroundJobHandlerRegistration } from "../
 import { readBriefFacts, slotOf, type BriefFacts } from "./briefFacts.js";
 import type { BriefStore } from "./contracts/briefs.js";
 import type { DocumentExcerpts, DraftAnswerCitation, DraftAnswerProbe, SourceProgress } from "./contracts/reading.js";
-import type { SlotValue } from "./contracts/slots.js";
+import { SLOT_URL_MAX_LENGTH, type SlotValue } from "./contracts/slots.js";
 import { firstAnswerJob, questionDigest } from "./jobs.js";
-import { completed, runOnboardingJob, skipped, type OnboardingJobResult, type OnboardingObservability } from "./observability.js";
+import { completed, countDroppedUrls, runOnboardingJob, skipped, type OnboardingJobResult, type OnboardingObservability } from "./observability.js";
 
 const MAX_CITED = 5;
 
@@ -45,10 +45,13 @@ const citedSources = async (deps: FirstAnswerJobDependencies, workspaceId: strin
     deps.excerpts.chunkPages({ workspaceId, chunkIds: firstPerDocument.map((citation) => citation.chunkId) }),
     deps.progress.readPositions({ workspaceId, documentIds: firstPerDocument.map((citation) => citation.documentId) }),
   ]);
+  // A source address the slot cannot store is left out, and the source is still cited.
+  const storable = (url: string | null): url is string => url !== null && url.length <= SLOT_URL_MAX_LENGTH;
+  countDroppedUrls(deps, { job: firstAnswerJob.kind, count: firstPerDocument.filter((citation) => citation.sourceUrl !== null && !storable(citation.sourceUrl)).length });
   return firstPerDocument.map((citation) => ({
     documentId: citation.documentId,
     title: citation.title.slice(0, 500),
-    url: citation.sourceUrl,
+    url: storable(citation.sourceUrl) ? citation.sourceUrl : null,
     page: pages.get(citation.chunkId) ?? null,
     readPosition: positions.get(citation.documentId) ?? null,
   }));

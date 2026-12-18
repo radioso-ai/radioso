@@ -229,6 +229,8 @@ export class OnboardingService {
 
   /** The question decides each site's crawl: ranked pages first when it was answered, unseeded at once when skipped. */
   private async afterFirstQuestion(brief: BriefRecord, skipped: boolean): Promise<void> {
+    // A question recorded again, the same words included, asks for its answer again.
+    if (!skipped) await this.deps.briefs.clearFirstAnswerEnded({ briefId: brief.id });
     const websites = (await this.deps.briefs.listSources(brief.id)).filter((source) => source.kind === "website");
     for (const source of websites) {
       const payload = { workspaceId: brief.workspaceId, briefId: brief.id, sourceId: source.id };

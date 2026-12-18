@@ -63,9 +63,9 @@ export const startCrawlJob = defineBackgroundJob({
 });
 
 /**
- * Runs the draft's first answer to the operator's question, once per question. A retry waits out
- * Test Chat's 300-second attempt lease, so a turn a crashed run left running reads failed by then
- * and is retried instead of waited on again.
+ * Runs the draft's first answer to the operator's question, once per question. The first retry
+ * comes soon, for a provider blip; by the last, Test Chat's 300-second attempt lease has run out,
+ * so a turn a crashed run left running reads failed and is retried instead of waited on again.
  */
 export const firstAnswerJob = defineBackgroundJob({
   kind: "onboarding.first_answer",
@@ -74,7 +74,7 @@ export const firstAnswerJob = defineBackgroundJob({
   maxAttempts: 3,
   leaseSeconds: 240,
   timeoutSeconds: 180,
-  retryDelaysSeconds: [330],
+  retryDelaysSeconds: [20, 330],
 });
 
 /** The question's version: the first answer runs once per distinct question. */

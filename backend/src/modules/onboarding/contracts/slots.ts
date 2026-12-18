@@ -16,8 +16,13 @@ export type SlotStatus = (typeof slotStatuses)[number];
 /** Origins an operator gave; nothing a job writes ever replaces them. */
 export const OPERATOR_ORIGINS: readonly SlotOrigin[] = ["operator", "operator_choice", "operator_kept"];
 
+/** The longest URL a slot stores; a job leaves a longer one out of the slot it writes. */
+export const SLOT_URL_MAX_LENGTH = 2048;
+/** The most sites a brief keeps a ranking for. */
+export const RANKED_SOURCES_MAX = 20;
+
 export const slotSourceRefSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("page"), documentId: z.string().uuid().nullable(), url: z.string().url().max(2048) }),
+  z.object({ kind: z.literal("page"), documentId: z.string().uuid().nullable(), url: z.string().url().max(SLOT_URL_MAX_LENGTH) }),
   z.object({ kind: z.literal("document"), documentId: z.string().uuid(), page: z.number().int().positive().nullable() }),
   z.object({ kind: z.literal("operator"), copilotMessageId: z.string().uuid().nullable() }),
 ]);
@@ -31,7 +36,7 @@ const languageTag = z.string().min(2).max(35);
 const citedSourceSchema = z.object({
   documentId: z.string().uuid(),
   title: z.string().max(500),
-  url: z.string().max(2048).nullable(),
+  url: z.string().max(SLOT_URL_MAX_LENGTH).nullable(),
   page: z.number().int().positive().nullable(),
   /** "Read 2nd of 41": where the cited page stands among the pages its source read. */
   readPosition: z.object({ position: z.number().int().positive(), of: z.number().int().positive() }).nullable(),
@@ -62,9 +67,9 @@ export const slotValueSchemas = {
   ranked_pages: z.object({
     sources: z.array(z.object({
       sourceId: z.string().uuid(),
-      urls: z.array(z.string().url().max(2048)).max(3),
+      urls: z.array(z.string().url().max(SLOT_URL_MAX_LENGTH)).max(3),
       outcome: z.enum(["ranked", "no_picks", "no_candidates", "model_failed"]),
-    })).max(20),
+    })).max(RANKED_SOURCES_MAX),
   }),
   /** The draft's first answer. Its text stays in Test Chat's store, under Test Chat's retention. */
   first_answer: z.object({

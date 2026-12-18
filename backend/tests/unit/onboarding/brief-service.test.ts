@@ -285,6 +285,24 @@ describe("sync", () => {
     expect((await service.sync({ workspaceId: WORKSPACE, briefId: brief.id })).firstAnswer).toEqual({ state: "open" });
   });
 
+  it("asks for an ended first answer again when the operator records the same question again", async () => {
+    const { service, start, progress, jobs, briefs } = setup();
+    progress.documentsById.set(BROCHURE, readyBrochure);
+    const brief = await start();
+    await service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "file", documentIds: [BROCHURE] } });
+    await service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "first_question", text: "Can I bring my dog?" } });
+    await briefs.recordFirstAnswerEnded({ briefId: brief.id, questionDigest: questionDigest("Can I bring my dog?"), reason: "usage_limit" });
+    expect((await service.sync({ workspaceId: WORKSPACE, briefId: brief.id })).firstAnswer).toEqual({ state: "closed", reason: "usage_limit" });
+    jobs.requests.length = 0;
+
+    // After a plan upgrade, say: the same words, recorded again.
+    await service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "first_question", text: "Can I bring my dog?" } });
+    const reopened = await service.sync({ workspaceId: WORKSPACE, briefId: brief.id });
+    expect(reopened.firstAnswer).toEqual({ state: "open" });
+    expect(briefs.briefs.get(brief.id)?.observed.firstAnswerEnded).toBeUndefined();
+    expect(jobs.ofKind("onboarding.first_answer")).toHaveLength(1);
+  });
+
   it("reads a file's excerpts once the file first becomes ready", async () => {
     const { service, start, progress, jobs, briefs } = setup();
     progress.documentsById.set(BROCHURE, readyBrochure);

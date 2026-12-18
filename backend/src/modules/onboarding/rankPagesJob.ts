@@ -5,8 +5,9 @@ import { renderPromptTemplate } from "../../shared/infra/prompts/promptLoader.js
 import { questionStateOf, slotOf } from "./briefFacts.js";
 import type { BriefStore, RankedPagesEntry } from "./contracts/briefs.js";
 import type { DiscoveredPage, LanguageDetector, OnboardingModelCalls, SiteUrlDiscovery, SourceProgress } from "./contracts/reading.js";
+import { SLOT_URL_MAX_LENGTH } from "./contracts/slots.js";
 import { onboardingJobRequests, rankPagesJob } from "./jobs.js";
-import { completed, logModelFailure, runOnboardingJob, skipped, type OnboardingJobResult, type OnboardingObservability } from "./observability.js";
+import { completed, countDroppedUrls, logModelFailure, runOnboardingJob, skipped, type OnboardingJobResult, type OnboardingObservability } from "./observability.js";
 import { serializeForPrompt } from "./promptData.js";
 
 const RANK_PAGES_PROMPT_PATH = "onboarding/rank-pages.md";
@@ -75,7 +76,10 @@ const rank = async (
 
   const site = await deps.progress.website({ workspaceId: brief.workspaceId, documentSourceId: source.documentSourceId, crawlJobId: source.crawlJobId, rankedUrls: [] });
   if (!site.url) return skipped("source_gone");
-  const candidates = (await deps.discovery.discover({ url: site.url, max: MAX_CANDIDATES, signal }).catch(() => [])).slice(0, MAX_CANDIDATES);
+  const discovered = (await deps.discovery.discover({ url: site.url, max: MAX_CANDIDATES, signal }).catch(() => [])).slice(0, MAX_CANDIDATES);
+  // Only a page the ranking slot can store is offered, so a pick never fails the write.
+  const candidates = discovered.filter((page) => page.url.length <= SLOT_URL_MAX_LENGTH);
+  countDroppedUrls(deps, { job: rankPagesJob.kind, count: discovered.length - candidates.length });
 
   const record = async (entry: Omit<RankedPagesEntry, "sourceId">) => {
     await deps.briefs.recordRankedPages({ briefId: brief.id, entry: { sourceId: source.id, ...entry } });

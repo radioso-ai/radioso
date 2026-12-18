@@ -201,6 +201,10 @@ class StubAgentRepository implements AgentRepositoryPort {
     throw new Error("not implemented");
   }
 
+  async createDefaultIfAbsent(): Promise<never> {
+    throw new Error("not implemented");
+  }
+
   async findByIdAndWorkspaceId(agentId: string, workspaceId: string): Promise<ConversationAgent | null> {
     return this.value?.id === agentId && this.value.workspaceId === workspaceId ? this.value : null;
   }

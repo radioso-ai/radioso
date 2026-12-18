@@ -42,3 +42,19 @@ export const setLastSelectedAgentId = (workspaceId?: string | null, agentId?: st
     [workspaceId]: agentId,
   }))
 }
+
+/**
+ * The agent a workspace opens on: one the operator already has open or last used, else the
+ * workspace's default agent, else the first listed. List order is creation order, so it never
+ * decides while a default exists.
+ */
+export const chooseLandingAgent = <T extends { id: string; isDefault?: boolean }>(
+  agents: readonly T[],
+  preferredAgentIds: ReadonlyArray<string | null | undefined> = [],
+): T | null => {
+  for (const preferredId of preferredAgentIds) {
+    const preferred = preferredId ? agents.find((agent) => agent.id === preferredId) : undefined
+    if (preferred) return preferred
+  }
+  return agents.find((agent) => agent.isDefault) ?? agents[0] ?? null
+}

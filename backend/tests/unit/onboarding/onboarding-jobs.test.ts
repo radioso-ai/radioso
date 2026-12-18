@@ -215,6 +215,16 @@ describe("onboarding.rank_pages", () => {
     }
   });
 
+  it("starts the crawl unranked when the ranking gives up, so the site is still read", async () => {
+    const w = await world();
+    const site = await w.addSite();
+    const { handler } = handlerFor(w, vi.fn());
+    await handler.onDeadLetter?.({ workspaceId: WORKSPACE, briefId: w.brief.id, sourceId: site.id }, { jobId: "job", attempt: 3, idempotencyKey: null, error: "Error", cause: undefined, transaction: undefined as never });
+    expect(w.jobs.ofKind("onboarding.start_crawl").map((request) => request.payload)).toEqual([
+      { workspaceId: WORKSPACE, briefId: w.brief.id, sourceId: site.id, trigger: "ranked" },
+    ]);
+  });
+
   it("waits for the question, and ranks a site once", async () => {
     const w = await world();
     w.progress.websites.set(SITE_SOURCE, { url: "https://stillwater.example", crawl: null, rankedPages: [] });
@@ -280,6 +290,18 @@ describe("onboarding.start_crawl", () => {
     const { handler } = handlerFor(w);
     await handler.onDeadLetter?.(w.payload, { jobId: "job", attempt: 3, idempotencyKey: null, error: "WebsiteCrawlerProviderError", cause: undefined, transaction: undefined as never });
     expect(w.current().observed.crawlStartFailedSourceIds).toEqual([w.site.id]);
+  });
+
+  it("leaves a recorded question's crawl to its ranking when the timer fires first", async () => {
+    const w = await ready();
+    await w.ask();
+    const { handler, websites } = handlerFor(w);
+    await expect(handler.run({ ...w.payload, trigger: "timer" }, context())).resolves.toEqual({ skipped: "not_ready" });
+    expect(websites.startCrawl).not.toHaveBeenCalled();
+
+    await w.briefs.recordRankedPages({ briefId: w.brief.id, entry: { sourceId: w.site.id, urls: [], outcome: "no_picks" } });
+    await handler.run({ ...w.payload, trigger: "timer" }, context());
+    expect(websites.startCrawl).toHaveBeenCalledTimes(1);
   });
 
   it("starts a site's crawl once, whichever trigger comes second", async () => {

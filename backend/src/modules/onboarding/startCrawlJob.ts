@@ -1,7 +1,7 @@
 import { backgroundJobHandler, type BackgroundJobHandlerRegistration } from "../../shared/background-jobs/index.js";
 import { AppError } from "../../shared/domain/errors.js";
 import { USAGE_LIMIT_EXCEEDED_CODE } from "../../shared/domain/usageLimitPolicy.js";
-import { slotOf } from "./briefFacts.js";
+import { questionStateOf, slotOf } from "./briefFacts.js";
 import type { BriefStore } from "./contracts/briefs.js";
 import type { SiteUrlDiscovery, SourceProgress, WebsiteSources } from "./contracts/reading.js";
 import { startCrawlJob, UPLOAD_RESERVE, type CrawlStartTrigger } from "./jobs.js";
@@ -45,9 +45,11 @@ const startCrawl = async (
     await deps.briefs.recordCrawlRefused({ briefId: brief.id, sourceId: source.id });
     return skipped("limited_by_plan");
   };
-  const ranked = (slotOf(await deps.briefs.listSlots(brief.id), "ranked_pages")?.value?.sources ?? [])
-    .find((entry) => entry.sourceId === source.id)?.urls ?? [];
-  const seedUrls = await seedOrder(deps, site.url, ranked, signal);
+  const slots = await deps.briefs.listSlots(brief.id);
+  const ranking = (slotOf(slots, "ranked_pages")?.value?.sources ?? []).find((entry) => entry.sourceId === source.id);
+  // The timer stands in for a question that never comes; once one is recorded, its ranking starts the crawl.
+  if (payload.trigger === "timer" && ranking === undefined && questionStateOf(slots).kind === "recorded") return skipped("not_ready");
+  const seedUrls = await seedOrder(deps, site.url, ranking?.urls ?? [], signal);
   let started: Awaited<ReturnType<WebsiteSources["startCrawl"]>>;
   try {
     started = await deps.websites.startCrawl({ workspaceId: brief.workspaceId, url: site.url, limit: deps.websites.pageLimit, seedUrls, reserveDocuments: UPLOAD_RESERVE });

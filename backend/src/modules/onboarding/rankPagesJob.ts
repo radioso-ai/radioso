@@ -115,7 +115,18 @@ const rank = async (
   return record(urls && urls.length > 0 ? { urls, outcome: "ranked" } : { urls: [], outcome: "no_picks" });
 };
 
-/** `onboarding.rank_pages`: picks the pages that answer the first question, so the crawl reads them first. */
+/**
+ * `onboarding.rank_pages`: picks the pages that answer the first question, so the crawl reads them
+ * first. A ranking that gives up still starts the crawl, unranked, which the timer no longer does
+ * once the question is recorded.
+ */
 export const createRankPagesJobHandler = (deps: RankPagesJobDependencies): BackgroundJobHandlerRegistration =>
-  backgroundJobHandler(rankPagesJob, (payload, context) =>
-    runOnboardingJob(deps, { kind: rankPagesJob.kind, ...payload }, context, () => rank(deps, payload, context.signal)));
+  backgroundJobHandler(
+    rankPagesJob,
+    (payload, context) => runOnboardingJob(deps, { kind: rankPagesJob.kind, ...payload }, context, () => rank(deps, payload, context.signal)),
+    {
+      onDeadLetter: async (payload) => {
+        if (payload) await deps.jobs.enqueue(onboardingJobRequests.startCrawl({ ...payload, trigger: "ranked" }));
+      },
+    },
+  );

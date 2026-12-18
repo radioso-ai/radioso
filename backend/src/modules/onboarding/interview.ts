@@ -159,11 +159,14 @@ export class OnboardingInterview {
     return { slot: answer.slot, status: recorded.status, origin: recorded.origin, nextCards: this.plan(facts).allowedCards };
   }
 
-  /** The card row `show_onboarding_card` creates, once the plan allows it; any other card is refused. */
+  /**
+   * The card row `show_onboarding_card` creates, once the plan allows it; any other card is refused.
+   * The plan allows one question card at a time, so a question card that names no slot is that one.
+   */
   async cardFor(scope: OnboardingThreadScope, request: { readonly card: string; readonly slot?: string }): Promise<{ cardType: InterviewCardType; cardRef: Record<string, string> }> {
     const brief = await this.requireThreadBrief(scope);
     const allowed = this.plan(await readBriefFacts(this.deps, brief)).allowedCards
-      .find((card) => card.card === request.card && (card.card === "question" ? card.slot : undefined) === request.slot);
+      .find((card) => card.card === request.card && (request.slot === undefined || (card.card === "question" && card.slot === request.slot)));
     if (!allowed) throw cardNotAllowed();
     return { cardType: allowed.card, cardRef: allowed.card === "question" ? { briefId: brief.id, slot: allowed.slot } : { briefId: brief.id } };
   }

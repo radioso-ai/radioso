@@ -174,6 +174,17 @@ describe("the interview's cards", () => {
     await expect(w.interview.cardFor(w.scope(THREAD, TEAMMATE), { card: "question", slot: "first_question" })).rejects.toMatchObject({ statusCode: 409, code: "not_onboarding_thread" });
   });
 
+  it("shows the question the brief asks now for a question card that names no slot", async () => {
+    const w = world();
+    const brief = await w.start();
+
+    await expect(w.interview.cardFor(w.scope(), { card: "question" })).resolves.toEqual({ cardType: "question", cardRef: { briefId: brief.id, slot: "first_question" } });
+    await w.service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "first_question", text: "Is there parking?" } });
+    await expect(w.interview.cardFor(w.scope(), { card: "question" })).resolves.toEqual({ cardType: "question", cardRef: { briefId: brief.id, slot: "procedure" } });
+    await w.service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "procedure", skip: true } });
+    await expect(w.interview.cardFor(w.scope(), { card: "question" })).rejects.toMatchObject({ statusCode: 409, code: "card_not_allowed" });
+  });
+
   it("offers the first read's guesses as chips, records the chip clicked, and keeps the first answer to the card", async () => {
     const w = world();
     const brief = await w.start();

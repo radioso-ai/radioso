@@ -54,7 +54,7 @@ class KeyedTurnRepository implements Partial<TestExecutionRepositoryPort> {
   }
 
   async claimTurn(input: ClaimInput) {
-    const side = this.execution!.sides[0]!;
+    const side = this.execution!.sides[0];
     const ofTurn = this.attempts.filter((attempt) => attempt.turnId === input.turnId);
     const stored = this.fingerprints.get(input.turnId);
     if (stored === undefined) {
@@ -79,7 +79,7 @@ class KeyedTurnRepository implements Partial<TestExecutionRepositoryPort> {
     if (!attempt || attempt.state !== "running") return "stale" as const;
     attempt.state = "completed";
     this.results.set(attempt.attemptId, input.result);
-    (this.execution!.sides[0]!.history as unknown[]).push({ turnId: input.turnId, attemptId: input.attemptId, role: "assistant", content: input.result.answer, messageId: input.result.messageId, citations: input.result.citations, createdAt: input.now });
+    (this.execution!.sides[0].history as unknown[]).push({ turnId: input.turnId, attemptId: input.attemptId, role: "assistant", content: input.result.answer, messageId: input.result.messageId, citations: input.result.citations, createdAt: input.now });
     return this.execution!;
   }
 
@@ -92,7 +92,7 @@ class KeyedTurnRepository implements Partial<TestExecutionRepositoryPort> {
 
   private start(input: ClaimInput, fence: number) {
     const leaseExpiresAt = new Date(input.now.getTime() + input.leaseMs);
-    const record: TestExecutionAttemptRecord = { executionId: input.executionId, sideId: input.sideIds[0]!, turnId: input.turnId, attemptId: input.attemptId, fence, state: "running", failureCode: null, leaseExpiresAt, createdAt: input.now, updatedAt: input.now };
+    const record: TestExecutionAttemptRecord = { executionId: input.executionId, sideId: input.sideIds[0], turnId: input.turnId, attemptId: input.attemptId, fence, state: "running", failureCode: null, leaseExpiresAt, createdAt: input.now, updatedAt: input.now };
     this.attempts.push(record);
     return { claims: [{ sideId: record.sideId, attempt: { executionId: input.executionId, sideId: record.sideId, turnId: input.turnId, attemptId: input.attemptId, message: input.message, inputFingerprint: input.inputFingerprint, fence, leaseExpiresAt, state: "running" as const } }] };
   }

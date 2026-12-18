@@ -97,7 +97,7 @@ describe("adding sources", () => {
     const { service, start, briefs, jobs } = setup();
     const brief = await start();
     const [sourceId] = (await service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "website", url: "https://stillwater.example" } })).sourceIds;
-    await briefs.recordCrawlStartFailed({ briefId: brief.id, sourceId: sourceId! });
+    await briefs.recordCrawlStartFailed({ briefId: brief.id, sourceId: sourceId });
     expect((await service.getBrief({ workspaceId: WORKSPACE, briefId: brief.id })).sources[0]?.state).toBe("failed");
 
     const again = await service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "website", url: "https://stillwater.example" } });

@@ -1,4 +1,4 @@
-// What happened to each address of each notice, as GET /notification-deliveries reports it.
+// What happened to each address and to the webhook of each notice, as GET /notification-deliveries reports it.
 
 const notificationDeliveryKinds = ['contact_request', 'approval', 'handoff', 'completion'] as const
 const notificationDeliveryOutcomes = [
@@ -14,17 +14,25 @@ const notificationDeliveryOutcomes = [
 type NotificationDeliveryKind = (typeof notificationDeliveryKinds)[number]
 export type NotificationDeliveryOutcome = (typeof notificationDeliveryOutcomes)[number]
 
-export interface NotificationDelivery {
+interface NotificationDeliveryBase {
   id: string
   agentId: string | null
-  conversationId: string
+  /** Null for a notice that has no conversation. */
+  conversationId: string | null
   kind: NotificationDeliveryKind
-  recipientEmail: string
   outcome: NotificationDeliveryOutcome
   /** When the notice was first handled. */
   createdAt: string
   updatedAt: string
 }
+
+/** One address of a notice, or its webhook, which is named by its host and never by its URL. */
+export type EmailNotificationDelivery = NotificationDeliveryBase & { channel: 'email'; recipientEmail: string; webhookHost: null }
+export type WebhookNotificationDelivery = NotificationDeliveryBase & { channel: 'webhook'; recipientEmail: null; webhookHost: string }
+export type NotificationDelivery = EmailNotificationDelivery | WebhookNotificationDelivery
+
+export const notificationDeliveryRecipientLabel = (delivery: NotificationDelivery): string =>
+  delivery.channel === 'webhook' ? `Webhook ${delivery.webhookHost}` : delivery.recipientEmail
 
 export interface NotificationDeliveryPage {
   items: NotificationDelivery[]
@@ -49,31 +57,38 @@ export const NOTIFICATION_DELIVERY_OUTCOME_LABELS: Record<NotificationDeliveryOu
 }
 
 /** Only an address that has not confirmed can be asked again; the other skips are the recipient's or the platform's. */
-export const canResendConfirmation = (outcome: NotificationDeliveryOutcome): boolean => outcome === 'skipped_unconfirmed'
+export const canResendConfirmation = (delivery: NotificationDelivery): delivery is EmailNotificationDelivery =>
+  delivery.channel === 'email' && delivery.outcome === 'skipped_unconfirmed'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 
 const parseDelivery = (value: unknown): NotificationDelivery => {
   if (!isRecord(value)) throw new Error('A notification delivery must be an object.')
-  const { id, agentId, conversationId, kind, recipientEmail, outcome, createdAt, updatedAt } = value
-  if (typeof id !== 'string' || typeof conversationId !== 'string' || typeof recipientEmail !== 'string') {
-    throw new Error('A notification delivery is missing its ids or recipient.')
+  const { id, agentId, conversationId, kind, channel, recipientEmail, webhookHost, outcome, createdAt, updatedAt } = value
+  if (typeof id !== 'string' || (conversationId !== null && typeof conversationId !== 'string')) {
+    throw new Error('A notification delivery is missing its ids.')
   }
   if (agentId !== null && typeof agentId !== 'string') throw new Error('A notification delivery has an invalid agent.')
   if (!notificationDeliveryKinds.includes(kind as NotificationDeliveryKind)) throw new Error('A notification delivery has an unknown kind.')
   if (!notificationDeliveryOutcomes.includes(outcome as NotificationDeliveryOutcome)) throw new Error('A notification delivery has an unknown outcome.')
   if (typeof createdAt !== 'string' || typeof updatedAt !== 'string') throw new Error('A notification delivery is missing its times.')
-  return {
+  const base = {
     id,
     agentId,
     conversationId,
     kind: kind as NotificationDeliveryKind,
-    recipientEmail,
     outcome: outcome as NotificationDeliveryOutcome,
     createdAt,
     updatedAt,
   }
+  if (channel === 'email' && typeof recipientEmail === 'string' && webhookHost === null) {
+    return { ...base, channel, recipientEmail, webhookHost }
+  }
+  if (channel === 'webhook' && recipientEmail === null && typeof webhookHost === 'string') {
+    return { ...base, channel, recipientEmail, webhookHost }
+  }
+  throw new Error('A notification delivery has a channel that does not match its recipient.')
 }
 
 export const parseNotificationDeliveryPage = (payload: unknown): NotificationDeliveryPage => {

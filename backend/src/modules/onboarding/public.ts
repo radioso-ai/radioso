@@ -4,7 +4,7 @@ export type { SetupGuidance } from "./setupOutcomes.js";
 export * from "./contracts/briefs.js";
 export * from "./contracts/reading.js";
 export { OnboardingService, type AddSourceInput, type BriefAnswerInput } from "./briefService.js";
-export { answerableSlotKeys } from "./contracts/slots.js";
+export { answerableSlotKeys, answerTextMaxLength, type AnswerableSlotKey } from "./contracts/slots.js";
 export type { OnboardingObservability } from "./observability.js";
 export { createFirstReadJobHandler } from "./firstReadJob.js";
 export { createRankPagesJobHandler } from "./rankPagesJob.js";

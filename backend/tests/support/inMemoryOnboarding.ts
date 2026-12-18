@@ -16,6 +16,7 @@ import type {
   WebsiteProgress,
 } from "../../src/modules/onboarding/contracts/reading.js";
 import { OnboardingService, type OnboardingServiceDependencies } from "../../src/modules/onboarding/briefService.js";
+import { slotValueToStore } from "../../src/modules/onboarding/contracts/slots.js";
 import type { BackgroundJobEnqueueReceipt, BackgroundJobRequest } from "../../src/shared/background-jobs/index.js";
 import { fixedSetupOutcomes } from "./setupSignals.js";
 
@@ -85,6 +86,7 @@ export class InMemoryBriefStore implements BriefStore {
   }
 
   async writeSlot(input: Parameters<BriefStore["writeSlot"]>[0]) {
+    slotValueToStore(input);
     const slots = this.slots.get(input.briefId) ?? [];
     const existing = slots.find((slot) => slot.key === input.key);
     if (existing && input.replaceOnlyOrigins && !input.replaceOnlyOrigins.includes(existing.origin)) return false;

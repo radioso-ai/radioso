@@ -67,6 +67,16 @@ describe("onboarding brief routes", () => {
     expect(h.createText).not.toHaveBeenCalled();
   });
 
+  it("takes each answer up to the length its slot stores", async () => {
+    const h = await harness();
+    const briefId = (await h.start()).body.brief.id as string;
+    const answer = (slot: string, text: string) => request(h.app).post(`/api/v1/onboarding/briefs/${briefId}/answers`).set(h.headers).send({ slot, text });
+    expect((await answer("first_question", "x".repeat(2001))).status).toBe(400);
+    expect((await answer("notes", "x".repeat(1001))).status).toBe(400);
+    expect((await answer("notes", "x".repeat(1000))).status).toBe(200);
+    expect((await answer("procedure", "x".repeat(2000))).status).toBe(200);
+  });
+
   it("records the first question and syncs the brief", async () => {
     const h = await harness();
     const briefId = (await h.start()).body.brief.id as string;

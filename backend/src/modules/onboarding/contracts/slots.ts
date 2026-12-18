@@ -24,6 +24,8 @@ export const slotSourceRefSchema = z.discriminatedUnion("kind", [
 export type SlotSourceRef = z.infer<typeof slotSourceRefSchema>;
 
 const confidence = z.enum(["high", "medium", "low"]);
+/** The most notes a brief keeps. */
+export const NOTES_MAX_ITEMS = 50;
 const languageTag = z.string().min(2).max(35);
 
 const citedSourceSchema = z.object({
@@ -75,7 +77,7 @@ export const slotValueSchemas = {
     cited: z.array(citedSourceSchema).max(10),
   }),
   procedure: z.object({ text: z.string().min(1).max(2000) }),
-  notes: z.object({ items: z.array(z.object({ text: z.string().min(1).max(1000), origin: z.enum(["operator"]) })).max(50) }),
+  notes: z.object({ items: z.array(z.object({ text: z.string().min(1).max(1000), origin: z.enum(["operator"]) })).max(NOTES_MAX_ITEMS) }),
 } as const;
 
 export type SlotKey = keyof typeof slotValueSchemas;
@@ -84,6 +86,33 @@ export type SlotValue<K extends SlotKey> = z.infer<(typeof slotValueSchemas)[K]>
 /** The slots an operator answers through the answers route. */
 export const answerableSlotKeys = ["first_question", "procedure", "notes"] as const satisfies readonly SlotKey[];
 export type AnswerableSlotKey = (typeof answerableSlotKeys)[number];
+
+/** The longest text an answer to the slot takes, read from the slot's own schema. */
+export const answerTextMaxLength = (slot: AnswerableSlotKey): number =>
+  (slot === "notes" ? slotValueSchemas.notes.shape.items.element.shape.text : slotValueSchemas[slot].shape.text).maxLength ?? 0;
+
+/** A value its slot's schema refuses. It names the key only, never the value. */
+export class InvalidSlotValueError extends Error {
+  constructor(readonly key: string) {
+    super(`The ${key} slot's value does not match its schema`);
+    this.name = "InvalidSlotValueError";
+  }
+}
+
+const isEmptyObject = (value: unknown): boolean =>
+  typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 0;
+
+/**
+ * The value a slot write stores, checked before it is stored: every slot write goes through this.
+ * A proposed or settled value matches its key's schema; a pending, skipped or declined slot may
+ * hold the empty value `{}` instead.
+ */
+export const slotValueToStore = (input: { key: SlotKey; status: SlotStatus; value: unknown }): unknown => {
+  const parsed = slotValueSchemas[input.key].safeParse(input.value);
+  if (parsed.success) return parsed.data;
+  if (input.status !== "proposed" && input.status !== "settled" && isEmptyObject(input.value)) return {};
+  throw new InvalidSlotValueError(input.key);
+};
 
 /** A stored value read back through its key's schema; null when it no longer matches. */
 export const readSlotValue = <K extends SlotKey>(key: K, value: unknown): SlotValue<K> | null => {

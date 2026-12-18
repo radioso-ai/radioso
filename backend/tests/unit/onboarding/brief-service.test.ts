@@ -173,6 +173,27 @@ describe("recording the first question", () => {
     expect(result.brief.sources[0]?.beforeFirstQuestion).toBe(false);
   });
 
+  it("refuses a 51st note, or one over 1,000 characters, and keeps the notes already given", async () => {
+    const { service, start, briefs } = setup();
+    const brief = await start();
+    const note = (text: string) => service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "notes", text } });
+    for (let n = 1; n <= 50; n += 1) await note(`Note ${n}.`);
+
+    await expectAppError(note("One more."), 400);
+    await expectAppError(service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "notes", text: "x".repeat(1001) } }), 400);
+    const notes = briefs.slotValue(brief.id, "notes") as { items: { text: string }[] };
+    expect(notes.items).toHaveLength(50);
+    expect(notes.items.at(-1)?.text).toBe("Note 50.");
+  });
+
+  it("refuses a question longer than its slot takes, and records nothing", async () => {
+    const { service, start, briefs, jobs } = setup();
+    const brief = await start();
+    await expectAppError(service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "first_question", text: "x".repeat(2001) } }), 400);
+    expect(briefs.slotValue(brief.id, "first_question")).toBeUndefined();
+    expect(jobs.requests).toEqual([]);
+  });
+
   it("adds each note to the operator's notes", async () => {
     const { service, start } = setup();
     const brief = await start();

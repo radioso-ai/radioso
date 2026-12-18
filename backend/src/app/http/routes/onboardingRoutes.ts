@@ -2,7 +2,7 @@ import { Router, type Request, type RequestHandler, type Response } from "expres
 import { z } from "zod";
 
 import type { AppDependencies } from "../../server/types.js";
-import { answerableSlotKeys, type AddSourceInput, type BriefAnswerInput } from "../../../modules/onboarding/public.js";
+import { answerableSlotKeys, answerTextMaxLength, type AddSourceInput, type AnswerableSlotKey, type BriefAnswerInput } from "../../../modules/onboarding/public.js";
 import { badRequest, forbidden } from "../../../shared/domain/errors.js";
 import { requireWorkspacePermission } from "../middleware/requirePermission.js";
 import { requireWorkspaceSession, type WorkspaceSessionDependencies } from "../middleware/requireWorkspaceSession.js";
@@ -12,7 +12,6 @@ type OnboardingRouteDependencies = WorkspaceSessionDependencies & Pick<AppDepend
 
 /** Pasted text is a document; above this it belongs in an uploaded file. */
 const PASTED_TEXT_MAX_CHARS = 20_000;
-const ANSWER_MAX_CHARS = 4_000;
 const FILES_PER_REQUEST = 10;
 
 /** The open brief syncs while something moves; one operator's tabs share this budget. */
@@ -30,8 +29,14 @@ export const addOnboardingSourceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("tell_myself") }).strict(),
 ]);
 
+/** An answer as long as its slot stores, the limit read from the slot's own schema. */
+const answerSchema = <K extends AnswerableSlotKey>(slot: K) =>
+  z.object({ slot: z.literal(slot), text: z.string().trim().min(1).max(answerTextMaxLength(slot)) }).strict();
+
 export const recordOnboardingAnswerSchema = z.union([
-  z.object({ slot: z.enum(answerableSlotKeys), text: z.string().trim().min(1).max(ANSWER_MAX_CHARS) }).strict(),
+  answerSchema("first_question"),
+  answerSchema("procedure"),
+  answerSchema("notes"),
   z.object({ slot: z.enum(answerableSlotKeys), skip: z.literal(true) }).strict(),
 ]);
 

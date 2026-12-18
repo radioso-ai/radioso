@@ -1,5 +1,5 @@
 import type { BackgroundJobFailureContext } from "../../../shared/background-jobs/index.js";
-import type { SlotOrigin, SlotSourceRef, SlotStatus } from "./slots.js";
+import type { SlotKey, SlotOrigin, SlotSourceRef, SlotStatus } from "./slots.js";
 import type { SetupOutcomeId, SetupOutcomeState } from "./setupOutcomes.js";
 
 /**
@@ -93,19 +93,20 @@ export interface BriefStore {
   /** Names the crawl a site's source started; false when the source already names one. */
   attachCrawl(input: { briefId: string; sourceId: string; crawlJobId: string; documentSourceId: string | null }): Promise<boolean>;
   /**
-   * Writes a slot. With `replaceOnlyOrigins`, an existing slot is replaced only while its origin is
-   * one of those, so a job never overwrites what the operator said; false when nothing was written.
+   * Writes a slot, its value checked against the key's schema first (`InvalidSlotValueError`). With
+   * `replaceOnlyOrigins`, an existing slot is replaced only while its origin is one of those, so a
+   * job never overwrites what the operator said; false when nothing was written.
    */
   writeSlot(input: {
     briefId: string;
-    key: string;
+    key: SlotKey;
     value: unknown;
     origin: SlotOrigin;
     status: SlotStatus;
     sourceRef: SlotSourceRef | null;
     replaceOnlyOrigins?: readonly SlotOrigin[];
   }): Promise<boolean>;
-  /** Replaces one site's entry in `ranked_pages`, leaving the other sites' entries as they are. */
+  /** Replaces one site's entry in `ranked_pages`, checked against the slot's schema, leaving the other sites' entries as they are. */
   recordRankedPages(input: { briefId: string; entry: RankedPagesEntry }): Promise<void>;
   /** Sets the visitors' language while the brief has none. */
   setAgentLanguage(input: { briefId: string; tag: string }): Promise<void>;

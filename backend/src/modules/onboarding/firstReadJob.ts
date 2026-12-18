@@ -5,7 +5,7 @@ import { renderPromptTemplate } from "../../shared/infra/prompts/promptLoader.js
 import { readBriefFacts, slotOf } from "./briefFacts.js";
 import type { BriefRecord, BriefStore } from "./contracts/briefs.js";
 import type { DocumentExcerpts, KeyPageReader, LanguageDetector, OnboardingModelCalls, SourceProgress } from "./contracts/reading.js";
-import { OPERATOR_ORIGINS, slotOrigins, type SlotSourceRef } from "./contracts/slots.js";
+import { OPERATOR_ORIGINS, slotOrigins, type SlotKey, type SlotSourceRef } from "./contracts/slots.js";
 import { firstReadJob } from "./jobs.js";
 import { completed, logModelFailure, runOnboardingJob, skipped, type OnboardingJobResult, type OnboardingObservability } from "./observability.js";
 import { serializeForPrompt } from "./promptData.js";
@@ -109,7 +109,7 @@ const writeFindings = async (deps: FirstReadJobDependencies, briefId: string, ex
   const refOf = (excerptId: string): SlotSourceRef | null => excerpts.find((excerpt) => excerpt.id === excerptId)?.ref ?? null;
   // A job proposes; it replaces only what a job proposed before, never an operator's answer.
   const replaceOnlyOrigins = slotOrigins.filter((origin) => !OPERATOR_ORIGINS.includes(origin));
-  const propose = (key: string, value: unknown, sourceRef: SlotSourceRef | null) =>
+  const propose = (key: SlotKey, value: unknown, sourceRef: SlotSourceRef | null) =>
     deps.briefs.writeSlot({ briefId, key, value, origin: "source", status: "proposed", sourceRef, replaceOnlyOrigins });
 
   if (output.businessName) {

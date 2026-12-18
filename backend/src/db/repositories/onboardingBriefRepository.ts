@@ -14,7 +14,14 @@ import {
   type FirstAnswerEndReason,
   type RankedPagesEntry,
 } from "../../modules/onboarding/contracts/briefs.js";
-import { slotSourceRefSchema, type SlotOrigin, type SlotStatus } from "../../modules/onboarding/contracts/slots.js";
+import {
+  InvalidSlotValueError,
+  slotSourceRefSchema,
+  slotValueSchemas,
+  slotValueToStore,
+  type SlotOrigin,
+  type SlotStatus,
+} from "../../modules/onboarding/contracts/slots.js";
 import type { OnboardingBriefs, OnboardingBriefSlots, OnboardingBriefSources } from "../../shared/infra/kysely/schema.js";
 import { currentTimestamp, toJsonb } from "../../shared/infra/kysely/sqlHelpers.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
@@ -186,9 +193,10 @@ export class OnboardingBriefRepository implements BriefStore {
   }
 
   async writeSlot(input: Parameters<BriefStore["writeSlot"]>[0]): Promise<boolean> {
+    const value = slotValueToStore(input);
     return this.db.transaction().execute(async (trx) => {
       const values = {
-        value: toJsonb(input.value),
+        value: toJsonb(value),
         origin: input.origin,
         status: input.status,
         source_ref: input.sourceRef === null ? null : toJsonb(input.sourceRef),
@@ -213,6 +221,7 @@ export class OnboardingBriefRepository implements BriefStore {
   }
 
   async recordRankedPages({ briefId, entry }: { briefId: string; entry: RankedPagesEntry }): Promise<void> {
+    if (!slotValueSchemas.ranked_pages.shape.sources.element.safeParse(entry).success) throw new InvalidSlotValueError("ranked_pages");
     const entryJson = toJsonb(entry);
     await this.db.transaction().execute(async (trx) => {
       // One statement, so two sites ranked at once each keep the other's entry.

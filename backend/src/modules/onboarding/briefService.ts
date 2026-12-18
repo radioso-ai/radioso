@@ -1,12 +1,12 @@
 import type { BackgroundJobQueue } from "../../shared/background-jobs/index.js";
-import { conflict, notFound, tooManyRequests } from "../../shared/domain/errors.js";
+import { badRequest, conflict, notFound, tooManyRequests } from "../../shared/domain/errors.js";
 import type { TelemetryService } from "../../shared/observability/telemetry/telemetryService.js";
 import { traceOperation } from "../../shared/observability/tracing/operations.js";
 import { readBriefFacts, slotOf, type BriefFacts } from "./briefFacts.js";
 import type { BriefObserved, BriefRecord, BriefSourceRecord, BriefStore } from "./contracts/briefs.js";
 import type { DocumentIntake, SourceProgress, WebsiteSources } from "./contracts/reading.js";
 import type { SetupOutcome, SetupOutcomesReader } from "./contracts/setupOutcomes.js";
-import type { AnswerableSlotKey } from "./contracts/slots.js";
+import { answerTextMaxLength, NOTES_MAX_ITEMS, slotValueSchemas, type AnswerableSlotKey } from "./contracts/slots.js";
 import { CRAWL_WAITS_FOR_QUESTION_MS, onboardingJobRequests, questionDigest, UPLOAD_RESERVE } from "./jobs.js";
 import { presentBrief, type OnboardingBriefView } from "./briefView.js";
 
@@ -78,12 +78,22 @@ export class OnboardingService {
       if (skip) {
         await this.deps.briefs.writeSlot({ briefId: brief.id, key: "notes", value: { items: [] }, origin: "operator", status: "skipped", sourceRef: null, replaceOnlyOrigins: [] });
       } else {
-        const notes = slotOf(await this.deps.briefs.listSlots(brief.id), "notes")?.value?.items ?? [];
-        await this.deps.briefs.writeSlot({ briefId: brief.id, key: "notes", value: { items: [...notes, { text: answer.text, origin: "operator" }] }, origin: "operator", status: "settled", sourceRef: null });
+        const notes = slotOf(await this.deps.briefs.listSlots(brief.id), "notes");
+        if (notes && notes.value === null) throw conflict("The brief's notes cannot be read, so no note is added to them");
+        const value = { items: [...(notes?.value?.items ?? []), { text: answer.text, origin: "operator" as const }] };
+        if (!slotValueSchemas.notes.safeParse(value).success) {
+          throw badRequest(`A brief keeps up to ${NOTES_MAX_ITEMS} notes of up to ${answerTextMaxLength("notes")} characters each.`);
+        }
+        await this.deps.briefs.writeSlot({ briefId: brief.id, key: "notes", value, origin: "operator", status: "settled", sourceRef: null });
       }
+    } else if (skip) {
+      await this.deps.briefs.writeSlot({ briefId: brief.id, key: answer.slot, value: {}, origin: "operator", status: "skipped", sourceRef: null });
     } else {
-      const value = skip ? {} : answer.slot === "first_question" ? { text: answer.text, language: null } : { text: answer.text };
-      await this.deps.briefs.writeSlot({ briefId: brief.id, key: answer.slot, value, origin: "operator", status: skip ? "skipped" : "settled", sourceRef: null });
+      const value = answer.slot === "first_question" ? { text: answer.text, language: null } : { text: answer.text };
+      if (!slotValueSchemas[answer.slot].safeParse(value).success) {
+        throw badRequest(`An answer to ${answer.slot} takes 1 to ${answerTextMaxLength(answer.slot)} characters.`);
+      }
+      await this.deps.briefs.writeSlot({ briefId: brief.id, key: answer.slot, value, origin: "operator", status: "settled", sourceRef: null });
     }
     if (answer.slot === "first_question") await this.afterFirstQuestion(brief, skip);
     this.emit("onboarding.answer_recorded", brief, { slot: answer.slot, answerKind: skip ? "skip" : "typed" });

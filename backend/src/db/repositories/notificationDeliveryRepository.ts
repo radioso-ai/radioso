@@ -2,6 +2,7 @@ import type {
   NotificationDeliveryPosition,
   NotificationDeliveryRecord,
   NotificationDeliveryStore,
+  NotificationDeliverySubject,
   NotificationKind,
   RecipientDelivery,
   RecipientDeliveryOutcome,
@@ -9,13 +10,7 @@ import type {
 } from "../../modules/operatorNotifications/public.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
 
-type DeliverySubject = {
-  workspaceId: string;
-  agentId: string | null;
-  conversationId: string;
-  requestId: string;
-  kind: NotificationKind;
-};
+type DeliverySubject = NotificationDeliverySubject & { conversationId: string };
 
 /**
  * The per-address record of notices, and of their webhooks. Email rows are keyed by action request
@@ -92,7 +87,7 @@ export class NotificationDeliveryRepository implements NotificationDeliveryStore
       .onConflict((conflict) => conflict
         .column("request_id")
         .where("channel", "=", "webhook")
-        .doUpdateSet({ outcome: webhook.outcome, updated_at: at })
+        .doUpdateSet({ outcome: webhook.outcome, webhook_host: webhook.host, updated_at: at })
         // A webhook that answered stays recorded as sent.
         .where("notification_deliveries.outcome", "<>", "sent"))
       .execute();

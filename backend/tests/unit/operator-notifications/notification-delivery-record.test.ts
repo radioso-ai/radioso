@@ -62,6 +62,8 @@ interface Scenario {
   emails: string[];
   states?: Record<string, RecipientState>;
   webhook?: boolean;
+  /** The webhook URL the destination configures; defaults to a URL with a port, path and secret query. */
+  webhookUrl?: string;
   /** A webhook that answers with an error. */
   webhookRejects?: boolean;
   admission?: NotificationDeliveryAdmissionPort;
@@ -123,7 +125,7 @@ const harness = (scenario: Scenario) => {
   };
   const target: RoutedContactDeliveryTarget = {
     emails: scenario.emails,
-    webhook: scenario.webhook ? { url: "https://Hooks.Example.com:8443/notice/secret-path?token=s3cret" } : null,
+    webhook: scenario.webhook ? { url: scenario.webhookUrl ?? "https://Hooks.Example.com:8443/notice/secret-path?token=s3cret" } : null,
     via: "agent_setting",
     recipientsFromWorkspaceOwner: false,
   };
@@ -313,6 +315,15 @@ describe.each(senders)("per-recipient delivery record: $name", ({ run }) => {
 
     expect(records).toHaveLength(1);
     expect(records[0].webhook).toEqual({ host: "hooks.example.com", outcome: "failed" });
+  });
+
+  it("posts a webhook whose URL has no host all the same, and leaves no row for it", async () => {
+    const { outcome, state } = await run({ emails: ["one@example.com"], webhook: true, webhookUrl: "not a url" });
+
+    expect(outcome).toEqual({ settled: "dispatched" });
+    expect(state.webhookPosts).toBe(1);
+    expect(state.records[0].deliveries).toEqual([{ email: "one@example.com", outcome: "sent" }]);
+    expect(state.records[0].webhook).toBeUndefined();
   });
 
   it("records no webhook when the conversation cap stops the notice before it posts", async () => {

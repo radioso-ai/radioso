@@ -45,6 +45,7 @@ export type { NotificationAdministratorReader } from "./notificationAdministrato
 export {
   deliverNotification,
   type NotificationDeliveryRecorderPort,
+  type NotificationDeliverySubject,
   type NotificationKind,
   type RecipientDelivery,
   type RecipientDeliveryOutcome,

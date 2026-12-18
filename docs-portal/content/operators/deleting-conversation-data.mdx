@@ -60,7 +60,7 @@ Deleting a conversation removes:
 - a voice call's recording, which ElevenLabs keeps: Radioso asks ElevenLabs to delete it once the conversation is gone (see below);
 - the WhatsApp message log of the number whose latest conversation it is, and the attribute values kept for that number (see below);
 - routine actions and notices queued for it and not yet sent;
-- the [delivery log](/api/agents-and-skills#delivery-log) entries for the notices it raised, with the recipient addresses they name;
+- the [delivery log](/api/agents-and-skills#delivery-log) entries for the notices it raised, with the recipient addresses or webhook host they name;
 - its events in the [workspace event log](/api/workspace-event-log), with the contact details and routine values they carry;
 - email skill activity, including its recipient summary;
 - the attribute values set on the conversation itself, and session-scoped values for a chat session no other conversation uses;

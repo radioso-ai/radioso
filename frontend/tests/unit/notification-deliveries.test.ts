@@ -49,13 +49,16 @@ describe('parseNotificationDeliveryPage', () => {
     expect(parseNotificationDeliveryPage({ items: [delivery({ conversationId: null })], nextCursor: null }).items[0]?.conversationId).toBeNull()
   })
 
-  it('rejects a row whose channel and address disagree', () => {
-    const webhookWithoutHost = { ...delivery(), channel: 'webhook', recipientEmail: null }
-    const emailWithoutAddress = { ...delivery(), recipientEmail: null }
-    const unknownChannel = { ...delivery(), channel: 'fax' }
-    for (const row of [webhookWithoutHost, emailWithoutAddress, unknownChannel]) {
-      expect(() => parseNotificationDeliveryPage({ items: [row], nextCursor: null })).toThrow()
-    }
+  it('drops a row it cannot show instead of blanking the page', () => {
+    const webhookWithoutHost = { ...delivery({ id: 'b' }), channel: 'webhook', recipientEmail: null }
+    const emailWithoutAddress = { ...delivery({ id: 'c' }), recipientEmail: null }
+    const unknownChannel = { ...delivery({ id: 'd' }), channel: 'fax' }
+    const laterKind = { ...delivery({ id: 'e' }), kind: 'newsletter' }
+    const laterOutcome = { ...delivery({ id: 'f' }), outcome: 'delivered' }
+    const notAnObject = 'row'
+    const rows = [delivery({ id: 'a' }), webhookWithoutHost, emailWithoutAddress, unknownChannel, laterKind, laterOutcome, notAnObject, webhookDelivery({ id: 'g' })]
+
+    expect(parseNotificationDeliveryPage({ items: rows, nextCursor: null }).items.map((item) => item.id)).toEqual(['a', 'g'])
   })
 
   it('accepts a delivery whose agent is gone', () => {
@@ -66,9 +69,6 @@ describe('parseNotificationDeliveryPage', () => {
     expect(() => parseNotificationDeliveryPage(null)).toThrow()
     expect(() => parseNotificationDeliveryPage({ items: 'none', nextCursor: null })).toThrow()
     expect(() => parseNotificationDeliveryPage({ items: [], nextCursor: 3 })).toThrow()
-    expect(() => parseNotificationDeliveryPage({ items: [{ ...delivery(), outcome: 'delivered' }], nextCursor: null })).toThrow()
-    expect(() => parseNotificationDeliveryPage({ items: [{ ...delivery(), kind: 'newsletter' }], nextCursor: null })).toThrow()
-    expect(() => parseNotificationDeliveryPage({ items: [{ ...delivery(), recipientEmail: undefined }], nextCursor: null })).toThrow()
   })
 })
 

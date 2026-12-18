@@ -88,7 +88,14 @@ describe("NotificationDeliveryLog", () => {
       "notification_webhook_deliveries_recorded_total",
       expect.objectContaining({ labels: { outcome: "sent" } }),
     );
-    expect(metrics.incrementCounter).toHaveBeenCalledWith("notification_delivery_record_failures_total", expect.any(Object));
+    expect(metrics.incrementCounter).toHaveBeenCalledWith(
+      "notification_delivery_record_failures_total",
+      expect.objectContaining({ labels: { channel: "webhook" } }),
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "notification_delivery_record_failed", channel: "webhook" }),
+      expect.any(String),
+    );
     expect(JSON.stringify(logger.warn.mock.calls)).not.toContain("hooks.example.com");
   });
 
@@ -129,11 +136,14 @@ describe("NotificationDeliveryLog", () => {
 
     expect(notify).toHaveBeenCalledTimes(1);
     expect(logger.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ event: "notification_delivery_record_failed", workspaceId: WORKSPACE }),
+      expect.objectContaining({ event: "notification_delivery_record_failed", channel: "email", workspaceId: WORKSPACE }),
       expect.any(String),
     );
     expect(JSON.stringify(logger.warn.mock.calls)).not.toContain("waiting@example.com");
-    expect(metrics.incrementCounter).toHaveBeenCalledWith("notification_delivery_record_failures_total", expect.anything());
+    expect(metrics.incrementCounter).toHaveBeenCalledWith(
+      "notification_delivery_record_failures_total",
+      expect.objectContaining({ labels: { channel: "email" } }),
+    );
   });
 
   it("never rejects when an alert fails", async () => {

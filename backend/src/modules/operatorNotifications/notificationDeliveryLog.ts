@@ -133,12 +133,12 @@ export class NotificationDeliveryLog implements NotificationDeliveryRecorderPort
     const agentId = knownAgentId(subject.agentId);
     const { store, metrics } = this.options;
     // The two writes are independent: one that fails must not leave the other unrecorded.
-    await this.keepRecord(subject, async () => {
+    await this.keepRecord(subject, "email", async () => {
       if (deliveries.length === 0) return;
       await store.upsert({ ...subject, agentId, conversationId }, deliveries);
       this.countOutcomes(deliveries);
     });
-    await this.keepRecord(subject, async () => {
+    await this.keepRecord(subject, "webhook", async () => {
       if (!webhook) return;
       await store.upsertWebhook({ ...subject, agentId, conversationId }, webhook);
       metrics?.incrementCounter("notification_webhook_deliveries_recorded_total", {
@@ -151,15 +151,21 @@ export class NotificationDeliveryLog implements NotificationDeliveryRecorderPort
     await this.warnAdministrators(subject, agentId, deliveries);
   }
 
-  private async keepRecord(subject: NotificationDeliverySubject, write: () => Promise<void>): Promise<void> {
+  private async keepRecord(
+    subject: NotificationDeliverySubject,
+    channel: "email" | "webhook",
+    write: () => Promise<void>,
+  ): Promise<void> {
     try {
       await write();
     } catch (error) {
       this.options.metrics?.incrementCounter("notification_delivery_record_failures_total", {
         help: "Notification delivery records that could not be written.",
+        labels: { channel },
       });
       this.options.logger?.warn({
         event: "notification_delivery_record_failed",
+        channel,
         workspaceId: subject.workspaceId,
         requestId: subject.requestId,
         errorName: error instanceof Error ? error.name : "unknown",

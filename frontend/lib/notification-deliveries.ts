@@ -63,16 +63,15 @@ export const canResendConfirmation = (delivery: NotificationDelivery): delivery 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 
-const parseDelivery = (value: unknown): NotificationDelivery => {
-  if (!isRecord(value)) throw new Error('A notification delivery must be an object.')
+/** One row, or null when it is not a shape this dashboard can show truthfully. */
+const parseDelivery = (value: unknown): NotificationDelivery | null => {
+  if (!isRecord(value)) return null
   const { id, agentId, conversationId, kind, channel, recipientEmail, webhookHost, outcome, createdAt, updatedAt } = value
-  if (typeof id !== 'string' || (conversationId !== null && typeof conversationId !== 'string')) {
-    throw new Error('A notification delivery is missing its ids.')
-  }
-  if (agentId !== null && typeof agentId !== 'string') throw new Error('A notification delivery has an invalid agent.')
-  if (!notificationDeliveryKinds.includes(kind as NotificationDeliveryKind)) throw new Error('A notification delivery has an unknown kind.')
-  if (!notificationDeliveryOutcomes.includes(outcome as NotificationDeliveryOutcome)) throw new Error('A notification delivery has an unknown outcome.')
-  if (typeof createdAt !== 'string' || typeof updatedAt !== 'string') throw new Error('A notification delivery is missing its times.')
+  if (typeof id !== 'string' || (conversationId !== null && typeof conversationId !== 'string')) return null
+  if (agentId !== null && typeof agentId !== 'string') return null
+  if (!notificationDeliveryKinds.includes(kind as NotificationDeliveryKind)) return null
+  if (!notificationDeliveryOutcomes.includes(outcome as NotificationDeliveryOutcome)) return null
+  if (typeof createdAt !== 'string' || typeof updatedAt !== 'string') return null
   const base = {
     id,
     agentId,
@@ -88,14 +87,18 @@ const parseDelivery = (value: unknown): NotificationDelivery => {
   if (channel === 'webhook' && recipientEmail === null && typeof webhookHost === 'string') {
     return { ...base, channel, recipientEmail, webhookHost }
   }
-  throw new Error('A notification delivery has a channel that does not match its recipient.')
+  return null
 }
 
+/**
+ * A page of the log. A row this dashboard cannot show (a stale tab meeting a newer row shape) is
+ * left out, so one row never blanks the list; a payload that is not a page at all is an error.
+ */
 export const parseNotificationDeliveryPage = (payload: unknown): NotificationDeliveryPage => {
   if (!isRecord(payload) || !Array.isArray(payload.items)) throw new Error('Notification deliveries must be a page of items.')
   const { nextCursor } = payload
   if (nextCursor !== null && typeof nextCursor !== 'string') throw new Error('Notification deliveries have an invalid cursor.')
-  return { items: payload.items.map(parseDelivery), nextCursor }
+  return { items: payload.items.flatMap((item) => parseDelivery(item) ?? []), nextCursor }
 }
 
 /** Appends a further page, dropping any row the first page already holds. */

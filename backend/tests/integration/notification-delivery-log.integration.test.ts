@@ -237,6 +237,15 @@ describeIntegration("notification delivery log (Postgres)", () => {
         expect(all[0]?.created_at.getTime()).toBe(first?.created_at.getTime());
       });
 
+      it("names the host of the latest attempt when a retry resolves another destination", async () => {
+        const requestId = randomUUID();
+        await deliveries.upsertWebhook(subject(requestId), { host: "old-hooks.example", outcome: "failed" });
+
+        await deliveries.upsertWebhook(subject(requestId), { host: "new-hooks.example", outcome: "sent" });
+
+        expect(await webhookRows()).toMatchObject([{ webhook_host: "new-hooks.example", outcome: "sent" }]);
+      });
+
       it("never overwrites a webhook that read sent", async () => {
         const requestId = randomUUID();
         await deliveries.upsertWebhook(subject(requestId), { host: "hooks.example", outcome: "sent" });

@@ -46,7 +46,7 @@ For a workspace nothing has happened in, the setup state includes:
 
 `agentId` names the agent the outcomes describe: the agent of the workspace's open onboarding brief, otherwise its default agent. Every outcome is `todo` when the workspace has no agent. Each outcome has a `state` of `todo`, `in_progress`, or `done`, and a typed `detail` where the state alone does not say enough:
 
-- `material_read` reports `reading` with `pagesReady` and `pagesKnown` while a website is read or waits for its crawl to start, `processing_file` with a `documentId`, `limited_by_plan` when the plan's documents left a website's crawl no room and nothing else was read, or `nothing_readable` when every source ended without a ready document.
+- `material_read` reports `reading` with `pagesReady` and `pagesKnown` while a website is read or waits for its crawl to start, `processing_file` with a `documentId`, `limited_by_plan` when the plan's documents left a website's crawl no room and nothing else was read, `crawl_failed` when a website's crawl could not be started and nothing else was read, or `nothing_readable` when every source ended without a ready document.
 - `hand_off_tested` reports `no_hand_off` (state `todo`) when nobody would be told, `destination_only` when a destination exists, and `notice_sent`, `mail_not_sent`, or `notice_refused` for the latest notice of a visitor conversation. The workspace owner counts as a destination. `mail_not_sent` means the notice was recorded and the deployment's mail driver did not send it, as with the `log` driver in local development.
 - `live` reports `no_public_door` when the agent is published and neither the hosted chat link nor the website embed is on.
 - `first_conversation` reports `unconfirmed` once it is done.
@@ -90,7 +90,7 @@ curl -sS -b cookies.txt -X POST \
   https://api.radioso.ai/api/v1/onboarding/briefs/<brief-id>/sources
 ```
 
-A source is also `{"kind":"text","text":"..."}` for up to 20,000 characters of pasted text, which becomes a document, or `{"kind":"tell_myself"}` when the operator would rather write notes. Radioso reads the site's homepage and key pages at once and proposes slots from them, such as `business_name` and `likely_questions`. The site's crawl starts once: as soon as the first question is ranked against its pages or skipped, or a minute after the site was given, whichever comes first. It stops ten documents short of what the plan has left, so uploads still fit.
+A source is also `{"kind":"text","text":"..."}` for up to 20,000 characters of pasted text, which becomes a document, or `{"kind":"tell_myself"}` when the operator would rather write notes. Radioso reads the site's homepage and key pages at once and proposes slots from them, such as `business_name` and `likely_questions`. The site's crawl starts once: as soon as the first question is ranked against its pages or skipped, or a minute after the site was given while no question is recorded, whichever comes first. A ranking that cannot finish starts the crawl unranked. The crawl stops ten documents short of what the plan has left, so uploads still fit, and the source keeps the page limit it was given. A site the workspace already reads keeps its saved page limit and URL patterns. Giving a site again after its crawl could not be started starts it again.
 
 Record the question the operator wants the agent to answer first:
 
@@ -103,7 +103,7 @@ curl -sS -b cookies.txt -X POST \
   https://api.radioso.ai/api/v1/onboarding/briefs/<brief-id>/answers
 ```
 
-`{"slot":"first_question","skip":true}` skips it. `procedure` and `notes` take answers the same way.
+`{"slot":"first_question","skip":true}` skips it. `procedure` and `notes` take answers the same way. An answer takes up to 2,000 characters, and a note up to 1,000; a brief keeps up to 50 notes.
 
 Then sync while the brief's `waiting` list is not empty. A sync reads what the workers have finished, starts the first answer once it can run, and returns the brief:
 
@@ -116,9 +116,9 @@ curl -sS -b cookies.txt -X POST \
   https://api.radioso.ai/api/v1/onboarding/briefs/<brief-id>/sync
 ```
 
-`firstAnswer.state` says where the first answer stands. It is `waiting` with a `waitingFor` list (the question, a crawl to start, the ranking, the ranked pages, twenty pages of an unranked site, or a file still being read), `open` once it can run, which the next sync starts, `closed` with a `reason` when the question was skipped or nothing readable came in, and `answered` once the `first_answer` slot holds the Test Chat turn, how many pages and files were read so far, and each cited source with its page and its place among the pages read. The answer itself is the draft's reply in that Test Chat turn.
+`firstAnswer.state` says where the first answer stands. It is `waiting` with a `waitingFor` list (the question, a crawl to start, the ranking, the ranked pages, twenty pages of an unranked site, or a file still being read), `open` once it can run, which the next sync starts, `closed` with a `reason` when the question was skipped, nothing readable came in, the plan's test runs are used up (`usage_limit`), or the Test Chat turn kept failing (`answer_failed`), and `answered` once the `first_answer` slot holds the Test Chat turn, how many pages and files were read so far, and each cited source with its page and its place among the pages read. The answer itself is the draft's reply in that Test Chat turn. After `usage_limit` or `answer_failed`, recording a new question or adding a source opens the gate again.
 
-Each source reports a `state`. A site reads `limited_by_plan` when the plan's documents left its crawl no room. A file that failed reports a `failure`: `empty_content` for a file with no text layer, such as a scanned PDF, `too_large`, `usage_limit`, or `unreadable`.
+Each source reports a `state`. A site reads `limited_by_plan` when the plan's documents left its crawl no room, and `failed` when its crawl could not be started. A file that failed reports a `failure`: `empty_content` for a file with no text layer, such as a scanned PDF, `too_large`, `usage_limit`, or `unreadable`.
 
 ## Save operator choices
 
@@ -141,8 +141,10 @@ curl -sS -b cookies.txt -X PATCH \
 - `403` means the signed-in member may read setup state but cannot change it.
 - `400` means a PATCH body is empty, malformed, or attempts to send a field outside the persisted setup-state shape.
 - `403` on `POST /api/v1/onboarding/briefs/<brief-id>/sources` means the teammate may manage agents but not documents.
+- `400` on `POST /api/v1/onboarding/briefs/<brief-id>/answers` means the answer is empty, longer than its slot takes, or a 51st note.
+- `409` on a website source means the brief is signed, or the deployment reads no websites (`website_crawling_disabled`).
 - `404` on a brief means it belongs to another workspace, or `agentId` names an agent the workspace does not have.
-- `429` on a website source means the brief already took three sites this hour; on sync, the teammate synced more than 40 times in a minute.
+- `429` on a website source means the brief already took three sites this hour, or the plan has no documents left beyond the ten held back for uploads; on sync, the teammate synced more than 40 times in a minute.
 
 ## Read next
 

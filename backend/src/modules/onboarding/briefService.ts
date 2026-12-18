@@ -44,7 +44,7 @@ export interface OnboardingServiceDependencies {
 
 /**
  * The brief an operator fills with Ray: start it, give it material, answer its questions, and sync
- * it with what the workers have read since. Routes and, later, Ray's tools call this; the reading
+ * it with what the workers have read since. The onboarding routes call this; the reading
  * itself runs in the onboarding jobs.
  */
 export class OnboardingService {

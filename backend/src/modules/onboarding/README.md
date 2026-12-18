@@ -26,54 +26,79 @@ documented in `docs-portal/content/api/workspace-setup.mdx`.
   context and the brief read.
 - **The brief has one store.** `BriefStore` (`contracts/briefs.ts`) is the one port
   onto `onboarding_briefs`, `onboarding_brief_sources` and `onboarding_brief_slots`;
-  `src/db/repositories/onboardingBriefRepository.ts` implements it. Every slot or
-  source write bumps the brief's version, and a job's write never replaces a slot an
-  operator gave.
+  `src/db/repositories/onboardingBriefRepository.ts` implements it. The slot keys and
+  each value's schema live in `contracts/slots.ts`: every slot write is checked
+  against its key's schema (`slotValueToStore`), every slot or source write bumps the
+  brief's version, and a job's write never replaces a slot an operator gave.
 - **Reading the material goes through one port per need** (`contracts/reading.ts`):
   `SourceProgress` and `DocumentExcerpts` over documents, chunks and crawls
   (`onboardingMaterialRepository.ts`), `KeyPageReader` over the wizard's
-  `readKeyPages`, `SiteUrlDiscovery` and `WebsiteSources` over the crawler,
-  `DocumentIntake` for pasted text, `DraftAnswerProbe` over Test Chat, and
+  `readKeyPages`, `SiteUrlDiscovery` and `WebsiteSources` over the crawler's
+  discovery, `registerSource` and `enqueue`, `DocumentIntake` for pasted text,
+  `DraftAnswerProbe` over Test Chat's keyed turns (`createKeyedTestTurns`), and
   `OnboardingModelCalls` and `LanguageDetector` on the rewrite tier.
   `app/composition/onboarding.ts` adapts each of them.
 - **It imports only `shared/` and its own contracts.** Ray renders the outcomes
-  through `deriveSetupGuidance` and reaches the brief through `OnboardingService`.
+  through `deriveSetupGuidance`; the onboarding routes reach the brief through
+  `OnboardingService`.
 
 ## The brief
 
-`briefService.ts` is the service routes and Ray call:
+`briefService.ts` is the service the onboarding routes call:
 
 - `startBrief` opens the agent's brief, bound to the teammate who starts it; one
   brief per agent.
 - `addSource` takes a public site, uploaded files, pasted text, or `tell_myself`.
-  A site is registered as a document source at once, so its address lives on the
-  source; three sites an hour per brief.
+  A site is registered as a document source at once through the crawler's
+  `registerSource`, so its address lives on the source; a site the workspace
+  already has keeps its saved limit and patterns. Three sites an hour per brief.
+  A new site is refused with `usage_limit_exceeded` when the plan has no document
+  left beyond the ten it holds back for uploads, and with
+  `website_crawling_disabled` when `WEBSITE_CRAWLER_ENABLED` is off. Giving a site
+  again whose crawl start gave up starts it again.
 - `recordAnswer` records `first_question`, `procedure` or `notes`, or skips one.
+  An answer longer than its slot stores (2,000 characters, 1,000 a note) or a 51st
+  note is refused with a 400.
 - `sync` reconciles the brief with what the workers read: it enqueues the first
   read for newly ready files and the first answer once the gate opens, and emits
   `onboarding.outcome_changed` once per outcome change (the snapshot lives in
-  `onboarding_briefs.observed`).
+  `onboarding_briefs.observed`). A brief's view carries the setup outcomes only
+  while the workspace's setup reads this brief.
 
 ## The jobs
 
 Four kinds on the shared `background_jobs` table (`jobs.ts`), each payload ids and
 enums only. A job whose precondition is gone is skipped with a typed reason.
 
-- `onboarding.first_read` (rerun mode, one key per brief) reads the site's key pages,
-  the first chunks of ready files and the notes, detects the material's language,
-  and writes proposed slots (`business_name`, `contact_email`, `likely_questions`,
-  `needs_person`, `voice_samples`) from `prompts/onboarding/first-read.md`.
+- `onboarding.first_read` (rerun mode, one key per brief) reads each site's key pages
+  on its own 30-second budget, the first chunks of ready files and the notes,
+  detects the material's language, and writes proposed slots (`business_name`,
+  `contact_email`, `likely_questions`, `needs_person`, `voice_samples`) from
+  `prompts/onboarding/first-read.md`. A site that fails or times out gives no pages
+  and is logged by error class; the other sources' findings still land. The files
+  it read go in `observed.firstReadDocumentIds`, so sync asks for no second read.
 - `onboarding.rank_pages` picks up to three of a site's discovered pages that answer
   the first question (`prompts/onboarding/rank-pages.md`) and stores them in
   `ranked_pages`.
-- `onboarding.start_crawl` starts a site's crawl once, seeded with the ranked pages
-  and capped ten documents short of the plan's room, so uploads still fit. Its three
-  triggers (60 seconds after the site, the question skipped, the ranking stored) each
-  have their own key; the first one starts the crawl. When the plan leaves no room,
-  the source reads `limited_by_plan`.
+- `onboarding.start_crawl` starts a site's crawl once, seeded with the ranked pages.
+  It asks the crawler for the deployment's page limit with `reserveDocuments: 10`,
+  so the crawl stops ten documents short of the plan's room and uploads still fit;
+  the source keeps the requested limit, and the crawl reads `limitedByPlan` when the
+  plan's cap binds. Its triggers (60 seconds after the site, the question skipped,
+  the ranking stored, the operator giving the site again) each have their own key;
+  the first one starts the crawl. The timer waits while a question is recorded and
+  its ranking is not stored; a ranking that gives up starts the crawl unranked.
+  When the plan leaves no room, the source reads `limited_by_plan`; when the start
+  gives up, `onDeadLetter` records it in `observed.crawlStartFailedSourceIds` and
+  the source reads `failed`.
 - `onboarding.first_answer` (one key per question) asks the draft the first question
-  through Test Chat, skill effects suppressed, and stores the turn, what was read so
-  far, and each cited source with its page and read position in `first_answer`.
+  through a keyed Test Chat turn, skill effects suppressed, and stores the turn,
+  what was read so far, and each cited source with its page and read position in
+  `first_answer`. A retry reads a completed turn back, waits on a running one (its
+  retry comes after Test Chat's 300-second lease), and retries a failed one. A
+  usage-limit refusal or a dead letter records `observed.firstAnswerEnded`, and the
+  gate then reads closed with `usage_limit` or `answer_failed` until the question
+  changes or a source is added.
 
 `domain/firstAnswerGate.ts` decides when the first answer runs: after the question,
 once each site has its ranked pages ready (or twenty pages, or a finished crawl)
@@ -86,8 +111,9 @@ scanned PDF, fails as `empty_content`.
 - The setup agent is the agent of the workspace's open brief, else the default
   agent, else none (every outcome `todo`).
 - `material_read` is `in_progress` with `reading` while a crawl runs or a site waits
-  for its crawl to start, `done` once anything is ready, and `limited_by_plan` when
-  the plan's documents left a site's crawl no room and nothing else was read.
+  for its crawl to start, `done` once anything is ready, `limited_by_plan` when
+  the plan's documents left a site's crawl no room and nothing else was read, and
+  `crawl_failed` when a site's crawl start gave up and nothing else was read.
 - `first_conversation` counts a production conversation on `anonymous` or
   `website_embed` with an assistant message that is not a teammate's takeover
   reply. Test Chat, Ray's probe turns and API channels never count.

@@ -64,6 +64,10 @@ export const readJobDescription = (proposed: unknown): JobDescription | null => 
   }
 }
 
+/** How many items a signing left out, as the applied proposal records them; 0 when it records none. */
+export const leftOutCount = (appliedRef: Record<string, unknown> | null | undefined): number =>
+  Array.isArray(appliedRef?.excludedItemKeys) ? appliedRef.excludedItemKeys.filter((key) => typeof key === 'string').length : 0
+
 /** Whether the operator can untick the item: the adapter marks it, and signing would not leave it out anyway. */
 export const canUntick = (item: JobDescriptionItem): boolean => item.excludable && !item.nameTaken
 

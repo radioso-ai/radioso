@@ -56,14 +56,64 @@ describe('going live', () => {
     expect(fake.calls).toEqual(['link', 'url'])
   })
 
-  it('does not turn the link on when the publish is refused, and says the draft moved on for a conflict', async () => {
+  it('does not turn the link on when the publish fails, and hands back the publication to replay', async () => {
+    const broken = ports({ publish: vi.fn(async () => { throw refusal(500) }) })
+    const result = await goLive({ agentId: 'agent-1', briefId: 'brief-1', linkSwitch: true, alreadyPublished: false }, broken)
+    expect(result).toEqual({ kind: 'publish_failed', reason: 'failed', attempt: { revisionId: 'rev-1', draftGeneration: 7 } })
+    expect(broken.turnLinkOn).not.toHaveBeenCalled()
+
+    const noCandidate = ports({ createCandidate: vi.fn(async () => { throw refusal(500) }) })
+    expect(await goLive({ agentId: 'agent-1', briefId: 'brief-1', linkSwitch: true, alreadyPublished: false }, noCandidate)).toEqual({ kind: 'publish_failed', reason: 'failed', attempt: null })
+    expect(noCandidate.publish).not.toHaveBeenCalled()
+  })
+
+  it('replays the same publication on a retry, without a second candidate', async () => {
+    const attempt = { revisionId: 'rev-1', draftGeneration: 7 }
+    const retry = ports()
+    const result = await goLive({ agentId: 'agent-1', briefId: 'brief-1', linkSwitch: true, alreadyPublished: false, attempt }, retry)
+    expect(result).toEqual({ kind: 'live', linkUrl: url })
+    expect(retry.calls).toEqual(['publish', 'link', 'url'])
+    expect(retry.publish).toHaveBeenCalledWith('agent-1', 'rev-1', { expectedDraftGeneration: 7, expectedPublishedRevisionId: null, idempotencyKey: 'onboarding-go-live:brief-1:7' })
+  })
+
+  it('goes on to the link when a failed publish had committed and its response was lost', async () => {
+    let committed = false
+    const lost = ports({
+      readRevisionState: vi.fn(async () => ({ draftGeneration: 7, publishedRevisionId: committed ? 'rev-1' : null })),
+      publish: vi.fn(async () => { committed = true; throw refusal(502) }),
+    })
+    const result = await goLive({ agentId: 'agent-1', briefId: 'brief-1', linkSwitch: true, alreadyPublished: false }, lost)
+    expect(result).toEqual({ kind: 'live', linkUrl: url })
+    expect(lost.turnLinkOn).toHaveBeenCalledTimes(1)
+    expect(lost.createCandidate).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats an agent that is published already as published, and makes no candidate', async () => {
+    const already = ports({ readRevisionState: vi.fn(async () => ({ draftGeneration: 7, publishedRevisionId: 'rev-0' })) })
+    const result = await goLive({ agentId: 'agent-1', briefId: 'brief-1', linkSwitch: true, alreadyPublished: false }, already)
+    expect(result).toEqual({ kind: 'live', linkUrl: url })
+    expect(already.createCandidate).not.toHaveBeenCalled()
+    expect(already.publish).not.toHaveBeenCalled()
+  })
+
+  it('says the draft moved on for a conflict, and starts from the draft again afterwards', async () => {
     const conflict = ports({ publish: vi.fn(async () => { throw refusal(409) }) })
-    expect(await goLive({ agentId: 'agent-1', briefId: 'brief-1', linkSwitch: true, alreadyPublished: false }, conflict)).toEqual({ kind: 'publish_failed', reason: 'draft_changed' })
+    const result = await goLive({ agentId: 'agent-1', briefId: 'brief-1', linkSwitch: true, alreadyPublished: false, attempt: { revisionId: 'rev-1', draftGeneration: 7 } }, conflict)
+    expect(result).toEqual({ kind: 'publish_failed', reason: 'draft_changed', attempt: null })
     expect(conflict.turnLinkOn).not.toHaveBeenCalled()
 
-    const broken = ports({ createCandidate: vi.fn(async () => { throw refusal(500) }) })
-    expect(await goLive({ agentId: 'agent-1', briefId: 'brief-1', linkSwitch: true, alreadyPublished: false }, broken)).toEqual({ kind: 'publish_failed', reason: 'failed' })
-    expect(broken.publish).not.toHaveBeenCalled()
+    const fresh = ports()
+    await goLive({ agentId: 'agent-1', briefId: 'brief-1', linkSwitch: true, alreadyPublished: false, attempt: null }, fresh)
+    expect(fresh.calls.slice(0, 3)).toEqual(['state', 'candidate', 'publish'])
+  })
+
+  it('keeps the candidate when the state cannot be read again after a failed publish', async () => {
+    let reads = 0
+    const flaky = ports({
+      readRevisionState: vi.fn(async () => { if (reads++ > 0) throw refusal(500); return { draftGeneration: 7, publishedRevisionId: null } }),
+      publish: vi.fn(async () => { throw refusal(500) }),
+    })
+    expect(await goLive({ agentId: 'agent-1', briefId: 'brief-1', linkSwitch: true, alreadyPublished: false }, flaky)).toMatchObject({ kind: 'publish_failed', attempt: { revisionId: 'rev-1' } })
   })
 
   it('reports a published assistant whose link did not turn on, so only the link is retried', async () => {

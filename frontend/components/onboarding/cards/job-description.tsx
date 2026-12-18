@@ -10,6 +10,7 @@ import {
   canUntick,
   excludedKeysFor,
   itemLine,
+  leftOutCount,
   readJobDescription,
   sectionsOf,
   signOutcomeOf,
@@ -29,7 +30,7 @@ type Standing =
 
 const standingOf = (proposal: CopilotProposalSummary, detail: CopilotProposalDetail | null, copy: OnboardingCopy): Standing => {
   const status = detail?.status ?? proposal.status
-  if (status === 'applied') return { kind: 'signed', unticked: 0 }
+  if (status === 'applied') return { kind: 'signed', unticked: leftOutCount(detail?.appliedRef) }
   if (status === 'dismissed') return { kind: 'dismissed' }
   if (status === 'stale' || (status === 'pending' && detail && !detail.currentVersionMatches)) return { kind: 'stale', message: copy.jdStale }
   if (status === 'failed') return { kind: 'failed', message: copy.jdFailed }

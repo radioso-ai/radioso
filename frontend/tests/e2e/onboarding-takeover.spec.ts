@@ -80,3 +80,37 @@ test("a workspace whose setup is complete opens the ordinary Test chat", async (
   await expect(page.getByRole("heading", { name: "Set up your assistant" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Test chat", level: 1 })).toBeVisible();
 });
+
+test("a setup that finished since the dashboard read it opens the ordinary Test chat, not a closed notice", async ({ page }) => {
+  const world = createWorld();
+  // The summary the shell read says setup is open; the view's own read says it is done.
+  world.setupState = { ...settledWorkspaceSummary().setup, onboarding: { state: "done", briefId: null } };
+  await installOnboardingMocks(page, world);
+
+  await page.goto(`/w/${workspaceKey}/agents/${defaultAgentId}?tab=chat`);
+  await expect(page.getByRole("heading", { name: "Test chat", level: 1 })).toBeVisible();
+  await expect(page.getByText("Setup with Ray is not open for this workspace.")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Set up your assistant" })).toHaveCount(0);
+});
+
+test("another agent's Test chat is the ordinary one while the first agent is being set up", async ({ page }) => {
+  const world = createWorld();
+  await installOnboardingMocks(page, world, { extraAgents: [{ settings: { id: "6b1d3f0e-0000-4000-8000-0000000000aa", name: "Sales", internalName: "sales", isDefault: false } }] });
+
+  await page.goto(`/w/${workspaceKey}/agents/6b1d3f0e-0000-4000-8000-0000000000aa?tab=chat`);
+  await expect(page.getByRole("heading", { name: "Test chat", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Set up your assistant" })).toHaveCount(0);
+});
+
+test("skipping setup opens the ordinary dashboard, and the skip stays reachable until setup is complete", async ({ page }) => {
+  const world = createWorld();
+  await installOnboardingMocks(page, world);
+
+  await page.goto(`/w/${workspaceKey}/agents/${defaultAgentId}?tab=chat`);
+  await expect(page.getByRole("heading", { name: "Set up your assistant" })).toBeVisible();
+  await page.getByRole("button", { name: "Skip setup" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Skip setup" }).click();
+
+  await expect(page.getByRole("heading", { name: "Test chat", level: 1 })).toBeVisible();
+  expect(world.setupPatches).toEqual([{ dismissed: true }]);
+});

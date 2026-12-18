@@ -24,11 +24,20 @@ export const goLiveIdempotencyKey = (briefId: string, draftGeneration: number): 
 
 export type GoLiveStep = 'publishing' | 'linking'
 
+/** The candidate a click made and the draft it read: kept across a failed publish, so a retry replays the same publication. */
+export interface PublishAttempt {
+  revisionId: string
+  draftGeneration: number
+}
+
 export type GoLiveResult =
   /** Published; `linkUrl` is the chat link when the switch was on, null when it was off. */
   | { kind: 'live'; linkUrl: string | null }
-  /** Nothing is live: the draft moved on since the card was read (`draft_changed`), or the publish was refused or failed. */
-  | { kind: 'publish_failed'; reason: 'draft_changed' | 'failed' }
+  /**
+   * Nothing is live: the draft moved on since the card was read (`draft_changed`), or the publish was refused or failed.
+   * `attempt` is what a retry replays; null when the next try starts from the draft again.
+   */
+  | { kind: 'publish_failed'; reason: 'draft_changed' | 'failed'; attempt: PublishAttempt | null }
   /** Published, but the link did not turn on; only the link is left to retry. */
   | { kind: 'link_failed' }
 
@@ -53,7 +62,16 @@ export const defaultGoLivePorts: GoLivePorts = {
 }
 
 /** A stale generation or a moved published revision is a 409; any other refusal or failure is just a failure. */
-const publishFailure = (error: unknown): GoLiveResult => ({ kind: 'publish_failed', reason: getApiErrorStatus(error) === 409 ? 'draft_changed' : 'failed' })
+const failureReason = (error: unknown): 'draft_changed' | 'failed' => (getApiErrorStatus(error) === 409 ? 'draft_changed' : 'failed')
+
+/** Whether the agent has a published revision, read again after a failure: the publish may have committed with its response lost. */
+const isPublished = async (agentId: string, ports: GoLivePorts): Promise<boolean> => {
+  try {
+    return (await ports.readRevisionState(agentId)).publishedRevisionId !== null
+  } catch {
+    return false
+  }
+}
 
 /** Turns the link on and reads its address. Retried alone after a failure, since the publish already took effect. */
 export async function turnLinkOn(agentId: string, ports: GoLivePorts = defaultGoLivePorts): Promise<GoLiveResult> {
@@ -68,26 +86,44 @@ export async function turnLinkOn(agentId: string, ports: GoLivePorts = defaultGo
 
 /**
  * The click: create the candidate from the draft the card read, publish it under an idempotency
- * key of the brief and that draft (a retry of the same click publishes once), then, only if the
- * switch is on, turn the link on. An assistant that is already published skips to the link.
+ * key of the brief and that draft, then, only if the switch is on, turn the link on. The first
+ * publish expects no published revision. A failed publish hands back its candidate and draft, and
+ * a retry replays exactly that publication, so a publish whose response was lost is answered as
+ * the replay it is instead of by a second candidate. After any failure the agent's state is read
+ * again, and an agent that is published counts as published: the click goes on to the link.
  */
 export async function goLive(
-  input: { agentId: string; briefId: string; linkSwitch: boolean; alreadyPublished: boolean },
+  input: { agentId: string; briefId: string; linkSwitch: boolean; alreadyPublished: boolean; attempt?: PublishAttempt | null },
   ports: GoLivePorts = defaultGoLivePorts,
   onStep: (step: GoLiveStep) => void = () => undefined,
 ): Promise<GoLiveResult> {
-  if (!input.alreadyPublished) {
+  let published = input.alreadyPublished
+  if (!published) {
     onStep('publishing')
+    let attempt = input.attempt ?? null
     try {
-      const state = await ports.readRevisionState(input.agentId)
-      const { revisionId } = await ports.createCandidate(input.agentId, state.draftGeneration)
-      await ports.publish(input.agentId, revisionId, {
-        expectedDraftGeneration: state.draftGeneration,
-        expectedPublishedRevisionId: state.publishedRevisionId,
-        idempotencyKey: goLiveIdempotencyKey(input.briefId, state.draftGeneration),
-      })
+      if (attempt === null) {
+        const state = await ports.readRevisionState(input.agentId)
+        if (state.publishedRevisionId !== null) {
+          published = true
+        } else {
+          const { revisionId } = await ports.createCandidate(input.agentId, state.draftGeneration)
+          attempt = { revisionId, draftGeneration: state.draftGeneration }
+        }
+      }
+      if (!published && attempt !== null) {
+        await ports.publish(input.agentId, attempt.revisionId, {
+          expectedDraftGeneration: attempt.draftGeneration,
+          expectedPublishedRevisionId: null,
+          idempotencyKey: goLiveIdempotencyKey(input.briefId, attempt.draftGeneration),
+        })
+      }
     } catch (error) {
-      return publishFailure(error)
+      if (!(await isPublished(input.agentId, ports))) {
+        const reason = failureReason(error)
+        // A draft that really moved on cannot be replayed: the next click starts from the draft again.
+        return { kind: 'publish_failed', reason, attempt: reason === 'draft_changed' ? null : attempt }
+      }
     }
   }
   if (!input.linkSwitch) return { kind: 'live', linkUrl: null }

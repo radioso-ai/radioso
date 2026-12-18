@@ -77,8 +77,8 @@ test("sign the job description with a rule left out, go live, and say whose firs
   await goLive.getByRole("button", { name: "Go live" }).click();
   await expect(goLive.locator("[data-chat-link]")).toBeVisible();
   expect(world.agentCalls).toEqual(["candidate", "publish", "link"]);
-  const link = goLive.getByLabel("Chat link");
-  await expect(link).toContainText("/chat/public-token");
+  await expect(goLive.getByText("/chat/public-token")).toBeVisible();
+  await expect(goLive.getByRole("button", { name: "Copy link" })).toBeVisible();
   await expect(goLive.getByRole("img", { name: "QR code for the chat link" })).toBeVisible();
 
   // The click's answer reaches Ray without the link.
@@ -126,15 +126,46 @@ test("a publish that is refused leaves the link off, and a link that fails is re
 
   await goLive.getByRole("button", { name: "Go live" }).click();
   await expect(goLive.getByRole("alert")).toContainText("Published, but the chat link did not turn on.");
-  expect(world.agentCalls).toEqual(["candidate", "publish", "candidate", "publish", "link"]);
+  // The retry replays the publication the first click made: no second candidate.
+  expect(world.agentCalls).toEqual(["candidate", "publish", "publish", "link"]);
   expect(world.turns).toHaveLength(0);
 
   // Only the link is tried again.
   await goLive.getByRole("button", { name: "Turn the link on" }).click();
   await expect(goLive.locator("[data-chat-link]")).toBeVisible();
-  expect(world.agentCalls.slice(5)).toEqual(["link"]);
+  expect(world.agentCalls.slice(4)).toEqual(["link"]);
   await expect.poll(() => world.turns.length).toBe(1);
   expect(world.turns[0].cardAnswer?.answer).toEqual({ published: true, linkEnabled: true });
+});
+
+test("a publish whose response was lost goes on to the link instead of saying nothing is live", async ({ page }) => {
+  const world = createWorld();
+  signedBrief(world);
+  world.messages.push(rayMessage("Ready to go live.", [goLiveCard()]));
+  world.losePublishResponse = true;
+  world.onTurn = () => ({ reply: "Open the link on your phone." });
+  await installOnboardingMocks(page, world);
+
+  await page.goto(`/w/${workspaceKey}/onboarding`);
+  const goLive = page.locator('[data-card-type="go_live"]');
+  await goLive.getByRole("button", { name: "Go live" }).click();
+  await expect(goLive.locator("[data-chat-link]")).toBeVisible();
+  expect(world.agentCalls).toEqual(["candidate", "publish", "link"]);
+  await expect.poll(() => world.turns.length).toBe(1);
+});
+
+test("an agent that is live already shows its link, not a Go live button", async ({ page }) => {
+  const world = createWorld();
+  signedBrief(world);
+  world.published = true;
+  world.messages.push(rayMessage("You are live.", [goLiveCard({ published: true, publicDoor: true })]));
+  await installOnboardingMocks(page, world, { chatLinkOn: true });
+
+  await page.goto(`/w/${workspaceKey}/onboarding`);
+  const goLive = page.locator('[data-card-type="go_live"]');
+  await expect(goLive.locator("[data-chat-link]")).toBeVisible();
+  await expect(goLive.getByRole("button", { name: "Go live" })).toHaveCount(0);
+  expect(world.agentCalls).toEqual([]);
 });
 
 test("with the link switch off, going live publishes and leaves the link alone", async ({ page }) => {

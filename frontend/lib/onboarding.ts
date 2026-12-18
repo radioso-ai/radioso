@@ -11,6 +11,8 @@ export interface WorkspaceOnboardingState {
   websiteCrawlerEnabled: boolean
   /** The server's word on setup: open or still to start, so the dashboard shows the onboarding thread. */
   shouldShowOnboarding: boolean
+  /** The agent setup is about: its open brief's, else the default agent; null until read. */
+  setupAgentId: string | null
   /** Reopens setup after it was dismissed; resolves true once the server took the change. */
   markActive: () => Promise<boolean>
 }
@@ -27,12 +29,14 @@ export const useWorkspaceOnboarding = (
   const [hasReadyDocuments, setHasReadyDocuments] = useState(false)
   const [websiteCrawlerEnabled, setWebsiteCrawlerEnabled] = useState(true)
   const [shouldShowOnboarding, setShouldShowOnboarding] = useState(false)
+  const [setupAgentId, setSetupAgentId] = useState<string | null>(null)
   const loadedWorkspaceIdRef = useRef<string | null>(null)
 
   const refresh = useCallback(async () => {
     if (!workspaceId) {
       setHasReadyDocuments(false)
       setShouldShowOnboarding(false)
+      setSetupAgentId(null)
       loadedWorkspaceIdRef.current = null
       setIsLoading(false)
       return
@@ -49,6 +53,7 @@ export const useWorkspaceOnboarding = (
       setWebsiteCrawlerEnabled(summary.websiteCrawlerEnabled)
       // During a rolling deploy, an older backend has no server-owned setup state: do not infer that setup is open.
       setShouldShowOnboarding(summary.setup?.shouldShowFirstRun === true)
+      setSetupAgentId(summary.setup?.agentId ?? null)
     } catch {
       // The summary only enriches onboarding state. It fails legitimately while the
       // stored workspace and the session cookie disagree during an account switch
@@ -84,6 +89,7 @@ export const useWorkspaceOnboarding = (
     hasReadyDocuments,
     websiteCrawlerEnabled,
     shouldShowOnboarding,
+    setupAgentId,
     markActive,
-  }), [hasReadyDocuments, isLoading, markActive, refresh, shouldShowOnboarding, websiteCrawlerEnabled])
+  }), [hasReadyDocuments, isLoading, markActive, refresh, setupAgentId, shouldShowOnboarding, websiteCrawlerEnabled])
 }

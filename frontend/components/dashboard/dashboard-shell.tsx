@@ -67,7 +67,9 @@ export function DashboardShell({
   // The labeled sidebar is the single nav surface: the active section's sub-nav
   // nests under its rail row instead of occupying a second column. The onboarding
   // takeover still shows full-width content.
-  const showOnboarding = isAgentChatView && onboarding.shouldShowOnboarding
+  // Only the agent setup is about: another agent's Test chat is the ordinary one.
+  const isSetupAgent = !routeState.agentId || onboarding.setupAgentId === null || routeState.agentId === onboarding.setupAgentId
+  const showOnboarding = isAgentChatView && onboarding.shouldShowOnboarding && isSetupAgent
   const area = activeArea(routeState)
   const hasSubNav = area !== null && !showOnboarding
 
@@ -253,7 +255,7 @@ export function DashboardShell({
           <AccountUsageBanner accountId={accountId} routeState={routeState} />
           <div key={activeWorkspaceId} data-dashboard-surface className="flex min-h-0 flex-1 flex-col">
           {showOnboarding && activeWorkspaceId && activeWorkspacePublicRouteKey ? (
-            <OnboardingView key={activeWorkspaceId} accountId={accountId} workspaceId={activeWorkspaceId} workspaceKey={activeWorkspacePublicRouteKey} />
+            <OnboardingView key={activeWorkspaceId} accountId={accountId} workspaceId={activeWorkspaceId} workspaceKey={activeWorkspacePublicRouteKey} onSetupClosed={() => void onboarding.refresh()} onSkipped={() => void onboarding.refresh()} />
           ) : hasSubNav ? (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">{areaContent}</div>
           ) : currentView === 'activity' ? (

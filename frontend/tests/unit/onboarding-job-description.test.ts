@@ -4,6 +4,7 @@ import { onboardingCopyFor } from '@/lib/onboarding/copy'
 import {
   canUntick,
   excludedKeysFor,
+  leftOutCount,
   itemLine,
   MAX_EXCLUDED_ITEMS,
   readJobDescription,
@@ -67,6 +68,15 @@ describe('unticking', () => {
     expect([...toggleUnticked(start, 'b')]).toEqual(['a', 'b'])
     expect([...toggleUnticked(start, 'a')]).toEqual([])
     expect([...start]).toEqual(['a'])
+  })
+})
+
+describe('what a signing left out', () => {
+  it('counts the excluded keys the applied proposal records, and none when it records none', () => {
+    expect(leftOutCount({ briefId: 'b', excludedItemKeys: ['greeting', 'rule:1'] })).toBe(2)
+    expect(leftOutCount({ briefId: 'b' })).toBe(0)
+    expect(leftOutCount({ excludedItemKeys: 'greeting' })).toBe(0)
+    expect(leftOutCount(null)).toBe(0)
   })
 })
 

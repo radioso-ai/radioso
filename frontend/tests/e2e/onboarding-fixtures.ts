@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 
-import { defaultAgentId, installDashboardApiMocks, nowIso, seedDashboardStorage } from "./dashboard-fixtures";
+import { basePlatformSettings, defaultAgentId, installDashboardApiMocks, nowIso, seedDashboardStorage } from "./dashboard-fixtures";
 
 // A fake onboarding backend for the onboarding view: the brief, Ray's thread with its cards, the
 // head and sync reads the view polls, and the document import. Each spec scripts what Ray and the
@@ -58,12 +58,20 @@ export interface OnboardingWorld {
   proposals: Map<string, Json>;
   /** Applies a proposal: where a spec signs the brief, as the server does. */
   onApply?: (proposalId: string, body: Json | null, world: OnboardingWorld) => Json;
+  /** What the setup-state read answers when it differs from the workspace summary's: a setup that finished or was skipped since the dashboard read the summary. */
+  setupState?: Json;
+  /** The setup-state changes the operator made, in order. */
+  setupPatches: Json[];
   /** The body the signing arrived with. */
   signedWith?: unknown;
   /** The agent routes a click on Go live calls, in the order the server received them. */
   agentCalls: string[];
   /** Refuses one of those calls ("publish" or "link") with a status instead of letting the fixtures answer it. */
   refuseAgentCall?: (call: string) => number | null;
+  /** Whether the agent has a published revision; Go live sets it. */
+  published: boolean;
+  /** The publish takes effect but its response is lost, once. */
+  losePublishResponse?: boolean;
 }
 
 export const outcomes = (states: Partial<Record<string, [string, Json | null]>> = {}): Json[] =>
@@ -211,7 +219,9 @@ export const createWorld = (overrides: Partial<OnboardingWorld> = {}): Onboardin
   conversationStatus: "idle",
   conversationReads: 0,
   proposals: new Map(),
+  setupPatches: [],
   agentCalls: [],
+  published: false,
   onTurn: () => ({ reply: "Noted." }),
   ...overrides,
 });
@@ -260,9 +270,28 @@ const settleCard = (world: OnboardingWorld, cardId: string, answerMessageId: str
   }
 };
 
-export const installOnboardingMocks = async (page: Page, world: OnboardingWorld) => {
+export const installOnboardingMocks = async (page: Page, world: OnboardingWorld, options: { extraAgents?: Array<{ settings: Json }>; chatLinkOn?: boolean } = {}) => {
   await seedDashboardStorage(page);
-  await installDashboardApiMocks(page, { workspaceSummary: freshWorkspaceSummary });
+  // An agent whose chat link is on already, as the dashboard fixtures build it with the link switched on.
+  const platformSettings = options.chatLinkOn ? { ...basePlatformSettings(), channels: { ...basePlatformSettings().channels, anonymousChatEnabled: true } } : undefined;
+  await installDashboardApiMocks(page, { workspaceSummary: freshWorkspaceSummary, ...(platformSettings ? { platformSettings } : {}), ...(options.extraAgents ? { extraAgents: options.extraAgents as never } : {}) });
+
+  await page.route("**/backend/api/v1/workspace/setup-state", async (route) => {
+    const request = route.request();
+    if (request.method() === "PATCH") world.setupPatches.push(request.postDataJSON() as Json);
+    if (request.method() === "GET" && world.setupState) {
+      setupStateServed = true;
+      await json(route, world.setupState);
+      return;
+    }
+    await route.fallback();
+  });
+  // Once the setup state has been read as something else, the summary agrees: both are the server's one answer.
+  let setupStateServed = false;
+  await page.route("**/backend/api/v1/workspace/summary", async (route) => {
+    if (setupStateServed && world.setupState) await json(route, { ...freshWorkspaceSummary, setup: world.setupState });
+    else await route.fallback();
+  });
 
   await page.route("**/backend/api/v1/onboarding/**", async (route) => {
     const request = route.request();
@@ -351,9 +380,14 @@ export const installOnboardingMocks = async (page: Page, world: OnboardingWorld)
   });
 
   // The routes Go live calls, recorded in order. They fall through to the dashboard fixtures' agent, which answers them.
-  await page.route(/\/backend\/api\/v1\/agents\/[^/]+(\/revisions\/[^/]+\/publish|\/revisions\/candidates)?$/u, async (route) => {
+  await page.route(/\/backend\/api\/v1\/agents\/[^/]+(\/revisions\/[^/]+\/publish|\/revisions\/candidates|\/revision-state)?$/u, async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
+    if (path.endsWith("/revision-state")) {
+      const published = { id: "rev-live", label: "Version 1", kind: "published", createdAt: nowIso, publishedAt: nowIso, versionNumber: 1 };
+      await json(route, { agentId: defaultAgentId, status: world.published ? "draft_clean" : "unpublished", draft: { generation: 7, basePublishedRevisionId: null, updatedAt: nowIso }, publishedRevision: world.published ? published : null, canPublish: true });
+      return;
+    }
     const call = path.endsWith("/publish") ? "publish" : path.endsWith("/candidates") ? "candidate"
       : request.method() === "PUT" && (request.postDataJSON() as { surfaceSettings?: { anonymousChat?: { enabled?: boolean } } }).surfaceSettings?.anonymousChat?.enabled === true ? "link" : null;
     if (call && request.method() !== "GET") {
@@ -362,6 +396,14 @@ export const installOnboardingMocks = async (page: Page, world: OnboardingWorld)
       if (status) {
         await json(route, { error: { code: "refused", message: "Refused" } }, status);
         return;
+      }
+      if (call === "publish") {
+        world.published = true;
+        if (world.losePublishResponse) {
+          world.losePublishResponse = false;
+          await json(route, { error: { code: "bad_gateway", message: "Response lost" } }, 502);
+          return;
+        }
       }
     }
     await route.fallback();

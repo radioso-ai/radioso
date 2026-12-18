@@ -51,26 +51,28 @@ describe('the first conversation card’s facts', () => {
     expect(readFirstConversation({ ...base, result: { kind: 'something_new' } })).toBeNull()
   })
 
-  it('words every result of the hand-off table, with the mail-setup help only for a notice not sent', () => {
-    const line = (kind: string, reason: string | null = null) => resultLine({ kind: kind as 'answered', reason: reason as null }, copy)
-    expect(line('handoff_sent')).toEqual({ text: 'Details taken, notice sent', mailSetupHelp: false })
-    expect(resultLine({ kind: 'handoff_sent', reason: null }, copy, 'maya@stillwater.example').text).toBe('Details taken, notice sent to maya@stillwater.example')
-    expect(resultLine({ kind: 'handoff_sent', reason: null }, onboardingCopyFor('de'), 'maya@stillwater.example').text).toContain('maya@stillwater.example')
+  it('words every result of the hand-off table from the copy, with the mail-setup help only for a notice not sent', () => {
+    const line = (kind: string, reason: string | null = null, recipient: string | null = null) => resultLine({ kind: kind as 'answered', reason: reason as null }, copy, recipient)
+    expect(line('handoff_sent')).toEqual({ text: copy.fcResults.handoff_sent, mailSetupHelp: false })
+    expect(line('handoff_sent', null, 'maya@stillwater.example').text).toBe(copy.fcNoticeSentTo('maya@stillwater.example'))
+    expect(resultLine({ kind: 'handoff_sent', reason: null }, onboardingCopyFor('de'), 'maya@stillwater.example').text).toBe(onboardingCopyFor('de').fcNoticeSentTo('maya@stillwater.example'))
     expect(readFirstConversation({ ...base, result: { kind: 'handoff_sent' }, recipient: 'maya@stillwater.example' })?.recipient).toBe('maya@stillwater.example')
-    expect(line('mail_not_sent')).toEqual({ text: 'Notice recorded, not sent: this server has no mail set up', mailSetupHelp: true })
-    expect(line('notice_queued').text).toBe('Notice queued')
-    expect(line('notice_refused', 'skipped_unconfirmed')).toEqual({ text: 'Notice not sent: the address is not confirmed', mailSetupHelp: false })
+    // The address is named only for a notice that went out.
+    expect(line('mail_not_sent', null, 'maya@stillwater.example')).toEqual({ text: copy.fcResults.mail_not_sent, mailSetupHelp: true })
+    expect(line('notice_queued').text).toBe(copy.fcResults.notice_queued)
+    expect(line('notice_refused', 'skipped_unconfirmed')).toEqual({ text: `${copy.fcResults.notice_refused}: ${copy.fcRefusals.skipped_unconfirmed}`, mailSetupHelp: false })
     expect(line('answered').mailSetupHelp).toBe(false)
   })
 
   it('says what the routine did, or that it is running', () => {
-    expect(routineLine({ outcome: 'handoff' }, copy)).toBe('A routine ran and handed off')
-    expect(routineLine({ outcome: null }, copy)).toBe('A routine is running')
+    expect(routineLine({ outcome: 'handoff' }, copy)).toBe(copy.fcRoutineRan(copy.fcRoutineOutcomes.handoff))
+    expect(routineLine({ outcome: null }, copy)).toBe(copy.fcRoutineRan(null))
     expect(routineLine(null, copy)).toBeNull()
   })
 
   it('speaks German to a German operator', () => {
     const german = onboardingCopyFor('de-AT')
-    expect(resultLine({ kind: 'mail_not_sent', reason: null }, german).text).toContain('E-Mail')
+    expect(resultLine({ kind: 'mail_not_sent', reason: null }, german).text).toBe(german.fcResults.mail_not_sent)
+    expect(german.fcResults.mail_not_sent).not.toBe(copy.fcResults.mail_not_sent)
   })
 })

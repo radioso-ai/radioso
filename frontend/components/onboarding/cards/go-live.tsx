@@ -1,13 +1,13 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { CopyValueField } from '@/components/ui/copy-value-field'
 import { Switch } from '@/components/ui/switch'
 import { goLiveCardAnswer } from '@/lib/onboarding/card-answers'
-import { defaultGoLivePorts, goLive, turnLinkOn, type GoLiveResult, type GoLiveStep } from '@/lib/onboarding/go-live'
+import { defaultGoLivePorts, goLive, turnLinkOn, type GoLiveResult, type GoLiveStep, type PublishAttempt } from '@/lib/onboarding/go-live'
 import { ChatLinkQr } from '../chat-link-qr'
 import { CardReceipt } from './card-receipt'
 import type { OnboardingCardProps } from './registry'
@@ -45,7 +45,7 @@ function LinkBlock({ url, copy }: { url: string; copy: OnboardingCardProps['copy
   return (
     <div className="flex flex-wrap items-start gap-4" data-chat-link>
       <div className="min-w-0 flex-1 basis-64 space-y-3">
-        <CopyValueField label={copy.glLinkHeading} value={url} ariaLabel={copy.glLinkHeading} compact truncate />
+        <CopyValueField label={copy.glLinkHeading} value={url} ariaLabel={copy.glCopyLink} compact truncate />
         <Button asChild variant="outline" size="sm">
           <a href={url} target="_blank" rel="noreferrer">{copy.glOpenLink} <ExternalLink className="ml-2 size-3.5" aria-hidden /></a>
         </Button>
@@ -68,26 +68,31 @@ export function GoLiveCard({ card, receipt, answerable, copy, brief, onAnswer, o
   const [linkSwitch, setLinkSwitch] = useState(data?.linkSwitchDefault ?? true)
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
   const [readLink, setReadLink] = useState<{ agentId: string; url: string | null } | null>(null)
+  // The candidate of a publish that failed, so the next click replays that publication.
+  const attemptRef = useRef<PublishAttempt | null>(null)
   const agentId = data?.agentId ?? null
   const alreadyLive = Boolean(data?.published && data.publicDoor)
+  const shown = Boolean(receipt) || alreadyLive
 
   // A card that comes back after the click, on a reload or from another tab, shows the link the agent has.
   useEffect(() => {
-    if (!agentId || (!receipt && !alreadyLive) || phase.kind !== 'idle') return
+    if (!agentId || !shown || phase.kind !== 'idle') return
     let live = true
     defaultGoLivePorts.readLinkUrl(agentId)
       .then((url) => { if (live) setReadLink({ agentId, url }) })
       .catch(() => { if (live) setReadLink({ agentId, url: null }) })
     return () => { live = false }
-  }, [agentId, alreadyLive, phase.kind, receipt])
+  }, [agentId, phase.kind, shown])
 
   if (!data) return receipt ? <CardReceipt text={receipt.content} copy={copy} /> : null
 
   const finish = (result: GoLiveResult) => {
     if (result.kind === 'live') {
+      attemptRef.current = null
       setPhase({ kind: 'live', linkUrl: result.linkUrl })
       onAnswer(goLiveCardAnswer(result.linkUrl !== null, copy))
     } else {
+      attemptRef.current = result.kind === 'publish_failed' ? result.attempt : null
       setPhase({ kind: 'failed', result })
     }
     onWorkingChange(false)
@@ -95,7 +100,7 @@ export function GoLiveCard({ card, receipt, answerable, copy, brief, onAnswer, o
   const start = async () => {
     onWorkingChange(true)
     setPhase({ kind: 'working', step: 'publishing' })
-    finish(await goLive({ agentId: data.agentId, briefId: brief.id, linkSwitch, alreadyPublished: data.published }, undefined, (step) => setPhase({ kind: 'working', step })))
+    finish(await goLive({ agentId: data.agentId, briefId: brief.id, linkSwitch, alreadyPublished: data.published, attempt: attemptRef.current }, undefined, (step) => setPhase({ kind: 'working', step })))
   }
   const retryLink = async () => {
     onWorkingChange(true)
@@ -103,12 +108,15 @@ export function GoLiveCard({ card, receipt, answerable, copy, brief, onAnswer, o
     finish(await turnLinkOn(data.agentId))
   }
 
-  const linkUrl = phase.kind === 'live' ? phase.linkUrl : readLink?.agentId === data.agentId ? readLink.url : null
-  if (receipt || phase.kind === 'live') {
+  const resolvedLink = readLink?.agentId === data.agentId ? readLink : null
+  const linkUrl = phase.kind === 'live' ? phase.linkUrl : resolvedLink?.url ?? null
+  // A card that comes back live shows the link the agent has; until it is read, the card does not say the link is off.
+  const linkKnown = phase.kind === 'live' || resolvedLink !== null
+  if (receipt || phase.kind === 'live' || (alreadyLive && phase.kind === 'idle')) {
     return (
       <div className="space-y-4">
-        <CardReceipt text={receipt?.content ?? copy.glAnswerLabel(linkUrl !== null)} copy={copy} />
-        {linkUrl ? <LinkBlock url={linkUrl} copy={copy} /> : <p className="text-sm text-muted-foreground">{copy.glLinkOff}</p>}
+        {receipt || phase.kind === 'live' ? <CardReceipt text={receipt?.content ?? copy.glAnswerLabel(linkUrl !== null)} copy={copy} /> : null}
+        {linkUrl ? <LinkBlock url={linkUrl} copy={copy} /> : linkKnown ? <p className="text-sm text-muted-foreground">{copy.glLinkOff}</p> : <div className="h-44" aria-hidden />}
       </div>
     )
   }
@@ -138,7 +146,7 @@ export function GoLiveCard({ card, receipt, answerable, copy, brief, onAnswer, o
         </p>
       ) : null}
       <Button type="button" loading={working} disabled={!answerable || working} onClick={() => void (linkFailed ? retryLink() : start())}>
-        {working ? (phase.step === 'linking' ? copy.glLinking : copy.glPublishing) : linkFailed ? copy.glRetryLink : copy.glGoLive}
+        {working ? (phase.step === 'linking' ? copy.glLinking : copy.glPublishing) : linkFailed || data.published ? copy.glRetryLink : copy.glGoLive}
       </Button>
     </div>
   )

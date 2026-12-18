@@ -7,6 +7,16 @@ import { ExternalLink } from 'lucide-react'
 
 import { ChatComposer } from '@/components/chat/chat-composer'
 import { CopilotThread, type CopilotCardSlotProps } from '@/components/dashboard/copilot-thread'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { LogoSpinner } from '@/components/ui/spinner'
 import { useChatScroll } from '@/hooks/use-chat-scroll'
@@ -83,7 +93,15 @@ const latestRayLine = (messages: readonly CopilotLocalMessage[]): string => {
  * reopens) the workspace's brief while onboarding is eligible or open, and polls the brief and the
  * thread's head, since Ray and the workers write while nobody types.
  */
-export function OnboardingView({ accountId, workspaceId, workspaceKey }: { accountId: string; workspaceId: string; workspaceKey: string }) {
+export function OnboardingView({ accountId, workspaceId, workspaceKey, onSetupClosed, onSkipped }: {
+  accountId: string
+  workspaceId: string
+  workspaceKey: string
+  /** The server says setup is not open (done or skipped): a host that shows the view in the dashboard shows the ordinary screen instead. */
+  onSetupClosed?: () => void
+  /** The operator skipped setup; without it the view opens the dashboard itself. */
+  onSkipped?: () => void
+}) {
   const router = useRouter()
   const [load, setLoad] = useState<BriefLoad>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
@@ -91,6 +109,11 @@ export function OnboardingView({ accountId, workspaceId, workspaceKey }: { accou
   const [planOpen, setPlanOpen] = useState(false)
   const [cardWorking, setCardWorking] = useState(false)
   const composerRef = useRef<HTMLTextAreaElement | null>(null)
+  const onSetupClosedRef = useRef(onSetupClosed)
+  useEffect(() => { onSetupClosedRef.current = onSetupClosed })
+  const [skipOpen, setSkipOpen] = useState(false)
+  const [skipping, setSkipping] = useState(false)
+  const [skipFailed, setSkipFailed] = useState(false)
   const brief = load.status === 'open' ? load.brief : null
   const copy = onboardingCopyFor(brief?.operatorLanguage)
   const briefId = brief?.id ?? null
@@ -105,7 +128,11 @@ export function OnboardingView({ accountId, workspaceId, workspaceKey }: { accou
       .then((setup) => (setup.onboarding.state === 'eligible' || setup.onboarding.state === 'open'
         ? onboardingApi.startBrief(typeof navigator === 'undefined' ? null : navigator.language || null)
         : null))
-      .then((started) => { if (live) setLoad(started ? { status: 'open', brief: started.brief } : { status: 'closed' }) })
+      .then((started) => {
+        if (!live) return
+        setLoad(started ? { status: 'open', brief: started.brief } : { status: 'closed' })
+        if (!started) onSetupClosedRef.current?.()
+      })
       .catch(() => { if (live) setLoad({ status: 'failed' }) })
     return () => { live = false }
   }, [workspaceId, attempt])
@@ -168,6 +195,9 @@ export function OnboardingView({ accountId, workspaceId, workspaceKey }: { accou
       </Notice>
     )
   }
+  if (load.status === 'closed' && onSetupClosed) {
+    return <div className="flex min-h-0 flex-1 items-center justify-center"><LogoSpinner imageClassName="h-7 w-7" /></div>
+  }
   if (load.status === 'closed' || !brief) {
     return (
       <Notice title={copy.setupClosed}>
@@ -204,6 +234,7 @@ export function OnboardingView({ accountId, workspaceId, workspaceKey }: { accou
       canApply={(thread.availability?.applyableProposalTargets ?? []).includes(proposal.targetType)}
       copy={copy}
       onSigned={() => {
+        composerRef.current?.focus()
         // The brief reads signed at once, and the go-live card Ray's job posts is read from the thread.
         void sync().catch(() => undefined)
         if (thread.selectedConversationId) void refreshConversation(thread.selectedConversationId).catch(() => undefined)
@@ -223,6 +254,20 @@ export function OnboardingView({ accountId, workspaceId, workspaceKey }: { accou
     const href = workspaceDashboardHref(workspaceKey, dashboardPath)
     if (href) router.push(href)
   }
+  const skipSetup = async () => {
+    setSkipping(true)
+    setSkipFailed(false)
+    try {
+      await workspaceApi.updateSetupState({ dismissed: true })
+      setSkipOpen(false)
+      if (onSkipped) onSkipped()
+      else router.push(`/w/${encodeURIComponent(workspaceKey)}`)
+    } catch {
+      setSkipFailed(true)
+    } finally {
+      setSkipping(false)
+    }
+  }
   const running = thread.isRunning || thread.conversationBusy
   const turnCapReached = thread.error === copy.onboardingTurnsUsed
 
@@ -230,7 +275,12 @@ export function OnboardingView({ accountId, workspaceId, workspaceKey }: { accou
     <div className="flex min-h-0 flex-1 flex-col" data-onboarding-brief={brief.id}>
       <header className="flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-border px-4 py-2 sm:px-6">
         <h1 className="font-display text-lg">{copy.viewTitle}</h1>
-        <PlanStatusLine brief={brief} copy={copy} expanded={planOpen} onToggle={() => setPlanOpen((value) => !value)} />
+        <div className="flex items-center gap-2">
+          {brief.setupCompleted ? null : (
+            <Button type="button" variant="ghost" size="sm" className="text-muted-foreground" onClick={() => { setSkipFailed(false); setSkipOpen(true) }}>{copy.skipSetup}</Button>
+          )}
+          <PlanStatusLine brief={brief} copy={copy} expanded={planOpen} onToggle={() => setPlanOpen((value) => !value)} />
+        </div>
       </header>
       {thread.error ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive sm:px-6" role="alert">
@@ -291,6 +341,19 @@ export function OnboardingView({ accountId, workspaceId, workspaceKey }: { accou
           </div>
         </main>
       </div>
+      <AlertDialog open={skipOpen} onOpenChange={(open) => { if (!skipping) setSkipOpen(open) }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{copy.skipTitle}</AlertDialogTitle>
+            <AlertDialogDescription>{copy.skipBody}</AlertDialogDescription>
+          </AlertDialogHeader>
+          {skipFailed ? <p className="text-sm text-destructive" role="alert">{copy.skipFailed}</p> : null}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={skipping}>{copy.skipKeep}</AlertDialogCancel>
+            <AlertDialogAction disabled={skipping} onClick={(event) => { event.preventDefault(); void skipSetup() }}>{copy.skipConfirm}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import { assertCandidateSnapshotIsRunnable, parseAgentRevisionSnapshot } from "../../../src/modules/agents/public.js";
 import type { RoutineDefinition } from "../../../src/modules/routines/domain.js";
-import { validateRoutineDefinition } from "../../../src/modules/routines/validator.js";
+import { toSafeRoutineValidationDiagnostic, validateRoutineDefinition } from "../../../src/modules/routines/validator.js";
 
 // A booking request: one step collects the stay, and a slot-filled rule hands it to the front desk.
 const bookingWith = (guardText: string | null): RoutineDefinition => ({
@@ -29,27 +30,80 @@ const bookingWith = (guardText: string | null): RoutineDefinition => ({
   updatedAt: new Date("2026-12-18T00:00:00.000Z"),
 });
 
-const missingSlots = {
-  code: "structured_guard_missing_parameter",
-  location: "transition:collect->front_desk",
-  message: 'structured guard missing parameter: slot-filled guard from "collect" must name the slots it waits for as {{slot.key}} references in its guard text.',
+// The same routine with the guard on a step that collects no required field.
+const optionalOnly = (guardText: string | null): RoutineDefinition => {
+  const booking = bookingWith(guardText);
+  return {
+    ...booking,
+    slots: [...booking.slots, { stableSlotId: "note", key: "note", type: "text", required: false, description: "Anything else", ordinal: 2 }],
+    steps: [
+      ...booking.steps,
+      { stableStepId: "extras", kind: "chat", instruction: "Ask if there is anything else: {{slot.note}}.", toolRef: null, ordinal: 1, metadata: {} },
+    ],
+    transitions: [
+      { fromStep: "collect", toRef: "extras", guardKind: "default", guardText: null, ordinal: 0 },
+      { fromStep: "extras", toRef: "front_desk", guardKind: "slot_filled", guardText, ordinal: 1 },
+    ],
+  };
+};
+
+const waitsForNothing = {
+  code: "slot_filled_guard_waits_for_nothing",
+  location: "transition:extras->front_desk",
+  message: 'slot-filled guard waits for nothing: the guard from "extras" names no slot and its step collects no required slot, so it never passes. Name the slots it waits for as {{slot.key}} references in its guard text.',
 };
 
 describe("validateRoutineDefinition slot-filled guards", () => {
-  it.each([null, "", "when the visitor gave every detail"])("refuses a slot-filled rule whose guard text %j names no slot", (guardText) => {
-    const result = validateRoutineDefinition(bookingWith(guardText));
-
-    expect(result.ok).toBe(false);
-    expect(result.diagnostics).toEqual([missingSlots]);
+  // A guard that names no slot means every required slot its step collects.
+  it.each([null, "", "when the visitor gave every detail"])("accepts a guard text %j that names no slot on a step that collects required ones", (guardText) => {
+    expect(validateRoutineDefinition(bookingWith(guardText))).toEqual({ ok: true, diagnostics: [] });
   });
 
   it("accepts a slot-filled rule that names the slots it waits for", () => {
     expect(validateRoutineDefinition(bookingWith("{{slot.arrival}} {{slot.guest_email}}"))).toEqual({ ok: true, diagnostics: [] });
+    expect(validateRoutineDefinition(optionalOnly("{{slot.note}}"))).toEqual({ ok: true, diagnostics: [] });
   });
 
-  // A revision published before the rule may hold one; the compiler reads it as waiting for its
-  // step's slots, so the compile path accepts it and the revision keeps serving.
-  it("accepts one on the compile path, which reads it as waiting for its step's slots", () => {
-    expect(validateRoutineDefinition(bookingWith(null), { acceptUnnamedSlotFilledGuards: true })).toEqual({ ok: true, diagnostics: [] });
+  it.each([null, ""])("refuses a guard text %j that names no slot on a step that collects no required one: it never passes", (guardText) => {
+    const result = validateRoutineDefinition(optionalOnly(guardText));
+
+    expect(result.ok).toBe(false);
+    expect(result.diagnostics).toEqual([waitsForNothing]);
+  });
+
+  it("tells an operator what to fix in a message safe to show", () => {
+    expect(toSafeRoutineValidationDiagnostic(waitsForNothing).message)
+      .toBe("This slot-filled rule waits for fields, but its step collects no required field, so it never passes. Pick the fields it waits for.");
+  });
+
+  // A revision published before the rule may hold one; it compiles to a guard that never passes, as it always has.
+  it("accepts one on the compile path, so a published revision holding it keeps compiling", () => {
+    expect(validateRoutineDefinition(optionalOnly(null), { acceptDeadSlotFilledGuards: true })).toEqual({ ok: true, diagnostics: [] });
+  });
+});
+
+describe("the release gate and slot-filled guards", () => {
+  const agentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const releasing = (routine: RoutineDefinition) => () => assertCandidateSnapshotIsRunnable(parseAgentRevisionSnapshot({
+    customInstruction: "Answer guests warmly.",
+    directives: [],
+    routines: [{ ...routine, id: "11111111-1111-4111-8111-111111111111", agentId, lineageId: "22222222-2222-4222-8222-222222222222" }],
+    contextVariableEnablements: [],
+  }));
+
+  it("releases a routine whose guard names no field on a step that collects required ones", () => {
+    expect(releasing(bookingWith(null))).not.toThrow();
+  });
+
+  it("refuses one whose guard waits for nothing, with the message safe to show", () => {
+    expect(releasing(optionalOnly(null))).toThrow(expect.objectContaining({
+      details: expect.objectContaining({
+        diagnostics: [expect.objectContaining({
+          code: "slot_filled_guard_waits_for_nothing",
+          location: "transition:extras->front_desk",
+          message: "This slot-filled rule waits for fields, but its step collects no required field, so it never passes. Pick the fields it waits for.",
+        })],
+      }),
+    }));
   });
 });

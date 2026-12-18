@@ -214,9 +214,10 @@ const hintedSlotKeysUsedInDraft = (
   return variableHints.filter((key) => new RegExp(`(^|[^A-Za-z0-9_])@${key}\\b`, "u").test(text));
 };
 
-// Validation refuses a slot-filled rule whose guard names no field, and the model can leave the
-// fields out. The draft then names the ones its step waits for, read from where the steps collect
-// them. A rule whose step collects none stays as written, and validation reports it to the repair.
+// A slot-filled rule whose guard names no field waits for every required field its step collects.
+// The model can leave the fields out, so the draft names them and the rule reads as it runs. A rule
+// whose step collects no required field waits for nothing: it stays as written, and validation
+// reports it to the repair.
 const withSlotFilledGuardNamed = <TTransition extends RoutineDefinitionDraftInput["transitions"][number]>(
   draft: Pick<RoutineDefinitionDraftInput, "slots" | "steps">,
   transition: TTransition,

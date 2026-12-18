@@ -130,6 +130,11 @@ describe("slotFilledGuardSlots", () => {
   it("is empty when the guard names none and its step collects nothing", () => {
     expect(slotFilledGuardSlots(definition, { fromStep: "lookup", guardText: null })).toEqual([]);
   });
+
+  it("is empty when the guard names none and its step collects only optional slots", () => {
+    const optionalOnly = { ...definition, steps: [step("collect", 0, "Anything else? {{slot.note}}")] };
+    expect(slotFilledGuardSlots(optionalOnly, { fromStep: "collect", guardText: null })).toEqual([]);
+  });
 });
 
 describe("slotFilledGuardText", () => {

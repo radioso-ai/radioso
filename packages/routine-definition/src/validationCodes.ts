@@ -16,6 +16,7 @@ export const routineValidationCodes = [
   "attempt_limit_without_fallback",
   "outcome_guard_on_non_tool_step",
   "structured_guard_missing_parameter",
+  "slot_filled_guard_waits_for_nothing",
   "field_guard_unknown_reference",
   "field_guard_incompatible_type",
   "completion_export_missing_destination",

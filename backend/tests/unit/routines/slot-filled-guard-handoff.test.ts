@@ -16,10 +16,10 @@ import { compileRoutineDefinition, type RoutineDefinition } from "../../../src/m
 
 /**
  * A booking routine published with a slot-filled rule whose guard names no field: one step asks
- * for the stay, and the rule hands it to the front desk. Validation now refuses such a rule, but a
- * published revision still holds it, so the compiler reads it as waiting for the step's required
- * fields. Run through the real compiler, selector, runner and engine, the visitor who gives every
- * field reaches the hand-off and its notice; one who leaves a field out is asked again.
+ * for the stay, and the rule hands it to the front desk. A guard that names no field waits for
+ * every required field its step collects. Run through the real compiler, selector, runner and
+ * engine, the visitor who gives every field reaches the hand-off and its notice; one who leaves a
+ * field out is asked again.
  */
 const now = new Date("2026-12-18T00:00:00.000Z");
 const none = { outcomeStatus: null, counterLimit: null, fieldRef: null, fieldOp: null, fieldValue: null, fieldValues: null, fieldUnit: null };

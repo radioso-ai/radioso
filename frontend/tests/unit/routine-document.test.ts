@@ -181,6 +181,11 @@ describe('documentDiagnosticText', () => {
       location: 'transition:step_3->complete_1',
       message: 'structured guard missing parameter: field guard from "step_3" must declare a field reference and operator.',
     })).toBe('This rule needs a variable and a comparison.')
+    expect(documentDiagnosticText({
+      code: 'slot_filled_guard_waits_for_nothing',
+      location: 'transition:extras->front_desk',
+      message: 'slot-filled guard waits for nothing: the guard from "extras" names no slot and its step collects no required slot, so it never passes.',
+    })).toBe('This rule waits for fields, but this step collects no required field.')
   })
 
   it('falls back to the validator message for unmapped codes', () => {

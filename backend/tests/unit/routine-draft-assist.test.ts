@@ -763,7 +763,7 @@ describe("RoutineDraftAssistService", () => {
   });
 });
 
-// Validation refuses a slot-filled rule that names no field, so the drafter names the ones its step waits for.
+// A slot-filled rule that names no field waits for its step's required fields; the drafter names them.
 describe("RoutineDraftAssistService slot-filled rules", () => {
   const prose = "Ask for email, send the contact request, then confirm.";
   const slotFilledFrom = (fromStep: string, guardText: string | null) => ({
@@ -814,7 +814,7 @@ describe("RoutineDraftAssistService slot-filled rules", () => {
     expect(result.validation).toEqual({ ok: true, diagnostics: [] });
   });
 
-  it("refuses a rule whose step collects nothing to wait for, and puts it in front of the repair", async () => {
+  it("reports a rule whose step collects nothing to wait for, and puts it in front of the repair", async () => {
     const textGenerationClient = new FakeTextClient([
       completion(unnamedAfterConfirm),
       completion(unnamedAfterConfirm),
@@ -824,10 +824,10 @@ describe("RoutineDraftAssistService slot-filled rules", () => {
     const result = await service.draft(workspaceId, agentId, { prose });
 
     expect(textGenerationClient.calls[1]?.operation.attemptKey).toBe("validation_retry");
-    expect(textGenerationClient.calls[1]?.prompt).toContain('slot-filled guard from "confirm" must name the slots it waits for');
+    expect(textGenerationClient.calls[1]?.prompt).toContain('the guard from "confirm" names no slot and its step collects no required slot');
     expect(result.validation.ok).toBe(false);
     expect(result.validation.diagnostics).toEqual([expect.objectContaining({
-      code: "structured_guard_missing_parameter",
+      code: "slot_filled_guard_waits_for_nothing",
       location: "transition:confirm->complete",
     })]);
   });

@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { RoutineDefinition } from "./domain.js";
-import { collectContextVariableRefs, collectSlotKeys, presentBindingOf, routineExposureToolNamePattern, routineValidationCodes, type RoutineValidationCode } from "@radioso/routine-definition";
+import { collectContextVariableRefs, presentBindingOf, routineExposureToolNamePattern, routineValidationCodes, slotFilledGuardSlots, type RoutineValidationCode } from "@radioso/routine-definition";
 import type { SkillAuthoringDescriptor, SkillAuthoringInput } from "../skills/public.js";
 import type { AvailableContextVariable, ContextVariableValueType } from "../context-variables/public.js";
 import { consentDiagnostics, safeConsentValidationMessages } from "./consentValidation.js";
@@ -109,6 +109,7 @@ const safeRoutineValidationMessages: Partial<Record<RoutineValidationCode, strin
   operator_notice_skill_unavailable: "An ending's operator notice is sent with a skill that is not one of this agent's enabled notify skills.",
   operator_notice_reply_to_slot_invalid: "An ending's operator notice sends replies to a field that is not one of this routine's email fields, or to one marked sensitive.",
   context_variable_option_not_accepted: "A Choice attribute is bound to a skill input that does not accept every one of its option keys.",
+  slot_filled_guard_waits_for_nothing: "This slot-filled rule waits for fields, but its step collects no required field, so it never passes. Pick the fields it waits for.",
   ...safeConsentValidationMessages,
   ...safePresentBindingValidationMessages,
   ...safeSaveTargetValidationMessages,
@@ -169,12 +170,12 @@ export interface RoutineValidationContext {
    */
   agentDefaultLocale?: string;
   /**
-   * Set by the compile path only. Everywhere else a `slot_filled` guard that names no slot is a
-   * diagnostic, so a draft is repaired and a release refused; a revision published before that
-   * rule may still hold one, and the compiler reads it as waiting for its step's slots
-   * (`slotFilledGuardSlots`), so that revision keeps compiling.
+   * Set by the compile path only. Everywhere else a `slot_filled` guard that waits for nothing
+   * (it names no slot and its step collects no required one) is a diagnostic, so a draft is
+   * repaired and a release refused. A revision published before that rule may still hold one; it
+   * compiles to a guard that never passes, as it always has.
    */
-  acceptUnnamedSlotFilledGuards?: boolean;
+  acceptDeadSlotFilledGuards?: boolean;
 }
 
 const slotReferencePattern = /\{\{\s*slot\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/gu;
@@ -652,15 +653,17 @@ export const validateRoutineDefinition = (
         });
       }
     }
+    // A guard that names no slot waits for its step's required slots; with none, it never passes.
     if (
       transition.guardKind === "slot_filled" &&
-      !context.acceptUnnamedSlotFilledGuards &&
-      collectSlotKeys(transition.guardText ?? "").length === 0
+      !context.acceptDeadSlotFilledGuards &&
+      stepIds.has(transition.fromStep) &&
+      slotFilledGuardSlots(definition, transition).length === 0
     ) {
       diagnostics.push({
-        code: "structured_guard_missing_parameter",
+        code: "slot_filled_guard_waits_for_nothing",
         location: `transition:${transition.fromStep}->${transition.toRef}`,
-        message: `structured guard missing parameter: slot-filled guard from "${transition.fromStep}" must name the slots it waits for as {{slot.key}} references in its guard text.`,
+        message: `slot-filled guard waits for nothing: the guard from "${transition.fromStep}" names no slot and its step collects no required slot, so it never passes. Name the slots it waits for as {{slot.key}} references in its guard text.`,
       });
     }
     if (transition.guardKind === "counter" && !transition.counterLimit && parsePositiveInteger(transition.guardText) === null) {

@@ -58,11 +58,12 @@ are resolved without a model call, so the flow is predictable:
   it immediately. If there are conditioned sibling edges, it is the last resort
   after those siblings do not match.
 - `slot_filled` — take it once the slots its guard text names, as `{{slot.key}}`
-  references, are present. Validation reports a guard that names none as
-  `structured_guard_missing_parameter`, so the drafter, the editor and Ray all
-  name them. A stored guard that names none waits for the slots its step holds
-  for (its required collected slots, or all of them when none is required); the
-  compiler reads that from where the steps collect, never from the guard's words.
+  references, are present. A guard that names none waits for every required slot
+  its step collects; the compiler reads that from where the steps collect, never
+  from the guard's words, and the routine drafter writes those slots into the
+  guard. On a step that collects no required slot, such a guard never passes:
+  validation reports it as `slot_filled_guard_waits_for_nothing`, and the release
+  gate refuses it.
 - `outcome` — take it based on the result of the preceding action.
 - `counter` — allow a bounded retry while a step is still under its attempt
   limit. Once the counter is exhausted, the default edge is forced. This is how

@@ -52,7 +52,7 @@ const guardFor = (
 ): RoutineGuard | undefined => {
   switch (transition.guardKind) {
     case "slot_filled":
-      // A guard that names no slot waits for its step's required slots (see `slotFilledGuardSlots`).
+      // A guard that names no slot waits for every required slot its step collects (`slotFilledGuardSlots`).
       return { kind: "slot_filled", slots: slotFilledGuardSlots(definition, transition) };
     case "outcome": {
       const status = transition.outcomeStatus ?? transition.guardText;
@@ -108,8 +108,8 @@ const operatorNoticeTemplate = (
 });
 
 export const compileRoutineDefinition = (definition: RoutineDefinition): Routine => {
-  // A revision published before slot-filled guards had to name their slots still compiles.
-  const validation = validateRoutineDefinition(definition, { acceptUnnamedSlotFilledGuards: true });
+  // A revision published before a slot-filled guard that waits for nothing was refused still compiles.
+  const validation = validateRoutineDefinition(definition, { acceptDeadSlotFilledGuards: true });
   if (!validation.ok) {
     const details = validation.diagnostics.map((diagnostic) => `${diagnostic.location}: ${diagnostic.message}`).join("; ");
     throw new Error(`routine_definition_invalid:${details}`);

@@ -78,7 +78,6 @@ describe('paginated list loading states', () => {
         hasNextPage={false}
         accountId="account-1"
         routeState={routeState}
-        onboarding={onboarding}
         deleteErrorById={{}}
         retryErrorById={{}}
         deletingDocumentId={null}

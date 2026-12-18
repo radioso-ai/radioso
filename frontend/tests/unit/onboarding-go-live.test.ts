@@ -7,7 +7,7 @@ const url = 'https://app.example/chat/tok-1'
 
 const ports = (overrides: Partial<GoLivePorts> = {}): GoLivePorts & { calls: string[] } => {
   const calls: string[] = []
-  const record = <T,>(name: string, value: T) => vi.fn(async (..._args: unknown[]) => { calls.push(name); return value })
+  const record = <T,>(name: string, value: T) => vi.fn(async () => { calls.push(name); return value })
   return {
     calls,
     readRevisionState: record('state', { draftGeneration: 7, publishedRevisionId: null }),

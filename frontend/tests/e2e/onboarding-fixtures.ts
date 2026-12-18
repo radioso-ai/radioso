@@ -153,7 +153,7 @@ export const firstConversationCard = (result: Json, extra: Json = {}): CardRow =
 });
 
 /** The job description as the `onboarding_bundle` adapter presents it: a snapshot of the brief. */
-export const bundlePayload = (agentPublished = false): Json => ({
+const bundlePayload = (agentPublished = false): Json => ({
   name: "Mira",
   summary: "Answers guests of Stillwater Retreat and takes booking requests.",
   presentation: { agentPublished },

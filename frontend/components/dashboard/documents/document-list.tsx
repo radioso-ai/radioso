@@ -22,7 +22,6 @@ import {
 import type { DocumentSummary } from '@/lib/api'
 import { buildDashboardHref, type DashboardRouteState } from '@/lib/dashboard-routes'
 import { formatBytes } from '@/lib/format-bytes'
-import type { WorkspaceOnboardingState } from '@/lib/onboarding'
 
 function DocumentsPagination({
   accountId,
@@ -203,7 +202,6 @@ export function DocumentList({
   hasNextPage,
   accountId,
   routeState,
-  onboarding,
   deleteErrorById,
   retryErrorById,
   deletingDocumentId,
@@ -226,7 +224,6 @@ export function DocumentList({
   hasNextPage: boolean
   accountId: string
   routeState: DashboardRouteState
-  onboarding: WorkspaceOnboardingState
   deleteErrorById: Record<string, string>
   retryErrorById: Record<string, string>
   deletingDocumentId: string | null

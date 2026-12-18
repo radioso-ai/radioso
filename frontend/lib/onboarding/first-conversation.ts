@@ -5,7 +5,7 @@ import type { HandOffResultKind, LaunchCopy, NoticeRefusalReason, RoutineRunOutc
  * routine that ran, and what came of the hand-off. Rows and enums only; nothing a visitor wrote.
  */
 
-export interface FirstConversationData {
+interface FirstConversationData {
   conversationId: string | null
   startedAt: string
   channel: VisitorChannel | null

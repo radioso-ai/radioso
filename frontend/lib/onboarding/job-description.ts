@@ -79,7 +79,7 @@ export const toggleUnticked = (unticked: ReadonlySet<string>, itemKey: string): 
 }
 
 type SectionId = 'now' | 'later' | 'fixed'
-export interface ItemSection {
+interface ItemSection {
   id: SectionId
   items: JobDescriptionItem[]
 }

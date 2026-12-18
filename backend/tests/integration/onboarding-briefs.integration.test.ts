@@ -201,6 +201,15 @@ describeIntegration("onboarding briefs and their material (Postgres)", () => {
       expect(await material.documents({ workspaceId: otherWorkspaceId, documentIds: [ready] })).toEqual([]);
     });
 
+    it("reads the key pasted text was stored under, and none for a document stored without one", async () => {
+      const keyed = await insertDocument({ status: "processing" });
+      await database.query("UPDATE documents SET external_document_id = $1 WHERE id = $2", ["onboarding-text:brief:digest", keyed]);
+      const unkeyed = await insertDocument({ status: "ready" });
+
+      expect(await material.documentKeys({ workspaceId, documentIds: [keyed, unkeyed] })).toEqual(new Map([[keyed, "onboarding-text:brief:digest"]]));
+      expect(await material.documentKeys({ workspaceId: otherWorkspaceId, documentIds: [keyed] })).toEqual(new Map());
+    });
+
     it("reads a PDF chunk's page from the page markers, and none for text without them", async () => {
       const markdown = "Welcome\n<!-- page 2 -->\nRooms and prices\n<!-- page 3 -->\nCancellation";
       const pdf = await insertDocument({ status: "ready", filename: "handbook.pdf", mime: "application/pdf", markdown });

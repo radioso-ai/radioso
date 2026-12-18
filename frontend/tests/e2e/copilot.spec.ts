@@ -857,3 +857,27 @@ test("lists a proposed Choice attribute's options one per line in the diff", asy
   await expect(changes.getByRole("listitem").filter({ hasText: "Low (low)" })).toContainText("The visitor can wait");
   await expect(changes.getByRole("listitem").filter({ hasText: "High (high)" })).toContainText("archived");
 });
+
+test("shows the operator's card answers as their own turns on a thread whose cards this surface does not draw", async ({ page }) => {
+  // After onboarding the Ray page opens the most recent conversation, which is the onboarding
+  // thread: its cards are drawn only in the onboarding view, so the answers they took stay here.
+  const copilotConversationId = "copilot-onboarding-thread-1";
+  const messages = [
+    { id: "ray-1", role: "copilot", content: "Give me something to read about the retreat.", createdAt: nowIso, outcome: "completed", activity: [], proposals: [], cards: [{ cardId: "card-sources-1", cardType: "sources", data: { given: [], accepts: { website: true, pastedTextMaxChars: 20000, filesPerSource: 10 } }, answeredAt: nowIso, answerMessageId: "operator-1" }] },
+    { id: "operator-1", role: "operator", content: "Read stillwater.example", createdAt: nowIso },
+    { id: "ray-2", role: "copilot", content: "Reading stillwater.example now.", createdAt: nowIso, outcome: "completed", activity: [], proposals: [], cards: [] },
+  ];
+  await seedDashboardStorage(page);
+  await installDashboardApiMocks(page);
+  await page.route("**/backend/api/v1/copilot/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.replace("/backend/api/v1", "");
+    if (path === "/copilot/availability") return route.fulfill({ json: { available: true, reason: "ok", canManage: true, applyableProposalTargets: [] } });
+    if (path === "/copilot/conversations" && request.method() === "GET") return route.fulfill({ json: { conversations: [{ id: copilotConversationId, title: null, status: "idle", createdAt: nowIso, updatedAt: nowIso }] } });
+    if (path === `/copilot/conversations/${copilotConversationId}` && request.method() === "GET") return route.fulfill({ json: { id: copilotConversationId, title: null, status: "idle", createdAt: nowIso, updatedAt: nowIso, messages } });
+    await route.continue();
+  });
+  await page.goto(`/w/${workspaceKey}/copilot`);
+  await expect(page.getByText("Reading stillwater.example now.")).toBeVisible();
+  await expect(page.getByText("Read stillwater.example", { exact: true })).toBeVisible();
+});

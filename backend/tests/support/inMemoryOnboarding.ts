@@ -216,12 +216,21 @@ export class FakeSourceProgress implements SourceProgress {
   readonly documentsById = new Map<string, DocumentProgress>();
   readonly websites = new Map<string, WebsiteProgress>();
   readonly positions = new Map<string, ReadPosition>();
+  /** The key a document was stored under through `DocumentIntake`, by document id. */
+  readonly keysById = new Map<string, string>();
 
   async documents({ documentIds }: { workspaceId: string; documentIds: readonly string[] }) {
     return documentIds.flatMap((id) => {
       const document = this.documentsById.get(id);
       return document ? [document] : [];
     });
+  }
+
+  async documentKeys({ documentIds }: { workspaceId: string; documentIds: readonly string[] }) {
+    return new Map(documentIds.flatMap((id) => {
+      const key = this.keysById.get(id);
+      return key ? [[id, key] as const] : [];
+    }));
   }
 
   async website({ documentSourceId, rankedUrls }: { workspaceId: string; documentSourceId: string; crawlJobId: string | null; rankedUrls: readonly string[] }) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { decidePollRetry } from '@/lib/poll-retry-policy'
+import { decidePollRetry, pollCadenceMs } from '@/lib/poll-retry-policy'
 
 const httpError = (status: number, responseRetryAfterSeconds?: number) => ({ status, responseRetryAfterSeconds })
 
@@ -51,5 +51,27 @@ describe('decidePollRetry', () => {
   it('applies a caller-supplied cap to the backoff', () => {
     expect(decidePollRetry({ error: httpError(503), consecutiveFailures: 6, intervalMs: 1000, maxDelayMs: 10_000 }))
       .toEqual({ action: 'retry', delayMs: 10_000 })
+  })
+})
+
+describe('pollCadenceMs', () => {
+  const cadence = { activeMs: 3_000, idleMs: 15_000 }
+
+  it('reads every 3 s while the screen waits on something and the tab is visible', () => {
+    expect(pollCadenceMs({ ...cadence, waiting: true, visible: true })).toBe(3_000)
+  })
+
+  it('slows to 15 s when nothing is awaited or the tab is hidden', () => {
+    expect(pollCadenceMs({ ...cadence, waiting: false, visible: true })).toBe(15_000)
+    expect(pollCadenceMs({ ...cadence, waiting: true, visible: false })).toBe(15_000)
+  })
+
+  it('backs off from the cadence after failures and caps at a minute', () => {
+    const intervalMs = pollCadenceMs({ ...cadence, waiting: true, visible: true })
+    const delays = [1, 2, 3, 4, 5, 6, 7].map((consecutiveFailures) => {
+      const decision = decidePollRetry({ error: httpError(503), consecutiveFailures, intervalMs, maxDelayMs: 60_000 })
+      return decision.action === 'retry' ? decision.delayMs : null
+    })
+    expect(delays).toEqual([3_000, 6_000, 12_000, 24_000, 48_000, 60_000, 60_000])
   })
 })

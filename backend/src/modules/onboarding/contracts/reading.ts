@@ -51,6 +51,8 @@ export interface ReadPosition {
 /** The documents and crawls behind a brief's sources, read in the workspace. */
 export interface SourceProgress {
   documents(input: { workspaceId: string; documentIds: readonly string[] }): Promise<DocumentProgress[]>;
+  /** The key each of these documents was stored under through `DocumentIntake`; one stored without a key is left out. */
+  documentKeys(input: { workspaceId: string; documentIds: readonly string[] }): Promise<Map<string, string>>;
   website(input: { workspaceId: string; documentSourceId: string; crawlJobId: string | null; rankedUrls: readonly string[] }): Promise<WebsiteProgress>;
   readPositions(input: { workspaceId: string; documentIds: readonly string[] }): Promise<Map<string, ReadPosition>>;
 }

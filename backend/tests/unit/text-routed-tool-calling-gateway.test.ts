@@ -114,6 +114,38 @@ describe("parseModelResponse", () => {
     const result = parseModelResponse(raw);
     expect(result.toolCalls[0].rawArguments).toBe('{"a":1}');
   });
+
+  describe("a reply whose text is the protocol's own object", () => {
+    // What a Ray turn stored live: the reply and the call the model meant, written as the text of a reply that calls nothing.
+    const meant = {
+      text: "Got it.\n\nWhat should your assistant do when a guest needs a person?",
+      tool_calls: [{ id: "record1", name: "record_brief_answer", arguments: { slot: "first_answer", verdict: "right" } }],
+    };
+    const meantCall = { callId: "record1", toolName: "record_brief_answer", rawArguments: '{"slot":"first_answer","verdict":"right"}' };
+
+    it("is read as the reply and the calls it holds", () => {
+      expect(parseModelResponse(JSON.stringify({ text: JSON.stringify(meant), tool_calls: [] }))).toEqual({ assistantMessage: meant.text, toolCalls: [meantCall] });
+    });
+
+    it("is read through when it is nested again, or fenced", () => {
+      const twice = JSON.stringify({ text: JSON.stringify({ text: JSON.stringify(meant), tool_calls: [] }), tool_calls: [] });
+      expect(parseModelResponse(twice)).toEqual({ assistantMessage: meant.text, toolCalls: [meantCall] });
+      const fenced = JSON.stringify({ text: `\`\`\`json\n${JSON.stringify(meant)}\n\`\`\``, tool_calls: [] });
+      expect(parseModelResponse(fenced)).toEqual({ assistantMessage: meant.text, toolCalls: [meantCall] });
+    });
+
+    it("keeps the calls the reply itself makes", () => {
+      const raw = JSON.stringify({ text: JSON.stringify(meant), tool_calls: [{ id: "c1", name: "semantic_search", arguments: { query: "q" } }] });
+      expect(parseModelResponse(raw)).toEqual({ assistantMessage: meant.text, toolCalls: [{ callId: "c1", toolName: "semantic_search", rawArguments: '{"query":"q"}' }] });
+    });
+
+    it("leaves a text that is JSON of another shape, or mentions the object among other words, as the reply", () => {
+      const other = '{"text":"Rooms from 120 a night.","price":120}';
+      expect(parseModelResponse(JSON.stringify({ text: other, tool_calls: [] }))).toEqual({ assistantMessage: other, toolCalls: [] });
+      const mention = `The last reply read ${JSON.stringify(meant)} in full.`;
+      expect(parseModelResponse(JSON.stringify({ text: mention, tool_calls: [] }))).toEqual({ assistantMessage: mention, toolCalls: [] });
+    });
+  });
 });
 
 describe("TextRoutedToolCallingGateway.request", () => {

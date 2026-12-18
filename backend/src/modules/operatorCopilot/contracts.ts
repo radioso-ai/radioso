@@ -627,6 +627,13 @@ export interface CopilotMcpProposalRecoveryPort {
   >;
 }
 
+/**
+ * What a tool that records the operator's words returns on a turn that answers a card. A completed
+ * result, not a refusal: the operator's answer did land, through the card, so the call reads as done.
+ */
+export const copilotAlreadyRecordedSchema = z.object({ alreadyRecorded: z.literal(true) }).strict();
+export const COPILOT_ALREADY_RECORDED: z.infer<typeof copilotAlreadyRecordedSchema> = { alreadyRecorded: true };
+
 export interface CopilotToolDescriptor<TInput = unknown, TOutput = unknown> {
   readonly name: string;
   readonly shape: CopilotToolShape;
@@ -680,6 +687,14 @@ export interface CopilotToolDescriptor<TInput = unknown, TOutput = unknown> {
    * `surfaces`: a tool reaches an operator being onboarded only once someone has decided it should.
    */
   readonly modes?: readonly CopilotMode[];
+  /**
+   * The tool records what the operator's message says: an answer, a site, pasted text. On a turn
+   * that answers a card a call records nothing and completes with {@link COPILOT_ALREADY_RECORDED},
+   * so its output must admit that result: the card's answer is recorded before the model runs, and
+   * the message is only the card's label. It stays offered, so the model calls it rather than
+   * writing the call as text.
+   */
+  readonly recordsOperatorWords?: boolean;
   /** Default dashboard handoff for this tool's collection or owning subject. */
   readonly dashboardSubject: CopilotEntityReference;
   createTool(context: CopilotToolInvocationContext): AgentTool<TInput, TOutput>;

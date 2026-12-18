@@ -1,7 +1,7 @@
 ---
 title: "Code Map"
 description: "Navigation map from product areas to public surfaces, owners, tests, and related docs for focused feature work."
-last_updated: 2026-12-11
+last_updated: 2026-12-18
 ---
 
 # Code Map
@@ -2710,30 +2710,42 @@ Related docs and specs:
 - [Conversational Routines](conversational-routines.md), [Authoring routines](../authoring-routines.md)
 - `specs/082-routines-as-data/`, `specs/069-conversation-routines/`
 
-## Onboarding Setup Outcomes
+## Onboarding Setup Outcomes And Briefs
 
-Defines what "set up" means for a workspace: five outcomes (job description
-signed, reading finished, hand-off tested, live, first conversation) derived from
-what the server observed, and the onboarding state (`eligible`, `open`, `done`,
-`ineligible`). The module owns the rules; Postgres rows reach it through
-`SetupOutcomeFactsStore` and the contact-delivery resolver through
-`HandOffDestinationPort`, both wired in `app/composition/setupOutcomes.ts`.
+Defines what "set up" means for a workspace and keeps the brief an operator fills
+to get there. The five outcomes (job description signed, reading finished,
+hand-off tested, live, first conversation) and the onboarding state (`eligible`,
+`open`, `done`, `ineligible`) are derived from what the server observed; Postgres
+rows reach them through `SetupOutcomeFactsStore` and the contact-delivery resolver
+through `HandOffDestinationPort`, both wired in `app/composition/setupOutcomes.ts`.
 The workspace summary, the setup-state route, Ray's context block, the
 `workspace_setup_state` tool and the empty-state chips all read
-`SetupOutcomesReader`. See the module brief in
-`backend/src/modules/onboarding/README.md`.
+`SetupOutcomesReader`.
+
+The brief (`OnboardingService`) holds the operator's sources (a site, files, pasted
+text, tell-myself), the typed slots the interview settles, and the draft's first
+answer. Four background jobs read the material: `onboarding.first_read` turns the
+first excerpts into proposed slots, `onboarding.rank_pages` picks the pages that
+answer the first question, `onboarding.start_crawl` starts a site's seeded crawl
+below the plan's room, and `onboarding.first_answer` runs the question through Test
+Chat. `app/composition/onboarding.ts` adapts the wizard's key-page read, the
+crawler, documents, Test Chat and the rewrite-tier model onto the module's ports.
+See the module brief in `backend/src/modules/onboarding/README.md`.
 
 Public surfaces and contracts:
 
-- `backend/src/modules/onboarding/public.ts`, `backend/src/modules/onboarding/contracts/setupOutcomes.ts`
-- `backend/src/db/repositories/setupOutcomeFactsRepository.ts`, `backend/src/app/composition/setupOutcomes.ts`
+- `backend/src/modules/onboarding/public.ts`, `backend/src/modules/onboarding/contracts/` (`setupOutcomes.ts`, `briefs.ts`, `reading.ts`)
+- `backend/src/db/repositories/setupOutcomeFactsRepository.ts`, `onboardingBriefRepository.ts`, `onboardingMaterialRepository.ts`
+- `backend/src/app/composition/setupOutcomes.ts`, `backend/src/app/composition/onboarding.ts`, `backend/src/app/server/builders/onboarding.ts`
 - `backend/src/modules/workspace/services/workspaceSummaryService.ts` (setup fields on the summary)
-- `backend/src/app/http/routes/workspaceRoutes.ts` (`GET`/`PATCH /workspace/setup-state`), migration `292`
+- `backend/src/app/http/routes/workspaceRoutes.ts` (`GET`/`PATCH /workspace/setup-state`), `backend/src/app/http/routes/onboardingRoutes.ts` (`/onboarding/briefs`), migration `292`
+- `backend/prompts/onboarding/` (first read, page ranking)
 
 Focused tests:
 
 - `cd backend && pnpm exec vitest run tests/unit/onboarding tests/unit/workspace-summary-setup-signals.test.ts tests/unit/operatorCopilot/copilot-setup-context.test.ts`
-- `cd backend && pnpm exec vitest run tests/contract/workspace-summary.contract.test.ts tests/integration/setup-outcomes.integration.test.ts`
+- `cd backend && pnpm exec vitest run tests/contract/workspace-summary.contract.test.ts tests/contract/onboarding-briefs.contract.test.ts`
+- `cd backend && pnpm exec vitest run tests/integration/setup-outcomes.integration.test.ts tests/integration/onboarding-briefs.integration.test.ts`
 
 Related docs and specs:
 

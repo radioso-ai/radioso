@@ -1,12 +1,12 @@
 # Onboarding Module
 
-Onboarding owns what "set up" means for a workspace: the five setup outcomes (job
-description signed, reading finished, hand-off tested, live, first conversation)
-and the onboarding state a workspace is in. Start here when a change alters how an
-outcome is derived or what a setup consumer reads. The briefs, sources and the
-interview that fill the job description arrive in later changes; their tables
-(`onboarding_briefs`, `onboarding_brief_sources`, `onboarding_brief_slots`) exist
-and the outcomes already read them.
+Onboarding owns what "set up" means for a workspace and the brief an operator fills
+to get there. It derives the five setup outcomes (job description signed, reading
+finished, hand-off tested, live, first conversation) and the onboarding state, and
+it keeps the brief: the operator's sources, the typed answers the interview
+settles, and the draft's first answer to the operator's own question. Start here
+when a change alters how an outcome is derived, what a brief holds, or when its
+material is read.
 
 For the broader repository map, see
 [`docs/architecture/code-map.md`](../../../../docs/architecture/code-map.md).
@@ -15,25 +15,79 @@ documented in `docs-portal/content/api/workspace-setup.mdx`.
 
 ## Boundaries
 
-- **Rules live here, rows do not.** `setupOutcomes.ts` turns facts into outcomes
-  and onboarding state with pure functions. It never reads a table.
-- **Two ports feed it, both in `contracts/setupOutcomes.ts`.**
-  `SetupOutcomeFactsStore` answers with the facts of one workspace's setup agent;
-  `src/db/repositories/setupOutcomeFactsRepository.ts` implements it over Postgres.
-  `HandOffDestinationPort` asks whether a hand-off would reach anyone; composition
-  implements it over `ConfiguredContactDeliveryResolver`, so the owner fallback
-  counts as a destination.
-- **One port goes out.** `SetupOutcomesReader` is what the workspace summary, the
-  setup-state route and Ray's context read. `app/composition/setupOutcomes.ts`
-  wires the service over both ports.
-- **It imports only `shared/` and its own contracts.** It never imports
-  `operatorCopilot`. Ray renders the outcomes through `deriveSetupGuidance`, to
-  which it passes the outcomes that have a dashboard surface.
+- **Rules live here, rows do not.** `setupOutcomes.ts` and
+  `domain/firstAnswerGate.ts` are pure functions over typed facts. Every table
+  read sits behind a port in `contracts/`.
+- **The setup outcomes take two ports in and give one out**
+  (`contracts/setupOutcomes.ts`). `SetupOutcomeFactsStore` answers with the facts
+  of one workspace's setup agent (`src/db/repositories/setupOutcomeFactsRepository.ts`);
+  `HandOffDestinationPort` asks whether a hand-off would reach anyone.
+  `SetupOutcomesReader` is what the workspace summary, the setup-state route, Ray's
+  context and the brief read.
+- **The brief has one store.** `BriefStore` (`contracts/briefs.ts`) is the one port
+  onto `onboarding_briefs`, `onboarding_brief_sources` and `onboarding_brief_slots`;
+  `src/db/repositories/onboardingBriefRepository.ts` implements it. Every slot or
+  source write bumps the brief's version, and a job's write never replaces a slot an
+  operator gave.
+- **Reading the material goes through one port per need** (`contracts/reading.ts`):
+  `SourceProgress` and `DocumentExcerpts` over documents, chunks and crawls
+  (`onboardingMaterialRepository.ts`), `KeyPageReader` over the wizard's
+  `readKeyPages`, `SiteUrlDiscovery` and `WebsiteSources` over the crawler,
+  `DocumentIntake` for pasted text, `DraftAnswerProbe` over Test Chat, and
+  `OnboardingModelCalls` and `LanguageDetector` on the rewrite tier.
+  `app/composition/onboarding.ts` adapts each of them.
+- **It imports only `shared/` and its own contracts.** Ray renders the outcomes
+  through `deriveSetupGuidance` and reaches the brief through `OnboardingService`.
+
+## The brief
+
+`briefService.ts` is the service routes and Ray call:
+
+- `startBrief` opens the agent's brief, bound to the teammate who starts it; one
+  brief per agent.
+- `addSource` takes a public site, uploaded files, pasted text, or `tell_myself`.
+  A site is registered as a document source at once, so its address lives on the
+  source; three sites an hour per brief.
+- `recordAnswer` records `first_question`, `procedure` or `notes`, or skips one.
+- `sync` reconciles the brief with what the workers read: it enqueues the first
+  read for newly ready files and the first answer once the gate opens, and emits
+  `onboarding.outcome_changed` once per outcome change (the snapshot lives in
+  `onboarding_briefs.observed`).
+
+## The jobs
+
+Four kinds on the shared `background_jobs` table (`jobs.ts`), each payload ids and
+enums only. A job whose precondition is gone is skipped with a typed reason.
+
+- `onboarding.first_read` (rerun mode, one key per brief) reads the site's key pages,
+  the first chunks of ready files and the notes, detects the material's language,
+  and writes proposed slots (`business_name`, `contact_email`, `likely_questions`,
+  `needs_person`, `voice_samples`) from `prompts/onboarding/first-read.md`.
+- `onboarding.rank_pages` picks up to three of a site's discovered pages that answer
+  the first question (`prompts/onboarding/rank-pages.md`) and stores them in
+  `ranked_pages`.
+- `onboarding.start_crawl` starts a site's crawl once, seeded with the ranked pages
+  and capped ten documents short of the plan's room, so uploads still fit. Its three
+  triggers (60 seconds after the site, the question skipped, the ranking stored) each
+  have their own key; the first one starts the crawl. When the plan leaves no room,
+  the source reads `limited_by_plan`.
+- `onboarding.first_answer` (one key per question) asks the draft the first question
+  through Test Chat, skill effects suppressed, and stores the turn, what was read so
+  far, and each cited source with its page and read position in `first_answer`.
+
+`domain/firstAnswerGate.ts` decides when the first answer runs: after the question,
+once each site has its ranked pages ready (or twenty pages, or a finished crawl)
+and every file given before the question is read. It closes with a reason when the
+question is skipped or nothing is readable. A file with no text layer, such as a
+scanned PDF, fails as `empty_content`.
 
 ## What the outcomes mean
 
 - The setup agent is the agent of the workspace's open brief, else the default
   agent, else none (every outcome `todo`).
+- `material_read` is `in_progress` with `reading` while a crawl runs or a site waits
+  for its crawl to start, `done` once anything is ready, and `limited_by_plan` when
+  the plan's documents left a site's crawl no room and nothing else was read.
 - `first_conversation` counts a production conversation on `anonymous` or
   `website_embed` with an assistant message that is not a teammate's takeover
   reply. Test Chat, Ray's probe turns and API channels never count.
@@ -43,14 +97,28 @@ documented in `docs-portal/content/api/workspace-setup.mdx`.
 - `onboarding.state` is `eligible` (no brief, not dismissed, nothing published,
   nothing counted), `open`, `done` or `ineligible`.
 
+## Observability
+
+Every job runs under the `onboarding.job` span and counts
+`radioso_onboarding_jobs_total{job,outcome}` and
+`radioso_onboarding_job_duration_seconds{job}`; a model failure counts
+`radioso_onboarding_model_failures_total`, and the time from the first question to
+its answer is `radioso_onboarding_first_answer_seconds`. Telemetry events
+(`onboarding.brief_started`, `onboarding.source_added`, `onboarding.answer_recorded`,
+`onboarding.outcome_changed`, `onboarding.job_finished`) carry ids, counts and enums:
+never page or document text, a prompt, a completion, an answer or a slot value.
+
 ## Public Surfaces
 
 - `public.ts`: the contract types, `SetupOutcomesService`, `deriveSetupOutcomes`,
-  `deriveSetupGuidance`.
-- `contracts/setupOutcomes.ts`: the outcome ids, states, details and the ports.
+  `deriveSetupGuidance`, `OnboardingService`, the four job handlers.
+- `contracts/`: the outcome, brief and reading ports.
+- HTTP: `app/http/routes/onboardingRoutes.ts` (`/api/v1/onboarding/briefs`,
+  session-only).
 
 ## Tests
 
-- `cd backend && pnpm exec vitest run tests/unit/onboarding` (outcome derivation and guidance)
+- `cd backend && pnpm exec vitest run tests/unit/onboarding` (outcomes, the gate, the service, the four jobs)
+- `cd backend && pnpm exec vitest run tests/contract/onboarding-briefs.contract.test.ts` (the routes)
 - `cd backend && pnpm exec vitest run tests/unit/workspace-summary-setup-signals.test.ts tests/unit/operatorCopilot/copilot-setup-context.test.ts`
-- `cd backend && pnpm exec vitest run tests/integration/setup-outcomes.integration.test.ts` (needs `INTEGRATION_DATABASE_URL`; the first-conversation rule, hand-off deliveries, material and brief reads against Postgres)
+- `cd backend && pnpm exec vitest run tests/integration/setup-outcomes.integration.test.ts tests/integration/onboarding-briefs.integration.test.ts` (needs `INTEGRATION_DATABASE_URL`)

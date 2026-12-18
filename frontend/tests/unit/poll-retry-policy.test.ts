@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { decidePollRetry, nextPollDelay } from '@/lib/poll-retry-policy'
+import { decidePollRetry, pollCadenceMs } from '@/lib/poll-retry-policy'
 
 const httpError = (status: number, responseRetryAfterSeconds?: number) => ({ status, responseRetryAfterSeconds })
 
@@ -54,33 +54,24 @@ describe('decidePollRetry', () => {
   })
 })
 
-describe('nextPollDelay', () => {
-  const cadence = { activeMs: 3_000, idleMs: 15_000, maxDelayMs: 60_000 }
+describe('pollCadenceMs', () => {
+  const cadence = { activeMs: 3_000, idleMs: 15_000 }
 
   it('reads every 3 s while the screen waits on something and the tab is visible', () => {
-    expect(nextPollDelay({ ...cadence, waiting: true, visible: true }, null)).toEqual({ action: 'retry', delayMs: 3_000 })
+    expect(pollCadenceMs({ ...cadence, waiting: true, visible: true })).toBe(3_000)
   })
 
   it('slows to 15 s when nothing is awaited or the tab is hidden', () => {
-    expect(nextPollDelay({ ...cadence, waiting: false, visible: true }, null)).toEqual({ action: 'retry', delayMs: 15_000 })
-    expect(nextPollDelay({ ...cadence, waiting: true, visible: false }, null)).toEqual({ action: 'retry', delayMs: 15_000 })
+    expect(pollCadenceMs({ ...cadence, waiting: false, visible: true })).toBe(15_000)
+    expect(pollCadenceMs({ ...cadence, waiting: true, visible: false })).toBe(15_000)
   })
 
   it('backs off from the cadence after failures and caps at a minute', () => {
+    const intervalMs = pollCadenceMs({ ...cadence, waiting: true, visible: true })
     const delays = [1, 2, 3, 4, 5, 6, 7].map((consecutiveFailures) => {
-      const decision = nextPollDelay({ ...cadence, waiting: true, visible: true }, { error: httpError(503), consecutiveFailures })
+      const decision = decidePollRetry({ error: httpError(503), consecutiveFailures, intervalMs, maxDelayMs: 60_000 })
       return decision.action === 'retry' ? decision.delayMs : null
     })
     expect(delays).toEqual([3_000, 6_000, 12_000, 24_000, 48_000, 60_000, 60_000])
-  })
-
-  it('honours a rate limit that asks for longer than the cadence', () => {
-    expect(nextPollDelay({ ...cadence, waiting: true, visible: true }, { error: httpError(429, 20), consecutiveFailures: 1 }))
-      .toEqual({ action: 'retry', delayMs: 20_000 })
-  })
-
-  it('stops when the session ended', () => {
-    expect(nextPollDelay({ ...cadence, waiting: true, visible: true }, { error: httpError(401), consecutiveFailures: 1 }))
-      .toEqual({ action: 'stop', reason: 'unauthenticated' })
   })
 })

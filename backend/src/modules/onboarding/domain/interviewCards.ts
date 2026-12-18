@@ -24,7 +24,7 @@ export type InterviewCard =
 /** A card Ray shows through `show_onboarding_card`; the others arrive with the event they report. */
 export type ShowableCard = Extract<InterviewCard, { card: "question" }>;
 
-export interface InterviewFacts {
+interface InterviewFacts {
   readonly signed: boolean;
   readonly sourceCount: number;
   readonly slotStatus: (key: string) => SlotStatus | null;

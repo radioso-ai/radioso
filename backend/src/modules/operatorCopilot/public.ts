@@ -19,11 +19,8 @@ export { OnboardingContext } from "./context/onboarding.js";
 export { createCopilotProactiveMessageHandler, createCopilotProactiveMessages } from "./proactiveMessages.js";
 export {
   copilotBriefAnswerSlots,
-  copilotOnboardingCards,
   type CopilotOnboardingContextPort,
   type CopilotOnboardingPort,
-  type CopilotOnboardingThread,
-  type CopilotTurnMode,
   type CopilotTurnModePort,
 } from "./contracts/onboardingAuthoring.js";
 export type { CopilotPostState, CopilotPostedMessage, CopilotStoredCard, CopilotThreadHead, CopilotThreadStore } from "./threadStore.js";

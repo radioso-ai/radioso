@@ -189,7 +189,7 @@ const composed = (runtimeReply = "Your assistant is reading your site.") => {
       surface: "dashboard", workspaceId: WORKSPACE, accountId: ACCOUNT, operatorUserId: OPERATOR, conversationId,
       message: extra.message ?? "Which question comes first?", pageContext, permissions: new Set(MANAGE),
       ...(extra.cardAnswer ? { cardAnswer: extra.cardAnswer } : {}),
-    })) events.push(event as { event: string; data: unknown });
+    })) events.push(event);
     return events;
   };
   return { briefs, jobs, repository, copilot, service, interview, start, deliver, copilotService, turn, answers };

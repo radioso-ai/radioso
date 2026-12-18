@@ -58,7 +58,7 @@ const interviewCard = (interview: OnboardingInterview, cardType: InterviewCardTy
   answer: ({ workspaceId, cardId, cardRef, answer }) => interview.answerCard({ workspaceId, cardId, cardType, cardRef, answer }),
 });
 
-export interface OnboardingCopilot {
+interface OnboardingCopilot {
   /** Ray's card registry: the onboarding cards, for the turn loop and the proactive job alike. */
   readonly cards: CopilotCardRegistry;
   readonly modes: CopilotTurnModePort;

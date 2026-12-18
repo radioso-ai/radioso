@@ -26,7 +26,7 @@ import {
 import { questionDigest } from "./jobs.js";
 
 /** A Ray turn's thread: the conversation, and the operator taking the turn. */
-export interface OnboardingThreadScope {
+interface OnboardingThreadScope {
   readonly workspaceId: string;
   readonly operatorUserId: string;
   readonly conversationId: string;
@@ -34,8 +34,8 @@ export interface OnboardingThreadScope {
 
 /** The slots Ray records an answer to; `correction` is the operator's words on the first answer. */
 export const rayAnswerSlots = [...answerableSlotKeys, "voice_adjustment", "correction"] as const;
-export type RayAnswerSlot = (typeof rayAnswerSlots)[number];
-export type RayAnswer = { readonly slot: RayAnswerSlot; readonly text: string } | { readonly slot: RayAnswerSlot; readonly skip: true };
+type RayAnswerSlot = (typeof rayAnswerSlots)[number];
+type RayAnswer = { readonly slot: RayAnswerSlot; readonly text: string } | { readonly slot: RayAnswerSlot; readonly skip: true };
 
 /** The brief as Ray reads it on every onboarding turn: ids, states, counts and short summaries. */
 export interface OnboardingRayContext {
@@ -72,7 +72,7 @@ const summarize = (value: unknown): string => {
   return text.length > SLOT_SUMMARY_CHARS ? `${text.slice(0, SLOT_SUMMARY_CHARS - 1)}…` : text;
 };
 
-export interface OnboardingInterviewDependencies {
+interface OnboardingInterviewDependencies {
   readonly briefs: BriefStore;
   readonly progress: SourceProgress;
   readonly outcomes: SetupOutcomesReader;

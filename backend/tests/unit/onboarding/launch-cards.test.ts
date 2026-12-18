@@ -73,7 +73,7 @@ const world = (live: Awaited<ReturnType<AgentLiveSurface["read"]>> = { published
     });
     return brief.id;
   };
-  const write = (briefId: string, key: string, value: unknown, status: "settled" | "declined" | "skipped" = "settled") =>
+  const write = (briefId: string, key: string, value: unknown, status: "settled" | "proposed" | "declined" | "skipped" = "settled") =>
     briefs.writeSlot({ briefId, key: key as never, value, origin: "operator", status, sourceRef: null });
   return { briefs, conversations, audit, telemetry, surface, launch, open, write };
 };
@@ -112,6 +112,22 @@ describe("the go-live card", () => {
       linkSwitchDefault: true,
       guestsGet: { rules: 1, routineName: "change-booking", greeting: true },
     });
+  });
+
+  it("counts the rules and the routine signing left as the jobs drafted them, and skips the unticked rule", async () => {
+    const w = world();
+    const briefId = await w.open();
+    await w.write(briefId, "never_list", { items: [rule("a", "promise prices", true), rule("b", "promise refunds", false), rule("c", "give advice", true)] }, "proposed");
+    await w.write(briefId, "routine", { draft: routineDraft, origin: "drafted", validation }, "proposed");
+    expect(await w.launch.presentGoLive({ workspaceId: WORKSPACE, cardRef: { briefId } })).toMatchObject({ guestsGet: { rules: 2, routineName: "change-booking" } });
+  });
+
+  it("counts no rule when every one was unticked, and no routine that was skipped", async () => {
+    const w = world();
+    const briefId = await w.open();
+    await w.write(briefId, "never_list", { items: [rule("a", "promise prices", false)] }, "declined");
+    await w.write(briefId, "routine", {}, "skipped");
+    expect(await w.launch.presentGoLive({ workspaceId: WORKSPACE, cardRef: { briefId } })).toMatchObject({ guestsGet: { rules: 0, routineName: null } });
   });
 
   it("leaves out what the operator unticked or the brief declined", async () => {

@@ -35,14 +35,25 @@ interface GuestsGet {
   readonly greeting: boolean;
 }
 
+/**
+ * A slot's value while it is part of the job description: drafted by the jobs (`proposed`) or
+ * settled by the operator, and not declined, skipped or pending. Signing writes only what it
+ * changes (the unticked items), so a kept rule or routine stays as the jobs drafted it.
+ */
+const inForce = <K extends SlotKey>(slots: readonly BriefSlotRecord[], key: K): SlotValue<K> | null => {
+  const record = slots.find((slot) => slot.key === key);
+  return record && (record.status === "proposed" || record.status === "settled") ? readSlotValue(key, record.value) : null;
+};
+
+/** The name and the voice are the operator's own choices or assumed ones, both written settled. */
 const settled = <K extends SlotKey>(slots: readonly BriefSlotRecord[], key: K): SlotValue<K> | null => {
   const record = slots.find((slot) => slot.key === key);
   return record?.status === "settled" ? readSlotValue(key, record.value) : null;
 };
 
 export const guestsGetOf = (slots: readonly BriefSlotRecord[]): GuestsGet => ({
-  rules: settled(slots, "never_list")?.items.filter((rule) => rule.kept).length ?? 0,
-  routineName: settled(slots, "routine")?.draft.name ?? null,
+  rules: inForce(slots, "never_list")?.items.filter((rule) => rule.kept).length ?? 0,
+  routineName: inForce(slots, "routine")?.draft.name ?? null,
   greeting: settled(slots, "voice")?.greetingKept === true,
 });
 

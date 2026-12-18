@@ -4,6 +4,7 @@
  * crawler's discovery and start, the documents' chunks and statuses, Test Chat for the draft's
  * answer, and the model tiers. Onboarding never learns how any of them works.
  */
+import type { ReasoningEffort } from "../../../shared/infra/llm/providerTypes.js";
 import type { SlotValue } from "./slots.js";
 
 /** Why a document did not become readable, as the rail names it. */
@@ -168,6 +169,8 @@ export interface OnboardingModelCalls {
     schemaName: string;
     schema: Record<string, unknown>;
     maxOutputTokens: number;
+    /** The provider's default when absent. */
+    reasoningEffort?: ReasoningEffort;
     signal: AbortSignal;
   }): Promise<string>;
 }

@@ -156,16 +156,25 @@ describe("the job description's items", () => {
     expect(plan.writes.slotWrites.map((entry) => entry.key)).not.toContain("never_list");
   });
 
-  it("reads a stored language that is no locale tag past, to the operator's, so the greeting stays and signing writes a tag", () => {
+  it("reads a stored language's name as its tag, so English material signs as en with its greeting", () => {
     const named: BriefSlotRecord[] = [...signedSlots(), { key: "agent_language", value: { tag: "English" }, origin: "source", status: "proposed", sourceRef: null, updatedAt: new Date() }];
     const draft = readJobDescription({ brief: { ...brief, agentLanguage: "English", operatorLanguage: "de-at" }, slots: named, agent });
     if (draft.state !== "ready") throw new Error(draft.state);
 
-    expect(draft.content.language).toBe("de-AT");
+    expect(draft.content.language).toBe("en");
     expect(draft.payload.items.map((entry) => entry.itemKey)).toContain("greeting");
     const plan = planSigning(draft.content, []);
     if (plan.outcome !== "planned") throw new Error(plan.reason);
-    expect(plan.writes.assistantDefaultLocale).toBe("de-AT");
+    expect(plan.writes.assistantDefaultLocale).toBe("en");
+  });
+
+  it("reads a stored language that names no language past, to the operator's, so the greeting stays and signing writes a tag", () => {
+    const garbled: BriefSlotRecord[] = [...signedSlots(), { key: "agent_language", value: { tag: "the material's" }, origin: "source", status: "proposed", sourceRef: null, updatedAt: new Date() }];
+    const draft = readJobDescription({ brief: { ...brief, agentLanguage: "the material's", operatorLanguage: "de-at" }, slots: garbled, agent });
+    if (draft.state !== "ready") throw new Error(draft.state);
+
+    expect(draft.content.language).toBe("de-AT");
+    expect(draft.payload.items.map((entry) => entry.itemKey)).toContain("greeting");
     // Nothing on the brief names a language, so the greeting still has one to be checked in.
     const unknown = readJobDescription({ brief: { ...brief, agentLanguage: null, operatorLanguage: null }, slots: signedSlots(), agent });
     if (unknown.state !== "ready") throw new Error(unknown.state);

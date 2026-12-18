@@ -122,12 +122,13 @@ const draftAnswerProbe = (executions: OnboardingCompositionInput["executions"], 
 };
 
 const modelCalls = (factory: ReturnType<typeof createRewriteTierStructuredInferenceFactory>): OnboardingModelCalls => ({
-  complete: async ({ workspaceId, agentId, operation, attemptKey, prompt, schemaName, schema, maxOutputTokens, signal }) => {
+  complete: async ({ workspaceId, agentId, operation, attemptKey, prompt, schemaName, schema, maxOutputTokens, reasoningEffort, signal }) => {
     const modelCallContext = { workspaceId, agentId, surface: ONBOARDING_SURFACE, operation: `onboarding_${operation}`, attemptKey };
     const inference = await factory.create({ workspaceContext: { workspaceId }, modelCallContext });
     const completion = await inference.complete({
       prompt,
       maxOutputTokens,
+      ...(reasoningEffort ? { reasoningEffort } : {}),
       responseFormat: { type: "json_schema", name: schemaName, strict: true, schema },
       operation: modelCallContext,
       signal,
@@ -201,7 +202,7 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
   const websites = websiteSources({ ...input, accountOf });
   const discovery = siteUrlDiscovery(input.discovery);
   const models = modelCalls(input.inference);
-  const languages = createLanguageDetector(models);
+  const languages = createLanguageDetector(models, observability);
   const answers = draftAnswerProbe(input.executions, accountOf);
   const documents = documentIntake(input.documents, accountOf);
   const service = new OnboardingService({

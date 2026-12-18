@@ -51,7 +51,7 @@ documented in `docs-portal/content/api/workspace-setup.mdx`.
 - `addSource` takes a public site, uploaded files, pasted text, or `tell_myself`.
   A site is registered as a document source at once through the crawler's
   `registerSource`, so its address lives on the source; a site the workspace
-  already has keeps its saved limit and patterns. Three sites an hour per brief.
+  already has is reused as it is. Three sites an hour per brief.
   A new site is refused with `usage_limit_exceeded` when the plan has no document
   left beyond the ten it holds back for uploads, and with
   `website_crawling_disabled` when `WEBSITE_CRAWLER_ENABLED` is off. Giving a site

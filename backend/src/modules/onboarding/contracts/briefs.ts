@@ -58,6 +58,8 @@ export interface BriefRecord {
   readonly operatorLanguage: string | null;
   readonly agentLanguage: string | null;
   readonly signedAt: Date | null;
+  /** The Ray proposal whose apply signed the brief, so a retried apply knows its own signing. */
+  readonly signedProposalId: string | null;
   readonly setupCompletedAt: Date | null;
   readonly observed: BriefObserved;
   readonly createdAt: Date;

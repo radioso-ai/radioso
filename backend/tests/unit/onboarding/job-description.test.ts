@@ -307,6 +307,21 @@ describe("JobDescriptionService", () => {
     expect(JSON.stringify(vi.mocked(w.telemetry.emit).mock.calls)).not.toContain("Stillwater");
   });
 
+  it("reports a retried apply as applied once its own proposal signed the brief, and stale for any other proposal", async () => {
+    const w = await world();
+    const draft = await w.service.draft({ workspaceId: WORKSPACE, briefId: w.brief.id });
+    if (draft.state !== "ready") throw new Error(draft.state);
+    // The signing committed and the apply that made it stopped before recording its outcome.
+    const current = w.briefs.briefs.get(w.brief.id);
+    if (!current) throw new Error("brief missing");
+    w.briefs.briefs.set(w.brief.id, { ...current, version: current.version + 1, signedAt: new Date(), signedProposalId: PROPOSAL });
+
+    await expect(apply(w, draft.versionToken)).resolves.toEqual({ outcome: "applied", appliedRef: { briefId: w.brief.id, agentId: AGENT, alreadySigned: true } });
+    await expect(w.service.apply({ workspaceId: WORKSPACE, briefId: w.brief.id, versionToken: draft.versionToken, excludedItemKeys: [], proposalId: "another-proposal", accountId: ACCOUNT, operatorUserId: OPERATOR }))
+      .resolves.toMatchObject({ outcome: "stale" });
+    expect(w.unitOfWork.sign).not.toHaveBeenCalled();
+  });
+
   it("passes a refusal for a name taken under the lock through, and a follow-up that failed after the commit", async () => {
     const w = await world();
     const draft = await w.service.draft({ workspaceId: WORKSPACE, briefId: w.brief.id });

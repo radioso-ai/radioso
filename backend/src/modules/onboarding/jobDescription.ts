@@ -46,6 +46,10 @@ export class JobDescriptionService implements OnboardingBundle {
     // The brief cascades with its agent, so a brief that is gone means the agent is.
     const read = await this.read(input);
     if (!read) return { outcome: "refused", reason: "agent_gone" };
+    // An apply that signed and stopped before Ray recorded it is retried; its signing stands.
+    if (read.brief.signedAt !== null && read.brief.signedProposalId === input.proposalId) {
+      return { outcome: "applied", appliedRef: { briefId: read.brief.id, agentId: read.brief.agentId, alreadySigned: true } };
+    }
     const stale = jobDescriptionStaleReason(input.versionToken, jobDescriptionToken(read.members));
     if (stale) return { outcome: "stale", reason: stale };
     // The token holds the brief's version, so a brief signed or emptied since moved it.

@@ -158,9 +158,19 @@ export interface BriefSigning {
 }
 
 export type JobDescriptionApplyResult =
-  | { readonly outcome: "applied"; readonly appliedRef: JobDescriptionAppliedRef; readonly followUp?: JobDescriptionFollowUp }
+  | { readonly outcome: "applied"; readonly appliedRef: JobDescriptionAppliedRef | JobDescriptionSignedAlreadyRef; readonly followUp?: JobDescriptionFollowUp }
   | { readonly outcome: "stale"; readonly reason: JobDescriptionStaleReason }
   | { readonly outcome: "refused"; readonly reason: JobDescriptionRefusal };
+
+/**
+ * A retried apply whose own proposal signed the brief already: the signing took effect, and what it
+ * wrote is on the agent, so the retry reports it applied without knowing the rows it wrote.
+ */
+export interface JobDescriptionSignedAlreadyRef {
+  readonly briefId: string;
+  readonly agentId: string;
+  readonly alreadySigned: true;
+}
 
 export interface JobDescriptionAppliedRef {
   readonly briefId: string;

@@ -84,6 +84,7 @@ const toBrief = (row: Selectable<OnboardingBriefs>): BriefRecord => ({
   operatorLanguage: row.operator_language,
   agentLanguage: row.agent_language,
   signedAt: row.signed_at === null ? null : new Date(row.signed_at),
+  signedProposalId: row.signed_proposal_id,
   setupCompletedAt: row.setup_completed_at === null ? null : new Date(row.setup_completed_at),
   observed: toObserved(row.observed),
   createdAt: new Date(row.created_at),

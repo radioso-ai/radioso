@@ -233,15 +233,17 @@ describeIntegration("signing the job description against Postgres", () => {
     expect(await service.draft(seeded)).toEqual({ state: "signed" });
   });
 
-  it("writes nothing twice when the same proposal is applied again", async () => {
+  it("reports the signing applied and writes nothing twice when the same proposal is applied again, and stale for another", async () => {
     const seeded = await seed();
     const { service } = build();
     const proposalId = randomUUID();
     const { draft } = await sign(service, seeded, [], proposalId);
 
     const again = await service.apply({ ...seeded, versionToken: draft.versionToken, excludedItemKeys: [], proposalId });
+    const other = await service.apply({ ...seeded, versionToken: draft.versionToken, excludedItemKeys: [], proposalId: randomUUID() });
 
-    expect(again).toEqual({ outcome: "stale", reason: "brief_changed" });
+    expect(again).toEqual({ outcome: "applied", appliedRef: { briefId: seeded.briefId, agentId: seeded.agentId, alreadySigned: true } });
+    expect(other).toEqual({ outcome: "stale", reason: "brief_changed" });
     expect(await stateOf(seeded)).toMatchObject({ directives: ["No price promises", "No refunds"], routines: ["change-booking"], jobs: 1, packApplies: [`onboarding-bundle:${proposalId}`] });
   });
 

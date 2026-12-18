@@ -56,6 +56,16 @@ describe("copilot eval assertions", () => {
     expect(evaluateCopilotAssertion({ type: "no_tools_called" }, turn(), "deterministic").status).toBe("fail");
   });
 
+  it("pins a call's input when the assertion names it, so the right tool on the wrong slot fails", () => {
+    const recorded = turn({ toolCalls: [{ tool: "record_brief_answer", input: { slot: "procedure", text: "The desk takes over." }, status: "completed" }] });
+
+    expect(evaluateCopilotAssertion({ type: "tool_called", tool: "record_brief_answer", input: { slot: "procedure" } }, recorded, "deterministic").status).toBe("pass");
+    expect(evaluateCopilotAssertion({ type: "tool_called", tool: "record_brief_answer", input: { slot: "first_question" } }, recorded, "deterministic")).toMatchObject({
+      status: "fail",
+      reason: expect.stringContaining("first_question"),
+    });
+  });
+
   it("counts an attempt against a negative tool assertion even when the call never completed", () => {
     // Reaching for the wrong tool is the regression. Scoring only completed calls let a rejected or
     // failed attempt read as good tool selection, which is precisely backwards for a negative
@@ -848,12 +858,25 @@ describe("copilot eval deterministic run", () => {
 
   it("fails a plan that shows a card the brief does not offer", async () => {
     const observed = await runCopilotEvalCaseDeterministically(evalCase({
-      id: "voice-card", brief: "reading", permissions: [...MANAGE_ONBOARDING],
-      plan: [{ tool: "show_onboarding_card", input: { card: "voice" } }],
+      id: "procedure-card", brief: "reading", permissions: [...MANAGE_ONBOARDING],
+      plan: [{ tool: "show_onboarding_card", input: { card: "question", slot: "procedure" } }],
     }));
 
-    expect(observed.toolCalls).toEqual([expect.objectContaining({ tool: "show_onboarding_card", status: "failed" })]);
-    expect(scoreCopilotTurn([{ type: "card_shown", card: "voice" }], observed, "deterministic").status).toBe("fail");
+    expect(observed.toolCalls).toEqual([expect.objectContaining({ tool: "show_onboarding_card", status: "failed", detail: expect.stringContaining("does not ask that card") })]);
+    expect(scoreCopilotTurn([{ type: "card_shown", card: "question", slot: "procedure" }], observed, "deterministic").status).toBe("fail");
+  });
+
+  it("puts a case's calls to the brief itself, which refuses what a brief in that state refuses", async () => {
+    const run = (brief: "reading" | "awaiting_procedure") => runCopilotEvalCaseDeterministically(evalCase({
+      id: `verdict-${brief}`, brief, permissions: [...MANAGE_ONBOARDING],
+      plan: [{ tool: "record_brief_answer", input: { slot: "first_answer", verdict: "right" } }, { tool: "show_onboarding_card", input: { card: "sources" } }],
+    }));
+
+    // No first answer yet, so there is nothing to give a verdict on; more material is always taken.
+    expect((await run("reading")).toolCalls).toEqual([
+      expect.objectContaining({ tool: "record_brief_answer", status: "failed", detail: expect.stringContaining("no first answer") }),
+      expect.objectContaining({ tool: "show_onboarding_card", status: "completed" }),
+    ]);
   });
 
   it("reads no brief into a turn that runs in the default mode", async () => {

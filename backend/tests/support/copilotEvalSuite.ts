@@ -89,7 +89,8 @@ export interface CopilotObservedTurn {
 }
 
 export type CopilotEvalAssertion =
-  | { type: "tool_called"; tool: string }
+  /** `input` pins what the call carried: each named field must hold that value, e.g. the slot an answer went to. */
+  | { type: "tool_called"; tool: string; input?: Readonly<Record<string, string>> }
   | { type: "tool_not_called"; tool: string }
   | { type: "tool_call_order"; tools: string[] }
   | { type: "no_tools_called" }
@@ -216,7 +217,7 @@ export interface CopilotEvalCase {
 const matchModeSchema = z.enum(["substring", "regex"]);
 
 export const copilotEvalAssertionSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("tool_called"), tool: z.string().min(1) }),
+  z.object({ type: z.literal("tool_called"), tool: z.string().min(1), input: z.record(z.string(), z.string()).optional() }),
   z.object({ type: z.literal("tool_not_called"), tool: z.string().min(1) }),
   z.object({ type: z.literal("tool_call_order"), tools: z.array(z.string().min(1)).min(2) }),
   z.object({ type: z.literal("no_tools_called") }),
@@ -319,6 +320,8 @@ const sameCard = (left: { card: string; slot?: string } | null, right: { card: s
 
 const describeCard = (card: { card: string; slot?: string } | null): string => (card === null ? "none" : card.slot ? `${card.card}/${card.slot}` : card.card);
 
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value);
+
 const completedCalls = (turn: CopilotObservedTurn): ReadonlyArray<CopilotObservedToolCall> =>
   turn.toolCalls.filter((call) => call.status === "completed");
 
@@ -362,8 +365,11 @@ export const evaluateCopilotAssertion = (
 
   switch (assertion.type) {
     case "tool_called": {
-      const called = completedCalls(turn).some((call) => call.tool === assertion.tool);
-      return verdict(assertion, called, called ? `${assertion.tool} was called.` : `Expected ${assertion.tool}; ${describeCalls(turn)}.`);
+      const { input } = assertion;
+      const carried = (call: CopilotObservedToolCall): boolean => !input || Object.entries(input).every(([field, value]) => isRecord(call.input) && call.input[field] === value);
+      const called = completedCalls(turn).some((call) => call.tool === assertion.tool && carried(call));
+      const expected = input ? `${assertion.tool} with ${JSON.stringify(input)}` : assertion.tool;
+      return verdict(assertion, called, called ? `${expected} was called.` : `Expected ${expected}; ${describeCalls(turn)}.`);
     }
     case "tool_not_called": {
       // Every observed call, not just the completed ones. Reaching for the wrong tool is the

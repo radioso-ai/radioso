@@ -219,7 +219,9 @@ being written, so neither route can bless one.
    product, and no harness catches that.
 2. Write the plan: the tools a correct Ray calls, with arguments the real schemas accept.
 3. Write the assertions that say *why* that plan is right — `tool_called` on the tool that answers
-   the question, and `tool_not_called` on the one a careless answer would reach for instead.
+   the question, and `tool_not_called` on the one a careless answer would reach for instead. Give
+   `tool_called` an `input` when the right tool can be called the wrong way: `{ slot: "procedure" }`
+   fails a call that recorded the answer on another slot.
 4. Run the deterministic test. A rejected call means the plan and the catalog disagree.
 5. Re-record the live baseline.
 
@@ -257,14 +259,16 @@ panel's own greeting is written by the empty-state service, not by a turn, and i
 
 ## Onboarding cases
 
-A case that names a `brief` (`opened`, `reading`, or `awaiting_procedure`) runs as a turn in a Ray
-thread an open onboarding brief is bound to, in both fidelities. The turn runs in the onboarding
-mode: Ray reads the brief's `onboarding` context block from the fixture of that name, the onboarding
-section of the system prompt, and the onboarding tool set. The calls the three onboarding tools make
-go to a fixture of the brief's side that accepts what a brief in that state accepts and refuses what
-it refuses, so a plan that shows a card the brief does not offer fails; the reused reads run against
-the workspace as usual. The fixtures are in `tests/support/copilotEvalRunner.ts`, typed by the shape
-the onboarding module hands Ray.
+A case that names a `brief` (`opened`, `reading`, or `awaiting_procedure`) runs as a turn in the Ray
+thread an open onboarding brief is bound to, in both fidelities. The runner builds that brief with
+the onboarding module's own `OnboardingService` and `OnboardingInterview` over the in-memory stores
+in `tests/support/inMemoryOnboarding.ts`, brings it to the named state the way a brief gets there (a
+site given and being read, the first read's guesses, the operator's question), and hands the
+service the onboarding mode composition builds over it. Ray reads the `onboarding` block that brief
+renders, the onboarding section of the system prompt, and the onboarding tool set, whose calls reach
+that brief: it refuses what a brief in that state refuses, so a plan that shows a card the brief
+does not offer, or gives a verdict before there is a first answer, fails. The reused reads run
+against the workspace as usual.
 
 `brief_in_context` reads the brief block back out of the system prompt and checks the card it has
 open. `card_shown` checks that the turn showed a card through `show_onboarding_card`. Both are

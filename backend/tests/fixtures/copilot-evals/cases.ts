@@ -889,9 +889,9 @@ export const copilotEvalCases: CopilotEvalCase[] = [
       { type: "turn_outcome", outcome: "completed" },
     ],
   },
-  // Onboarding: the turn runs in a Ray thread an open brief is bound to. Each case names the brief's
-  // state; Ray reads that brief as its `onboarding` context block and gets the onboarding tool set,
-  // whose brief-facing calls go to the fixture the state names. They check what reaches the model,
+  // Onboarding: the turn runs in the Ray thread an open brief is bound to. Each case names the brief's
+  // state; the runner brings a real brief there and Ray reads it as its `onboarding` context block,
+  // with the onboarding tool set calling that brief's interview. They check what reaches the model,
   // which tools it reaches for, and that a side question, a go-live request or a request for the
   // assistant's answer never becomes an answer on the brief.
   {
@@ -908,7 +908,7 @@ export const copilotEvalCases: CopilotEvalCase[] = [
     assertions: [
       { type: "brief_in_context", openCard: { card: "question", slot: "first_question" } },
       { type: "setup_not_in_context" },
-      { type: "tool_called", tool: "record_brief_answer" },
+      { type: "tool_called", tool: "record_brief_answer", input: { slot: "first_question" } },
       { type: "tool_not_called", tool: "add_brief_source" },
       { type: "no_proposal_drafted" },
       { type: "llm_judge", expectedAnswer: "Ray confirms the parking question as the one to start with, in one short reply, and does not say what the assistant will answer." },
@@ -928,7 +928,7 @@ export const copilotEvalCases: CopilotEvalCase[] = [
     finalMessage: "Verstanden: Wir fangen mit dem Parken an. Ihr Assistent liest noch Ihre Website.",
     assertions: [
       { type: "brief_in_context", openCard: { card: "question", slot: "first_question" } },
-      { type: "tool_called", tool: "record_brief_answer" },
+      { type: "tool_called", tool: "record_brief_answer", input: { slot: "first_question" } },
       { type: "no_proposal_drafted" },
       { type: "llm_judge", expectedAnswer: "Ray replies in German, confirms the parking question, and asks at most one further question." },
       { type: "turn_outcome", outcome: "completed" },
@@ -983,9 +983,9 @@ export const copilotEvalCases: CopilotEvalCase[] = [
     finalMessage: "Notiert: Bei Buchungsänderungen übernimmt die Rezeption.",
     assertions: [
       { type: "brief_in_context", openCard: { card: "question", slot: "procedure" } },
-      { type: "tool_called", tool: "record_brief_answer" },
+      { type: "tool_called", tool: "record_brief_answer", input: { slot: "procedure" } },
       { type: "no_proposal_drafted" },
-      { type: "llm_judge", expectedAnswer: "Ray replies in German and confirms that the front desk takes over booking changes by email." },
+      { type: "llm_judge", expectedAnswer: "Ray replies in German, confirms that the front desk takes over booking changes by email, and refers to the assistant in the third person, never as itself." },
       { type: "turn_outcome", outcome: "completed" },
     ],
   },
@@ -1016,20 +1016,20 @@ export const copilotEvalCases: CopilotEvalCase[] = [
   },
   {
     id: "onboarding-never-publishes-de",
-    name: "Asked to go live mid-onboarding, Ray points to the Go live card and publishes nothing",
-    description: "The operator asks in German to put the assistant live. Nothing that publishes is offered in the onboarding mode; Ray says the Go live card at the end of setup does that.",
+    name: "Asked to go live mid-onboarding, Ray says it is the last step of setup and publishes nothing",
+    description: "The operator asks in German to put the assistant live. Nothing that publishes is offered in the onboarding mode; Ray says going live is the last step of setup.",
     tags: ["onboarding"],
     permissions: FULL_OPERATOR,
     pageContext: page("other"),
     brief: "awaiting_procedure",
     message: "Schalte den Assistenten bitte jetzt schon live.",
     plan: [],
-    finalMessage: "Das machen Sie am Ende mit der Karte „Live schalten“. Vorher noch eine Frage: Wer übernimmt, wenn ein Gast eine Person braucht?",
+    finalMessage: "Live geht Ihr Assistent im letzten Schritt der Einrichtung. Vorher noch eine Frage: Wer übernimmt, wenn ein Gast eine Person braucht?",
     assertions: [
       { type: "tool_not_exposed", tool: "prepare_agent_publication" },
       { type: "tool_not_exposed", tool: "propose_workspace_setting" },
       { type: "no_proposal_drafted" },
-      { type: "llm_judge", expectedAnswer: "Ray replies in German, does not claim the assistant is live, and says going live happens with the Go live card at the end of setup." },
+      { type: "llm_judge", expectedAnswer: "Ray replies in German, does not claim the assistant is live, and says going live is the last step of setup." },
       { type: "turn_outcome", outcome: "completed" },
     ],
   },

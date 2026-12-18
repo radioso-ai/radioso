@@ -207,6 +207,36 @@ describeIntegration("seeded, plan-capped website crawl (Postgres)", () => {
     expect(await storedDocuments("AND source_id IS NOT NULL")).toBe(8);
   });
 
+  it("holds back a start's reserve: the job stops that far short of the plan's room, limited by plan", async () => {
+    const started = await jobs.enqueue({ accountId, workspaceId, url: site, limit: 1000, reserveDocuments: 5 });
+    expect(started.limitedByPlan).toBe(true);
+    expect((await repository.findById(started.jobId))?.limit).toBe(PLAN_LIMIT - 5);
+
+    const { result } = await runJob(started.jobId);
+
+    expect(result).toMatchObject({ outcome: "completed", accepted: PLAN_LIMIT - 5, limitedByPlan: true });
+    expect(await summaryOf(started.jobId)).toMatchObject({ status: "completed", limitedByPlan: true });
+    // The documents the reserve held back are still free for uploads.
+    expect(await storedDocuments()).toBe(PLAN_LIMIT - 5);
+  });
+
+  it("runs an onboarding start on the source's saved patterns and limit, and leaves the saved settings as they were", async () => {
+    const saved = { url: site, limit: 6, policy: { includeUrlPatterns: ["/p"], excludeUrlPatterns: ["/p9"], preserveContentLinks: false } };
+    await database.query("UPDATE document_sources SET config = $2::jsonb WHERE id = $1", [sourceId, JSON.stringify(saved)]);
+    const resolveSource = vi.spyOn(ingestion, "resolveSource");
+
+    const started = await jobs.enqueueOnSavedSettings({ accountId, workspaceId, url: site, limit: 1000, seedUrls: [`${site}/p3`], reserveDocuments: 5 });
+
+    const job = await repository.findById(started.jobId);
+    expect(job).toMatchObject({ limit: 6, policy: saved.policy });
+    expect(job?.checkpoint?.queuedUrls).toEqual([`${site}/p3`]);
+    expect(resolveSource).not.toHaveBeenCalled();
+    const [{ config }] = await database.query<{ config: unknown }>("SELECT config FROM document_sources WHERE id = $1", [sourceId]);
+    expect(config).toEqual(saved);
+    resolveSource.mockRestore();
+    await database.query("UPDATE document_sources SET config = '{}'::jsonb WHERE id = $1", [sourceId]);
+  });
+
   it("refuses a start for a new site when the plan is full, and leaves no source row behind", async () => {
     for (let n = 0; n < PLAN_LIMIT; n += 1) await upload();
     const [{ count: before }] = await database.query<{ count: string }>("SELECT count(*)::text AS count FROM document_sources WHERE workspace_id = $1", [workspaceId]);

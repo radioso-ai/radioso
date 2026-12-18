@@ -79,9 +79,9 @@ import { AccessGrantLifecycleUnitOfWork } from "../../db/repositories/accessGran
 import { ContextVariableService } from "../../modules/context-variables/public.js";
 import { createAgentBundleServices } from "../composition/agentBundleComposition.js";
 import { buildAgentStarterPackServices } from "./builders/agentStarterPack.js";
+import { buildOnboardingServices } from "./builders/onboarding.js";
 import { resolveWebsiteCrawlerConfig } from "../../modules/websiteCrawler/config.js";
-import { assertPublicWebsiteUrl } from "../../modules/websiteCrawler/urlPolicy.js";
-import { normalizeBaseUrl } from "../../modules/websiteCrawler/public.js";
+import { assertPublicWebsiteUrl, normalizeBaseUrl } from "../../modules/websiteCrawler/public.js";
 import { createRadiosoCrawlerUtilityProvider } from "../../modules/websiteCrawler/radiosoCrawlerProvider.js";
 import {
   AgentTurnProbeService,
@@ -732,10 +732,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     facetDrain: facetExtractionWorkspaceDrain,
     facetRequeue: repositories.facetExtractionJobRepository,
   });
-  const websiteCrawlerLimits = (() => {
-    const config = resolveWebsiteCrawlerConfig();
-    return { defaultLimit: config.defaultLimit, maxLimit: config.maxLimit };
-  })();
+  const websiteCrawlerLimits = (({ defaultLimit, maxLimit }) => ({ defaultLimit, maxLimit }))(resolveWebsiteCrawlerConfig());
   // Composed here rather than inside the wizard's route mount so the dashboard wizard and Ray's
   // analyze-then-propose flow run through one service instance and cannot drift apart.
   const agentWizardService = new AgentWizardService({
@@ -753,6 +750,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     auditService: infrastructure.auditService,
     fetchImpl: fetchPublicUrl,
   });
+  const onboarding = buildOnboardingServices({ infrastructure, repositories, documents, queue: backgroundJobs.queue, crawlerProvider, crawlerLimits: websiteCrawlerLimits, crawlingEnabled: env.WEBSITE_CRAWLER_ENABLED, executions: testExecutionService, resolver: llmCapabilityResolver, llmRegistry, logger });
   const retrievalAuthoring = new AgentRetrievalAuthoringService({
     agentSkills: agentSkillsService,
     defaults: retrievalDefaultsProvider,
@@ -1193,6 +1191,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     voiceRecordingErasure: voiceRecordings.erasureJobHandler,
     visitorImageObjectDeletion: visitorImages.objectDeletionJobHandler,
     workspaceEventDelivery: workspaceEventDelivery.jobHandler,
+    onboarding: onboarding.jobHandlers,
     workspaceStoragePurge: workspaceStoragePurgeHandler({
       storage: documents.documentStorage,
       owners: repositories.documentStorageOwnerRepository,
@@ -1421,6 +1420,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     assertPublicWebsiteUrl,
     websiteCrawlerLimits,
     agentWizardService,
+    onboardingService: onboarding.service,
     ...operatorMcp,
   };
 };

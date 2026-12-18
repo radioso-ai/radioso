@@ -1,0 +1,136 @@
+import type { BackgroundJobFailureContext } from "../../../shared/background-jobs/index.js";
+import type { SlotKey, SlotOrigin, SlotSourceRef, SlotStatus } from "./slots.js";
+import type { SetupOutcomeId, SetupOutcomeState } from "./setupOutcomes.js";
+
+/**
+ * The brief and the rows under it, as onboarding reads and writes them. `BriefStore` is the one
+ * port onto the four tables; `src/db/repositories/onboardingBriefRepository.ts` implements it.
+ */
+
+export const briefSourceKinds = ["website", "file", "text", "tell_myself"] as const;
+export type BriefSourceKind = (typeof briefSourceKinds)[number];
+
+/** Why a first answer ended without an answer: the plan refused its turn, or its job gave up. */
+export const firstAnswerEndReasons = ["usage_limit", "answer_failed"] as const;
+export type FirstAnswerEndReason = (typeof firstAnswerEndReasons)[number];
+
+/** The transaction a dead-lettered job's hook writes through, so its write commits with the park. */
+export type BriefStoreTransaction = BackgroundJobFailureContext["transaction"];
+
+/** What reconcile last saw, and what the jobs recorded for it, so a transition fires once. Ids, counts and enums only. */
+export interface BriefObserved {
+  readonly outcomes?: Partial<Record<SetupOutcomeId, SetupOutcomeState>>;
+  /** Documents the first read has read, or has been asked to read. */
+  readonly firstReadDocumentIds?: readonly string[];
+  /** Sites whose crawl the plan left no room to start. */
+  readonly crawlRefusedSourceIds?: readonly string[];
+  /** Sites whose crawl start gave up; the operator giving the site again starts it again. */
+  readonly crawlStartFailedSourceIds?: readonly string[];
+  /**
+   * The first answer to one question ended without an answer, when the brief had `sources`
+   * sources. It is asked again only for another question or once a source is added.
+   */
+  readonly firstAnswerEnded?: { readonly questionDigest: string; readonly reason: FirstAnswerEndReason; readonly sources: number };
+}
+
+export interface BriefRecord {
+  readonly id: string;
+  readonly workspaceId: string;
+  readonly agentId: string;
+  readonly operatorUserId: string;
+  readonly copilotConversationId: string | null;
+  readonly version: number;
+  readonly operatorLanguage: string | null;
+  readonly agentLanguage: string | null;
+  readonly signedAt: Date | null;
+  readonly setupCompletedAt: Date | null;
+  readonly observed: BriefObserved;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+}
+
+export interface BriefSourceRecord {
+  readonly id: string;
+  readonly briefId: string;
+  readonly kind: BriefSourceKind;
+  readonly documentSourceId: string | null;
+  readonly documentId: string | null;
+  readonly crawlJobId: string | null;
+  readonly submittedAt: Date;
+  readonly beforeFirstQuestion: boolean;
+}
+
+export interface BriefSlotRecord {
+  readonly key: string;
+  readonly value: unknown;
+  readonly origin: SlotOrigin;
+  readonly status: SlotStatus;
+  readonly sourceRef: SlotSourceRef | null;
+  readonly updatedAt: Date;
+}
+
+export interface RankedPagesEntry {
+  readonly sourceId: string;
+  readonly urls: readonly string[];
+  readonly outcome: "ranked" | "no_picks" | "no_candidates" | "model_failed";
+}
+
+/** Every read names the workspace or a brief already read in it. Every slot or source write bumps the brief's version. */
+export interface BriefStore {
+  /** The agent a brief is for: the one named, if the workspace has it, else the workspace's default agent. */
+  resolveAgentId(input: { workspaceId: string; agentId: string | null }): Promise<string | null>;
+  /** One brief per agent: the existing one, or a new one bound to this operator. */
+  findOrCreate(input: { workspaceId: string; agentId: string; operatorUserId: string; operatorLanguage: string | null }): Promise<{ brief: BriefRecord; created: boolean }>;
+  find(input: { workspaceId: string; briefId: string }): Promise<BriefRecord | null>;
+  listSources(briefId: string): Promise<BriefSourceRecord[]>;
+  listSlots(briefId: string): Promise<BriefSlotRecord[]>;
+  addSource(input: {
+    briefId: string;
+    kind: BriefSourceKind;
+    documentSourceId?: string | null;
+    documentId?: string | null;
+    beforeFirstQuestion: boolean;
+  }): Promise<BriefSourceRecord>;
+  countWebsiteSourcesSince(input: { briefId: string; since: Date }): Promise<number>;
+  /** Names the crawl a site's source started; false when the source already names one. */
+  attachCrawl(input: { briefId: string; sourceId: string; crawlJobId: string; documentSourceId: string | null }): Promise<boolean>;
+  /**
+   * Writes a slot, its value checked against the key's schema first (`InvalidSlotValueError`). With
+   * `replaceOnlyOrigins`, an existing slot is replaced only while its origin is one of those, so a
+   * job never overwrites what the operator said; false when nothing was written.
+   */
+  writeSlot(input: {
+    briefId: string;
+    key: SlotKey;
+    value: unknown;
+    origin: SlotOrigin;
+    status: SlotStatus;
+    sourceRef: SlotSourceRef | null;
+    replaceOnlyOrigins?: readonly SlotOrigin[];
+  }): Promise<boolean>;
+  /**
+   * Replaces one site's entry in `ranked_pages`, checked against the slot's schema, leaving the other
+   * sites' entries as they are. A list already holding `RANKED_SOURCES_MAX` other sites keeps them,
+   * and the new site's crawl starts unranked.
+   */
+  recordRankedPages(input: { briefId: string; entry: RankedPagesEntry }): Promise<void>;
+  /** Sets the visitors' language while the brief has none. */
+  setAgentLanguage(input: { briefId: string; tag: string }): Promise<void>;
+  /** Replaces what reconcile observed, only if it still equals `expected`; false when another writer moved it. */
+  replaceObserved(input: { briefId: string; expected: BriefObserved; next: BriefObserved }): Promise<boolean>;
+  recordCrawlRefused(input: { briefId: string; sourceId: string }): Promise<void>;
+  /** Records that a site's crawl start gave up. */
+  recordCrawlStartFailed(input: { briefId: string; sourceId: string }, transaction?: BriefStoreTransaction): Promise<void>;
+  /** Forgets that a site's crawl start gave up, before it is started again. */
+  clearCrawlStartFailed(input: { briefId: string; sourceId: string }): Promise<void>;
+  /** Adds documents to those the first read has read, so reconcile asks for no second read of them. */
+  markDocumentsRead(input: { briefId: string; documentIds: readonly string[] }): Promise<void>;
+  /**
+   * Records that the first answer to the question ended without an answer, with the brief's source
+   * count now; only while the brief's recorded question has `questionDigest`, so an earlier
+   * question's job never replaces the current question's end.
+   */
+  recordFirstAnswerEnded(input: { briefId: string; questionDigest: string; reason: FirstAnswerEndReason }, transaction?: BriefStoreTransaction): Promise<void>;
+  /** Forgets how the first answer ended, once the operator records the question again. */
+  clearFirstAnswerEnded(input: { briefId: string }): Promise<void>;
+}

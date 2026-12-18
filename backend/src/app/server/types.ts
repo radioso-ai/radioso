@@ -150,6 +150,7 @@ import type { WebsiteCrawlJobService } from "../../modules/websiteCrawler/jobSer
 import type { WebsiteRecrawlComposition } from "../composition/websiteRecrawl.js";
 import type { WebsiteCrawlWorker } from "../../modules/websiteCrawler/worker.js";
 import type { AgentWizardService } from "../../modules/agentWizard/service.js";
+import type { OnboardingService } from "../../modules/onboarding/public.js";
 import type { ModelInferencePipeline } from "../../shared/infra/llm/modelInferencePipeline.js";
 import type { LlmCapabilityResolver } from "../../shared/infra/llm/capabilityResolver.js";
 import type { EmailService } from "../../modules/mail/public.js";
@@ -511,6 +512,7 @@ export interface AppDependencies {
   connectorDb: Database;
   chatInferencePipeline: ModelInferencePipeline;
   agentWizardService: AgentWizardService;
+  onboardingService: OnboardingService;
   operatorCopilotService: OperatorCopilotService;
   /** Published beside the copilot prompt so the eval suite observes the same context a turn is given. */
   copilotContextContributors: ReadonlyArray<CopilotContextContributor>;

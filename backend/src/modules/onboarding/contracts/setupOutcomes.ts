@@ -17,7 +17,7 @@ export const setupOutcomeStates = ["todo", "in_progress", "done"] as const;
 export type SetupOutcomeState = (typeof setupOutcomeStates)[number];
 
 export const setupOutcomeDetailKinds = [
-  "drafting", "reading", "processing_file", "nothing_readable",
+  "drafting", "reading", "processing_file", "limited_by_plan", "crawl_failed", "nothing_readable",
   "no_hand_off", "destination_only", "notice_sent", "mail_not_sent", "notice_refused",
   "no_public_door", "unconfirmed", "by_operator", "by_visitor",
 ] as const satisfies ReadonlyArray<SetupOutcomeDetail["kind"]>;
@@ -27,6 +27,9 @@ export type SetupOutcomeDetail =
   | { readonly kind: "drafting" }
   | { readonly kind: "reading"; readonly pagesReady: number; readonly pagesKnown: number }
   | { readonly kind: "processing_file"; readonly documentId: string }
+  | { readonly kind: "limited_by_plan" }
+  /** A site's crawl could not start, and nothing else was read. */
+  | { readonly kind: "crawl_failed" }
   | { readonly kind: "nothing_readable" }
   | { readonly kind: "no_hand_off" }
   | { readonly kind: "destination_only" }
@@ -86,6 +89,12 @@ export interface SetupMaterialFacts {
   readonly crawl: { readonly pagesReady: number; readonly pagesKnown: number } | null;
   /** "I'll tell you myself": the notes slot is settled. */
   readonly tellMyselfSettled: boolean;
+  /** A site the brief was given whose crawl has not started yet, while it waits for the first question. */
+  readonly websiteAwaitingCrawl: boolean;
+  /** The plan left no room to crawl a brief's site, or cut its crawl short. */
+  readonly limitedByPlan: boolean;
+  /** A brief's site whose crawl start gave up. */
+  readonly crawlStartFailed: boolean;
 }
 
 export interface SetupOutcomeFacts {

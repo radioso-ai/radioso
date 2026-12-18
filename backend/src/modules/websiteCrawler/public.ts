@@ -5,6 +5,7 @@ export { normalizeBaseUrl } from "./pageUrls.js";
 export { createRadiosoCrawlScope, createRadiosoSiteUrlDiscovery } from "./radiosoCrawlerProvider.js";
 export type { DiscoveredSiteUrl, SiteUrlDiscoveryPort } from "./provider.js";
 export type { WebsiteCrawlerDocumentIngestionPort } from "./service.js";
+export type { WebsiteCrawlJobService } from "./jobService.js";
 export {
   recrawlCadences,
   type ActiveRecrawlCadence,

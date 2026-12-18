@@ -47,4 +47,5 @@ export {
   type TrustedTestExecutionRunnerPort,
 } from "./testExecution.js";
 export type { TestExecutionTranscriptSide, TestExecutionTurn } from "./testExecutionTurns.js";
+export { createKeyedTestTurns, type KeyedTestTurns } from "./keyedTestTurn.js";
 export type { FrozenTestValue } from "../context-variables/public.js";

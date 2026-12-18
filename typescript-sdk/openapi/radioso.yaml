@@ -338,6 +338,8 @@ components:
                 - drafting
                 - reading
                 - processing_file
+                - limited_by_plan
+                - crawl_failed
                 - nothing_readable
                 - no_hand_off
                 - destination_only
@@ -21555,6 +21557,483 @@ components:
             $ref: "#/components/schemas/PendingApprovalDecision"
       required:
         - decisions
+    OnboardingBrief:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        agentId:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+          description: Bumped by every source or slot write.
+        operatorLanguage:
+          type:
+            - string
+            - "null"
+        agentLanguage:
+          type:
+            - string
+            - "null"
+          description: The language the first material is written in, once the first read detects it.
+        copilotConversationId:
+          type:
+            - string
+            - "null"
+          format: uuid
+        signed:
+          type: boolean
+        setupCompleted:
+          type: boolean
+        sources:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                format: uuid
+              kind:
+                type: string
+                enum:
+                  - website
+                  - file
+                  - text
+                  - tell_myself
+              submittedAt:
+                type: string
+                format: date-time
+              beforeFirstQuestion:
+                type: boolean
+                description: Given before the first question was answered; the first answer waits for such a file to be read.
+              state:
+                type: string
+                enum:
+                  - waiting_to_start
+                  - reading
+                  - read
+                  - nothing_read
+                  - limited_by_plan
+                  - failed
+                  - waiting_for_notes
+                  - noted
+                description: How far the source has been read.
+              website:
+                type:
+                  - object
+                  - "null"
+                properties:
+                  url:
+                    type:
+                      - string
+                      - "null"
+                  crawlJobId:
+                    type:
+                      - string
+                      - "null"
+                    format: uuid
+                    description: "Null until the crawl starts: up to a minute after the site is given, or as soon as the first question is ranked."
+                  pagesReady:
+                    type: integer
+                    minimum: 0
+                  pagesKnown:
+                    type: integer
+                    minimum: 0
+                  limitedByPlan:
+                    type: boolean
+                    description: The crawl stopped at the page limit the plan's documents set.
+                  rankedUrls:
+                    type:
+                      - array
+                      - "null"
+                    items:
+                      type: string
+                    description: The pages ranked for the first question, read first; null until ranked.
+                required:
+                  - url
+                  - crawlJobId
+                  - pagesReady
+                  - pagesKnown
+                  - limitedByPlan
+                  - rankedUrls
+              document:
+                type:
+                  - object
+                  - "null"
+                properties:
+                  documentId:
+                    type: string
+                    format: uuid
+                  title:
+                    type: string
+                  status:
+                    type: string
+                    enum:
+                      - processing
+                      - ready
+                      - failed
+                  failure:
+                    type:
+                      - string
+                      - "null"
+                    enum:
+                      - empty_content
+                      - too_large
+                      - unreadable
+                      - usage_limit
+                      - null
+                    description: "Why a failed document is unreadable: `empty_content` for a file with no text layer, such as a scanned PDF."
+                required:
+                  - documentId
+                  - title
+                  - status
+                  - failure
+            required:
+              - id
+              - kind
+              - submittedAt
+              - beforeFirstQuestion
+              - state
+              - website
+              - document
+        slots:
+          type: array
+          items:
+            type: object
+            properties:
+              key:
+                type: string
+              status:
+                type: string
+                enum:
+                  - pending
+                  - proposed
+                  - settled
+                  - skipped
+                  - declined
+              origin:
+                type: string
+                enum:
+                  - source
+                  - operator
+                  - operator_choice
+                  - operator_kept
+                  - assumed
+                  - generated
+                  - fixed
+              value:
+                description: The slot's typed value; its shape follows the key.
+              sourceRef:
+                oneOf:
+                  - type: object
+                    properties:
+                      kind:
+                        type: string
+                        enum:
+                          - page
+                      documentId:
+                        type:
+                          - string
+                          - "null"
+                        format: uuid
+                      url:
+                        type: string
+                    required:
+                      - kind
+                      - documentId
+                      - url
+                  - type: object
+                    properties:
+                      kind:
+                        type: string
+                        enum:
+                          - document
+                      documentId:
+                        type: string
+                        format: uuid
+                      page:
+                        type:
+                          - integer
+                          - "null"
+                        exclusiveMinimum: 0
+                    required:
+                      - kind
+                      - documentId
+                      - page
+                  - type: object
+                    properties:
+                      kind:
+                        type: string
+                        enum:
+                          - operator
+                      copilotMessageId:
+                        type:
+                          - string
+                          - "null"
+                        format: uuid
+                    required:
+                      - kind
+                      - copilotMessageId
+                  - type: "null"
+              updatedAt:
+                type: string
+                format: date-time
+            required:
+              - key
+              - status
+              - origin
+              - sourceRef
+              - updatedAt
+        firstAnswer:
+          type: object
+          properties:
+            state:
+              type: string
+              enum:
+                - open
+                - waiting
+                - closed
+                - answered
+            waitingFor:
+              type: array
+              items:
+                type: object
+                properties:
+                  kind:
+                    type: string
+                    enum:
+                      - first_question
+                      - crawl_start
+                      - ranking
+                      - ranked_pages
+                      - crawl
+                      - document
+                  sourceId:
+                    type: string
+                    format: uuid
+                  pending:
+                    type: integer
+                    minimum: 0
+                    description: "With kind ranked_pages: ranked pages not read yet."
+                  pagesReady:
+                    type: integer
+                    minimum: 0
+                  pagesNeeded:
+                    type: integer
+                    minimum: 0
+                    description: "With kind crawl: the ready pages an unranked site needs before the first answer runs."
+                  documentId:
+                    type: string
+                    format: uuid
+                required:
+                  - kind
+            reason:
+              type: string
+              enum:
+                - question_skipped
+                - no_material
+                - notes_only
+                - nothing_readable
+                - usage_limit
+                - answer_failed
+          required:
+            - state
+          description: Whether the draft's first answer can run. `open` until a sync enqueues it; `answered` once the `first_answer` slot holds it.
+        outcomes:
+          type: array
+          items:
+            $ref: "#/components/schemas/SetupOutcome"
+        waiting:
+          type: array
+          items:
+            type: object
+            properties:
+              kind:
+                type: string
+                enum:
+                  - source
+                  - ranking
+                  - first_answer
+              sourceId:
+                type: string
+                format: uuid
+            required:
+              - kind
+          description: What still moves without the operator; while it is not empty, sync again.
+      required:
+        - id
+        - agentId
+        - version
+        - operatorLanguage
+        - agentLanguage
+        - copilotConversationId
+        - signed
+        - setupCompleted
+        - sources
+        - slots
+        - firstAnswer
+        - outcomes
+        - waiting
+    OnboardingBriefResponse:
+      type: object
+      properties:
+        brief:
+          $ref: "#/components/schemas/OnboardingBrief"
+      required:
+        - brief
+    AddOnboardingSourceResponse:
+      type: object
+      properties:
+        sourceIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        brief:
+          $ref: "#/components/schemas/OnboardingBrief"
+      required:
+        - sourceIds
+        - brief
+    StartOnboardingBriefRequest:
+      type: object
+      properties:
+        agentId:
+          type: string
+          format: uuid
+          description: The agent to set up; the workspace's default agent when omitted.
+        operatorLanguage:
+          type: string
+          minLength: 2
+          maxLength: 35
+          description: The BCP 47 tag of the language the operator writes in.
+      additionalProperties: false
+    AddOnboardingSourceRequest:
+      oneOf:
+        - type: object
+          properties:
+            kind:
+              type: string
+              enum:
+                - website
+            url:
+              type: string
+              minLength: 1
+              maxLength: 2048
+          required:
+            - kind
+            - url
+          additionalProperties: false
+        - type: object
+          properties:
+            kind:
+              type: string
+              enum:
+                - file
+            documentIds:
+              type: array
+              items:
+                type: string
+                format: uuid
+              minItems: 1
+              maxItems: 10
+          required:
+            - kind
+            - documentIds
+          additionalProperties: false
+        - type: object
+          properties:
+            kind:
+              type: string
+              enum:
+                - text
+            text:
+              type: string
+              minLength: 1
+              maxLength: 20000
+            title:
+              type: string
+              minLength: 1
+              maxLength: 200
+          required:
+            - kind
+            - text
+          additionalProperties: false
+        - type: object
+          properties:
+            kind:
+              type: string
+              enum:
+                - tell_myself
+          required:
+            - kind
+          additionalProperties: false
+    RecordOnboardingAnswerRequest:
+      anyOf:
+        - type: object
+          properties:
+            slot:
+              type: string
+              enum:
+                - first_question
+            text:
+              type: string
+              minLength: 1
+              maxLength: 2000
+          required:
+            - slot
+            - text
+          additionalProperties: false
+        - type: object
+          properties:
+            slot:
+              type: string
+              enum:
+                - procedure
+            text:
+              type: string
+              minLength: 1
+              maxLength: 2000
+          required:
+            - slot
+            - text
+          additionalProperties: false
+        - type: object
+          properties:
+            slot:
+              type: string
+              enum:
+                - notes
+            text:
+              type: string
+              minLength: 1
+              maxLength: 1000
+          required:
+            - slot
+            - text
+          additionalProperties: false
+        - type: object
+          properties:
+            slot:
+              type: string
+              enum:
+                - first_question
+                - procedure
+                - notes
+            skip:
+              type: boolean
+              enum:
+                - true
+          required:
+            - slot
+            - skip
+          additionalProperties: false
+    SyncOnboardingBriefRequest:
+      type: object
+      properties: {}
+      additionalProperties: false
     StartRevisionEvalRun:
       type: object
       properties:
@@ -45896,13 +46375,286 @@ paths:
           description: Not found
         "409":
           description: Proposal is not pending
+  /api/v1/onboarding/briefs:
+    post:
+      tags: &a50
+        - Onboarding
+      summary: Start an onboarding brief
+      description: Opens the agent's brief, bound to the signed-in teammate, or returns the one the agent already has.
+      operationId: startOnboardingBrief
+      security: *a3
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartOnboardingBriefRequest"
+      responses:
+        "200":
+          description: The agent's existing brief
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnboardingBriefResponse"
+        "201":
+          description: A new brief
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnboardingBriefResponse"
+        "400":
+          description: Invalid request body
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Workspace session required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Caller lacks the workspace permission
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: No such agent, or no default agent
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /api/v1/onboarding/briefs/{briefId}:
+    get:
+      tags: *a50
+      summary: Read an onboarding brief
+      description: The brief's sources and how far each is read, its slots, whether the first answer can run, and the setup outcomes. Reads only; sync advances it.
+      operationId: getOnboardingBrief
+      security: *a3
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: briefId
+          in: path
+      responses:
+        "200":
+          description: The brief
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnboardingBriefResponse"
+        "400":
+          description: Invalid brief id
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Workspace session required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Caller lacks the workspace permission
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Not a brief of this workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /api/v1/onboarding/briefs/{briefId}/sources:
+    post:
+      tags: *a50
+      summary: Add a source to an onboarding brief
+      description: A public site, files already uploaded through `POST /api/v1/document/import`, pasted text, or `tell_myself`. A site's key pages are read at once; its crawl starts when the first question is ranked or after a minute, whichever comes first, capped below the plan's remaining documents.
+      operationId: addOnboardingSource
+      security: *a3
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: briefId
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddOnboardingSourceRequest"
+      responses:
+        "201":
+          description: The sources added, and the brief
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AddOnboardingSourceResponse"
+        "400":
+          description: Invalid body, or a URL that is not a public website
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Workspace session required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Caller lacks the workspace permission
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Not a brief or a document of this workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: The brief is signed, or website crawling is turned off (`website_crawling_disabled`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Three sites an hour per brief, or the plan's documents are used up
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /api/v1/onboarding/briefs/{briefId}/answers:
+    post:
+      tags: *a50
+      summary: Answer an onboarding question
+      description: Records the operator's answer to `first_question`, `procedure` or `notes`, or skips it. The first question ranks each site's pages for the crawl.
+      operationId: recordOnboardingAnswer
+      security: *a3
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: briefId
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RecordOnboardingAnswerRequest"
+      responses:
+        "200":
+          description: The brief
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnboardingBriefResponse"
+        "400":
+          description: Invalid body
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Workspace session required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Caller lacks the workspace permission
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Not a brief of this workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: The brief is signed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /api/v1/onboarding/briefs/{briefId}/sync:
+    post:
+      tags: *a50
+      summary: Sync an onboarding brief
+      description: "Reconciles the brief with what the workers have read: enqueues the first read for newly ready files and the first answer once it can run, and records each setup outcome's change once. Idempotent; call it while `waiting` is not empty."
+      operationId: syncOnboardingBrief
+      security: *a3
+      parameters:
+        - schema:
+            type: string
+            format: uuid
+          required: true
+          name: briefId
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SyncOnboardingBriefRequest"
+      responses:
+        "200":
+          description: The brief
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OnboardingBriefResponse"
+        "400":
+          description: Invalid brief id or body
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Workspace session required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Caller lacks the workspace permission
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: Not a brief of this workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Sync rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /api/v1/evals/revision-runs:
     post:
       tags:
         - Evals
       summary: Run frozen Eval cases against immutable agent candidates
       operationId: createRevisionEvalRun
-      security: &a50
+      security: &a51
         - bearerAuth: []
       requestBody:
         required: true
@@ -45935,7 +46687,7 @@ paths:
         - Evals
       summary: Get frozen revision Eval evidence
       operationId: getRevisionEvalRun
-      security: *a50
+      security: *a51
       parameters:
         - schema:
             type: string
@@ -45968,7 +46720,7 @@ paths:
         - Evals
       summary: Retry one failed frozen revision Eval case
       operationId: retryRevisionEvalCase
-      security: *a50
+      security: *a51
       parameters:
         - schema:
             type: string
@@ -46013,7 +46765,7 @@ paths:
         - Evals
       summary: Capture an Eval snapshot
       operationId: createEvalSnapshot
-      security: &a51
+      security: &a52
         - sessionCookie: []
           workspaceSelection: []
         - bearerAuth: []
@@ -46069,7 +46821,7 @@ paths:
         - Evals
       summary: Get an Eval snapshot
       operationId: getEvalSnapshot
-      security: *a51
+      security: *a52
       parameters:
         - schema:
             type: string
@@ -46114,7 +46866,7 @@ paths:
         - Evals
       summary: Create an Eval case
       operationId: createEvalCase
-      security: *a51
+      security: *a52
       requestBody:
         required: true
         content:
@@ -46322,7 +47074,7 @@ paths:
         - Evals
       summary: List Eval cases and latest results
       operationId: listEvalCases
-      security: *a51
+      security: *a52
       responses:
         "200":
           description: Eval cases with each case's latest result
@@ -46488,7 +47240,7 @@ paths:
         - Evals
       summary: Get an Eval case and its run history
       operationId: getEvalCase
-      security: *a51
+      security: *a52
       parameters:
         - schema:
             type: string
@@ -46532,7 +47284,7 @@ paths:
         - Evals
       summary: Rename an Eval case
       operationId: renameEvalCase
-      security: *a51
+      security: *a52
       parameters:
         - schema:
             type: string
@@ -46590,7 +47342,7 @@ paths:
         - Evals
       summary: Replace an Eval case's assertions
       operationId: replaceEvalCaseAssertions
-      security: *a51
+      security: *a52
       parameters:
         - schema:
             type: string
@@ -46861,7 +47613,7 @@ paths:
       summary: Run an Eval case
       description: Replays are safe by default. A live-effect case requires a fresh allowLiveEffects confirmation from an interactive workspace session; API credentials and Ray-triggered replays remain safe.
       operationId: createEvalCaseRun
-      security: *a51
+      security: *a52
       parameters:
         - schema:
             type: string
@@ -47464,7 +48216,7 @@ paths:
         - Agents
       summary: List private immutable revision tests
       operationId: listAgentTestExecutions
-      security: &a52
+      security: &a53
         - bearerAuth: []
       parameters:
         - schema:
@@ -47500,7 +48252,7 @@ paths:
       summary: Start an operator-private immutable revision test
       description: "A `single` execution may set `seedConversationId` to continue an existing conversation of the same workspace and agent: the side starts with that thread as its history and resumes its active routine, pending clarification, and directive state, skipping the greeting. The source conversation is unchanged."
       operationId: startAgentTestExecution
-      security: *a52
+      security: *a53
       parameters:
         - schema:
             type: string
@@ -47527,7 +48279,7 @@ paths:
         - Agents
       summary: Get private immutable revision test evidence
       operationId: getAgentTestExecution
-      security: *a52
+      security: *a53
       parameters:
         - schema:
             type: string
@@ -47554,7 +48306,7 @@ paths:
         - Agents
       summary: Run a fenced private test turn
       operationId: sendAgentTestExecutionMessage
-      security: *a52
+      security: *a53
       parameters:
         - schema:
             type: string
@@ -47587,7 +48339,7 @@ paths:
         - Agents
       summary: Continue one settled comparison version as a private test
       operationId: retainAgentTestExecutionSide
-      security: *a52
+      security: *a53
       parameters:
         - schema:
             type: string
@@ -47620,7 +48372,7 @@ paths:
         - Agents
       summary: Capture a private test response as immutable Eval evidence
       operationId: captureAgentTestExecutionEvalSnapshot
-      security: *a52
+      security: *a53
       parameters:
         - schema:
             type: string
@@ -47659,7 +48411,7 @@ paths:
         - Agents
       summary: Retry one failed private test side
       operationId: retryAgentTestExecutionSide
-      security: *a52
+      security: *a53
       parameters:
         - schema:
             type: string
@@ -47699,7 +48451,7 @@ paths:
       summary: Start a voice session on a private test
       description: "Test Chat's Talk. Opens a session on the vendor agent the agent's `voice.runtime` names, with the workspace's own vendor key, and returns what `createPublicVoiceSession` does, with a session key in the form Radioso reserves for Test Chat. Every turn of the session runs on the test's revision and is recorded in the test as spoken, never as a conversation: no Inbox, Activity, analytics, visitor or conversation metering. The session's turns are taken for 60 minutes; later ones are refused. A dashboard session only, with `X-Radioso-CSRF: 1`. The agent must take voice calls as the website embed's start requires: published, voice on, a vendor agent bound, and the vendor key stored. The call opens with the test's own greeting while no message has been sent, on a vendor agent Radioso maintains. The signed URL is a bearer credential: the response is `Cache-Control: no-store`."
       operationId: startAgentTestExecutionVoiceSession
-      security: *a52
+      security: *a53
       parameters:
         - schema:
             type: string
@@ -48861,7 +49613,7 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "429":
           description: Reconnect or distributed workspace/account/principal admission limit exceeded
-          headers: &a53
+          headers: &a54
             Retry-After:
               description: Minimum reconnect delay in whole seconds. The browser also applies its local jittered exponential backoff.
               schema:
@@ -48873,7 +49625,7 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "503":
           description: Realtime admission, broker subscription, or runtime capacity is temporarily unavailable
-          headers: *a53
+          headers: *a54
           content:
             application/json:
               schema:

@@ -420,6 +420,7 @@ export interface OpenApiSchemaCatalog {
   WorkspaceSchema: z.ZodTypeAny;
   WorkspaceSummaryResponseSchema: z.ZodTypeAny;
   WorkspaceSetupStateSchema: z.ZodTypeAny;
+  SetupOutcomeSchema: z.ZodTypeAny;
   UpdateWorkspaceSetupStateRequestSchema: z.ZodTypeAny;
   WorkspaceEventInvalidateDataSchema: z.ZodTypeAny;
   WorkspaceEventReadyDataSchema: z.ZodTypeAny;

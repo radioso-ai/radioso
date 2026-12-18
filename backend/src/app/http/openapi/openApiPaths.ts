@@ -52,6 +52,7 @@ import { registerMcpConversePaths } from "./paths/mcpConversePaths.js";
 import { registerContextVariablePaths } from "./paths/contextVariablePaths.js";
 import { registerAudiencePulsePaths } from "./paths/audiencePulsePaths.js";
 import { registerCopilotPaths } from "./paths/copilotPaths.js";
+import { registerOnboardingPaths } from "./paths/onboardingPaths.js";
 import { registerWorkspaceEventsPaths } from "./paths/workspaceEventsPaths.js";
 import { registerWorkspaceEventLogPaths } from "./paths/workspaceEventLogPaths.js";
 import { registerWorkspaceEventSubscriptionPaths } from "./paths/workspaceEventSubscriptionPaths.js";
@@ -117,6 +118,7 @@ export const registerOpenApiPaths = (
   registerQualityPaths(registry, schemas, security);
   registerAudiencePulsePaths(registry, schemas, security);
   registerCopilotPaths(registry, schemas, security);
+  registerOnboardingPaths(registry, schemas, security);
   const evalSchemas = registerEvalPaths(registry, schemas, security);
   registerTestExecutionPaths(registry, security, evalSchemas.EvalSnapshotSchema, schemas);
   registerMcpConversePaths(registry, schemas, security);

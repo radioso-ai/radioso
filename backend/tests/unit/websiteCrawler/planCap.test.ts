@@ -32,4 +32,12 @@ describe("capping a crawl at the plan's documents", () => {
     expect(capCrawlToAllowance({ requested: 1000, allowance: allowance(300, 300) })).toEqual({ kind: "exhausted", remaining: 0, limit: 300, used: 300 });
     expect(capCrawlToAllowance({ requested: 1000, allowance: allowance(300, 400) })).toMatchObject({ kind: "exhausted", remaining: 0 });
   });
+
+  it("holds back the documents a start reserves, and marks the crawl capped when they bind", () => {
+    expect(capCrawlToAllowance({ requested: 500, allowance: allowance(300, 0), reserve: 10 })).toEqual({ kind: "capped", limit: 290, remaining: 300 });
+    expect(capCrawlToAllowance({ requested: 100, allowance: allowance(300, 0), reserve: 10 })).toEqual({ kind: "uncapped", limit: 100 });
+    expect(capCrawlToAllowance({ requested: 1000, allowance: allowance(300, 290, 250), reserve: 10 })).toEqual({ kind: "capped", limit: 250, remaining: 10 });
+    // 295 of 300 stored: nothing is left once ten are held back.
+    expect(capCrawlToAllowance({ requested: 100, allowance: allowance(300, 295), reserve: 10 })).toMatchObject({ kind: "exhausted", remaining: 5 });
+  });
 });

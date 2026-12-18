@@ -513,6 +513,8 @@
                   "drafting",
                   "reading",
                   "processing_file",
+                  "limited_by_plan",
+                  "crawl_failed",
                   "nothing_readable",
                   "no_hand_off",
                   "destination_only",
@@ -30204,6 +30206,678 @@
         "required": [
           "decisions"
         ]
+      },
+      "OnboardingBrief": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "agentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Bumped by every source or slot write."
+          },
+          "operatorLanguage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "agentLanguage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The language the first material is written in, once the first read detects it."
+          },
+          "copilotConversationId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "signed": {
+            "type": "boolean"
+          },
+          "setupCompleted": {
+            "type": "boolean"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "website",
+                    "file",
+                    "text",
+                    "tell_myself"
+                  ]
+                },
+                "submittedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "beforeFirstQuestion": {
+                  "type": "boolean",
+                  "description": "Given before the first question was answered; the first answer waits for such a file to be read."
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "waiting_to_start",
+                    "reading",
+                    "read",
+                    "nothing_read",
+                    "limited_by_plan",
+                    "failed",
+                    "waiting_for_notes",
+                    "noted"
+                  ],
+                  "description": "How far the source has been read."
+                },
+                "website": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "crawlJobId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid",
+                      "description": "Null until the crawl starts: up to a minute after the site is given, or as soon as the first question is ranked."
+                    },
+                    "pagesReady": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "pagesKnown": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "limitedByPlan": {
+                      "type": "boolean",
+                      "description": "The crawl stopped at the page limit the plan's documents set."
+                    },
+                    "rankedUrls": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      },
+                      "description": "The pages ranked for the first question, read first; null until ranked."
+                    }
+                  },
+                  "required": [
+                    "url",
+                    "crawlJobId",
+                    "pagesReady",
+                    "pagesKnown",
+                    "limitedByPlan",
+                    "rankedUrls"
+                  ]
+                },
+                "document": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "documentId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "processing",
+                        "ready",
+                        "failed"
+                      ]
+                    },
+                    "failure": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "empty_content",
+                        "too_large",
+                        "unreadable",
+                        "usage_limit",
+                        null
+                      ],
+                      "description": "Why a failed document is unreadable: `empty_content` for a file with no text layer, such as a scanned PDF."
+                    }
+                  },
+                  "required": [
+                    "documentId",
+                    "title",
+                    "status",
+                    "failure"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "submittedAt",
+                "beforeFirstQuestion",
+                "state",
+                "website",
+                "document"
+              ]
+            }
+          },
+          "slots": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "proposed",
+                    "settled",
+                    "skipped",
+                    "declined"
+                  ]
+                },
+                "origin": {
+                  "type": "string",
+                  "enum": [
+                    "source",
+                    "operator",
+                    "operator_choice",
+                    "operator_kept",
+                    "assumed",
+                    "generated",
+                    "fixed"
+                  ]
+                },
+                "value": {
+                  "description": "The slot's typed value; its shape follows the key."
+                },
+                "sourceRef": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "page"
+                          ]
+                        },
+                        "documentId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "uuid"
+                        },
+                        "url": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "documentId",
+                        "url"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "document"
+                          ]
+                        },
+                        "documentId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "page": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "exclusiveMinimum": 0
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "documentId",
+                        "page"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "operator"
+                          ]
+                        },
+                        "copilotMessageId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "uuid"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "copilotMessageId"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "updatedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "key",
+                "status",
+                "origin",
+                "sourceRef",
+                "updatedAt"
+              ]
+            }
+          },
+          "firstAnswer": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "waiting",
+                  "closed",
+                  "answered"
+                ]
+              },
+              "waitingFor": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "first_question",
+                        "crawl_start",
+                        "ranking",
+                        "ranked_pages",
+                        "crawl",
+                        "document"
+                      ]
+                    },
+                    "sourceId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "pending": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "With kind ranked_pages: ranked pages not read yet."
+                    },
+                    "pagesReady": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "pagesNeeded": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "With kind crawl: the ready pages an unranked site needs before the first answer runs."
+                    },
+                    "documentId": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                }
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "question_skipped",
+                  "no_material",
+                  "notes_only",
+                  "nothing_readable",
+                  "usage_limit",
+                  "answer_failed"
+                ]
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "description": "Whether the draft's first answer can run. `open` until a sync enqueues it; `answered` once the `first_answer` slot holds it."
+          },
+          "outcomes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SetupOutcome"
+            }
+          },
+          "waiting": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "source",
+                    "ranking",
+                    "first_answer"
+                  ]
+                },
+                "sourceId": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "description": "What still moves without the operator; while it is not empty, sync again."
+          }
+        },
+        "required": [
+          "id",
+          "agentId",
+          "version",
+          "operatorLanguage",
+          "agentLanguage",
+          "copilotConversationId",
+          "signed",
+          "setupCompleted",
+          "sources",
+          "slots",
+          "firstAnswer",
+          "outcomes",
+          "waiting"
+        ]
+      },
+      "OnboardingBriefResponse": {
+        "type": "object",
+        "properties": {
+          "brief": {
+            "$ref": "#/components/schemas/OnboardingBrief"
+          }
+        },
+        "required": [
+          "brief"
+        ]
+      },
+      "AddOnboardingSourceResponse": {
+        "type": "object",
+        "properties": {
+          "sourceIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "brief": {
+            "$ref": "#/components/schemas/OnboardingBrief"
+          }
+        },
+        "required": [
+          "sourceIds",
+          "brief"
+        ]
+      },
+      "StartOnboardingBriefRequest": {
+        "type": "object",
+        "properties": {
+          "agentId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The agent to set up; the workspace's default agent when omitted."
+          },
+          "operatorLanguage": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 35,
+            "description": "The BCP 47 tag of the language the operator writes in."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AddOnboardingSourceRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "website"
+                ]
+              },
+              "url": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              }
+            },
+            "required": [
+              "kind",
+              "url"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "file"
+                ]
+              },
+              "documentIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "minItems": 1,
+                "maxItems": 10
+              }
+            },
+            "required": [
+              "kind",
+              "documentIds"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "text"
+                ]
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20000
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "tell_myself"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "RecordOnboardingAnswerRequest": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "slot": {
+                "type": "string",
+                "enum": [
+                  "first_question"
+                ]
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              }
+            },
+            "required": [
+              "slot",
+              "text"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "slot": {
+                "type": "string",
+                "enum": [
+                  "procedure"
+                ]
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              }
+            },
+            "required": [
+              "slot",
+              "text"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "slot": {
+                "type": "string",
+                "enum": [
+                  "notes"
+                ]
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              }
+            },
+            "required": [
+              "slot",
+              "text"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "slot": {
+                "type": "string",
+                "enum": [
+                  "first_question",
+                  "procedure",
+                  "notes"
+                ]
+              },
+              "skip": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              }
+            },
+            "required": [
+              "slot",
+              "skip"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "SyncOnboardingBriefRequest": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
       },
       "StartRevisionEvalRun": {
         "type": "object",
@@ -68769,6 +69443,480 @@
           },
           "409": {
             "description": "Proposal is not pending"
+          }
+        }
+      }
+    },
+    "/api/v1/onboarding/briefs": {
+      "post": {
+        "tags": [
+          "Onboarding"
+        ],
+        "summary": "Start an onboarding brief",
+        "description": "Opens the agent's brief, bound to the signed-in teammate, or returns the one the agent already has.",
+        "operationId": "startOnboardingBrief",
+        "security": [
+          {
+            "sessionCookie": [],
+            "workspaceSelection": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartOnboardingBriefRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The agent's existing brief",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingBriefResponse"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "A new brief",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingBriefResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Workspace session required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller lacks the workspace permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent, or no default agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/onboarding/briefs/{briefId}": {
+      "get": {
+        "tags": [
+          "Onboarding"
+        ],
+        "summary": "Read an onboarding brief",
+        "description": "The brief's sources and how far each is read, its slots, whether the first answer can run, and the setup outcomes. Reads only; sync advances it.",
+        "operationId": "getOnboardingBrief",
+        "security": [
+          {
+            "sessionCookie": [],
+            "workspaceSelection": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "briefId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The brief",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingBriefResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid brief id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Workspace session required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller lacks the workspace permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a brief of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/onboarding/briefs/{briefId}/sources": {
+      "post": {
+        "tags": [
+          "Onboarding"
+        ],
+        "summary": "Add a source to an onboarding brief",
+        "description": "A public site, files already uploaded through `POST /api/v1/document/import`, pasted text, or `tell_myself`. A site's key pages are read at once; its crawl starts when the first question is ranked or after a minute, whichever comes first, capped below the plan's remaining documents.",
+        "operationId": "addOnboardingSource",
+        "security": [
+          {
+            "sessionCookie": [],
+            "workspaceSelection": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "briefId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddOnboardingSourceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The sources added, and the brief",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddOnboardingSourceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body, or a URL that is not a public website",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Workspace session required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller lacks the workspace permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a brief or a document of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The brief is signed, or website crawling is turned off (`website_crawling_disabled`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Three sites an hour per brief, or the plan's documents are used up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/onboarding/briefs/{briefId}/answers": {
+      "post": {
+        "tags": [
+          "Onboarding"
+        ],
+        "summary": "Answer an onboarding question",
+        "description": "Records the operator's answer to `first_question`, `procedure` or `notes`, or skips it. The first question ranks each site's pages for the crawl.",
+        "operationId": "recordOnboardingAnswer",
+        "security": [
+          {
+            "sessionCookie": [],
+            "workspaceSelection": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "briefId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordOnboardingAnswerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The brief",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingBriefResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Workspace session required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller lacks the workspace permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a brief of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The brief is signed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/onboarding/briefs/{briefId}/sync": {
+      "post": {
+        "tags": [
+          "Onboarding"
+        ],
+        "summary": "Sync an onboarding brief",
+        "description": "Reconciles the brief with what the workers have read: enqueues the first read for newly ready files and the first answer once it can run, and records each setup outcome's change once. Idempotent; call it while `waiting` is not empty.",
+        "operationId": "syncOnboardingBrief",
+        "security": [
+          {
+            "sessionCookie": [],
+            "workspaceSelection": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "briefId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncOnboardingBriefRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The brief",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingBriefResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid brief id or body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Workspace session required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller lacks the workspace permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a brief of this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Sync rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }

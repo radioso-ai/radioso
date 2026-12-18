@@ -22,7 +22,7 @@ import {
   type RoutineValidationDiagnostic,
   type RoutineValidationResult,
 } from "./validator.js";
-import { isDraftingCheckDiagnostic } from "./slotFilledGuardValidation.js";
+import { isDraftingCheckDiagnostic } from "./draftingChecks.js";
 
 export interface RoutineDraftAssistTextGenerationPort {
   complete(input: {

@@ -20,11 +20,17 @@ import { resolveCopilotEntityLabel, type CopilotEntity, type CopilotLocalMessage
 import { RAY_AVATAR_URL, RAY_NAME } from '@/lib/ray'
 import { CopilotProposalCard } from './copilot-proposal-card'
 
-const outcomeLabel = (outcome: CopilotOutcomeStatus) => {
-  if (outcome === 'budget_exhausted') return 'Budget exhausted'
-  if (outcome === 'failed') return 'Turn failed'
-  return 'Completed'
+/** The thread's own words; a surface in another language gives its own. */
+interface CopilotThreadLabels {
+  retry: string
+  turnFailed: string
+  budgetExhausted: string
 }
+
+const DEFAULT_LABELS: CopilotThreadLabels = { retry: 'Retry', turnFailed: 'Turn failed', budgetExhausted: 'Budget exhausted' }
+
+const outcomeLabel = (outcome: Exclude<CopilotOutcomeStatus, 'completed'>, labels: CopilotThreadLabels) =>
+  outcome === 'budget_exhausted' ? labels.budgetExhausted : labels.turnFailed
 
 function ActivityLines({ activities, live = false }: { activities: CopilotActivityEvent[]; live?: boolean }) {
   const [expanded, setExpanded] = useState(live)
@@ -135,6 +141,8 @@ export function CopilotThread({
   onRetry,
   renderCard,
   runningLabel,
+  showActivity = true,
+  labels = DEFAULT_LABELS,
 }: {
   messages: readonly CopilotLocalMessage[]
   isRunning: boolean
@@ -146,6 +154,9 @@ export function CopilotThread({
   onRetry: (message: string) => void
   renderCard?: (props: CopilotCardSlotProps) => ReactNode
   runningLabel: string
+  /** Shows which tools each turn ran; off where the tools are the thread's own plumbing. */
+  showActivity?: boolean
+  labels?: CopilotThreadLabels
 }) {
   const receipts = useMemo(() => cardReceipts(messages), [messages])
   const receiptIds = useMemo(() => new Set([...receipts.values()].map((message) => message.id)), [receipts])
@@ -158,7 +169,7 @@ export function CopilotThread({
           return <ChatTurn key={message.id} messageId={message.id} role="user" userVariant="quiet">{message.content}</ChatTurn>
         }
         const previousOperatorMessage = [...messages.slice(0, index)].reverse().find((candidate) => candidate.role === 'operator')
-        const activities = activitiesOf(message)
+        const activities = showActivity ? activitiesOf(message) : []
         const proposals = message.proposals ?? []
         const cards = renderCard ? message.cards ?? [] : []
         const footer = (
@@ -187,8 +198,8 @@ export function CopilotThread({
             ) : null}
             {!message.streaming && (message.outcome === 'budget_exhausted' || message.outcome === 'failed') ? (
               <div className="mt-4 flex flex-wrap items-center gap-2">
-                <Badge variant="outline" className="border-destructive/40 text-destructive">{outcomeLabel(message.outcome)}</Badge>
-                {previousOperatorMessage ? <Button type="button" variant="outline" size="sm" onClick={() => onRetry(previousOperatorMessage.content)}>Retry</Button> : null}
+                <Badge variant="outline" className="border-destructive/40 text-destructive">{outcomeLabel(message.outcome, labels)}</Badge>
+                {previousOperatorMessage ? <Button type="button" variant="outline" size="sm" onClick={() => onRetry(previousOperatorMessage.content)}>{labels.retry}</Button> : null}
               </div>
             ) : null}
           </>

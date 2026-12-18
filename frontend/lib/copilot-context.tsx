@@ -14,7 +14,6 @@ import {
 } from 'react'
 
 import {
-  COPILOT_PAGE_ENTITY_TYPES,
   type CopilotActivityEvent,
   type CopilotAvailability,
   type CopilotConversationSummary,
@@ -27,9 +26,7 @@ import {
 // shape useCopilotEntity below builds before buildCopilotPageContext sends it to the backend, so
 // it must accept the same entity types the backend's copilotPageContextSchema does (see the
 // comment on COPILOT_PAGE_ENTITY_TYPES in api-copilot.ts).
-export const COPILOT_ENTITY_TYPES = COPILOT_PAGE_ENTITY_TYPES
-
-export type CopilotEntityType = CopilotPageEntityType
+type CopilotEntityType = CopilotPageEntityType
 
 export type CopilotEntity = CopilotPageEntity
 
@@ -101,7 +98,7 @@ export const registerCopilotEntity = (
   return ordered.slice(0, 30)
 }
 
-export const unregisterCopilotEntity = (
+const unregisterCopilotEntity = (
   current: readonly CopilotEntity[],
   entity: Pick<CopilotEntity, 'type' | 'id'>,
 ): CopilotEntity[] => current.filter((candidate) => entityKey(candidate) !== entityKey(entity))

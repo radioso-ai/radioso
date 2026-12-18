@@ -21,7 +21,7 @@ import {
 } from './thread-state'
 
 /** The words a thread shows when a read or a turn goes wrong; a surface may give its own. */
-export interface CopilotThreadCopy {
+interface CopilotThreadCopy {
   loadFailed: string
   busy: string
   turnFailed: string

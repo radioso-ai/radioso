@@ -21,12 +21,12 @@ type ThreadState = CopilotSessionState
 type CopilotLocalAnswer = Extract<CopilotLocalMessage, { role: 'copilot' }>
 
 /** The local ids of a turn's two messages until the server's read replaces them. */
-export interface PendingTurn {
+interface PendingTurn {
   operatorId: string
   assistantId: string
 }
 
-export const messagesFromDetail = (detail: CopilotConversationDetail): CopilotLocalMessage[] => detail.messages.map((message) => (
+const messagesFromDetail = (detail: CopilotConversationDetail): CopilotLocalMessage[] => detail.messages.map((message) => (
   message.role === 'copilot' ? { ...message, proposals: message.proposals ?? [], cards: message.cards ?? [] } : message
 ))
 
@@ -128,7 +128,7 @@ export const finishTurn = (
 })
 
 /** Why a turn did not run: the conversation was busy, no model is connected, the card refused the click, or the turn failed. */
-export type TurnFailureKind = 'busy' | 'no_llm' | 'card_refused' | 'failed'
+type TurnFailureKind = 'busy' | 'no_llm' | 'card_refused' | 'failed'
 
 const CARD_REFUSAL_CODES = new Set(['card_already_answered', 'card_stale', 'card_not_found', 'invalid_card_answer'])
 

@@ -47,7 +47,7 @@ interface PollCadence {
 }
 
 /** A poll's interval: fast while the screen waits on something and the tab is visible, slow otherwise. */
-export const pollCadenceMs = ({ waiting, visible, activeMs, idleMs }: PollCadence): number =>
+const pollCadenceMs = ({ waiting, visible, activeMs, idleMs }: PollCadence): number =>
   waiting && visible ? activeMs : idleMs
 
 /**

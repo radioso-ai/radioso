@@ -114,6 +114,43 @@ describe("the routine draft's model calls, through the real drafter", () => {
     expect((routine as { validation: unknown }).validation).toEqual({ ok: true, diagnostics: [] });
   });
 
+  // The repair writes a slot-filled rule to the ending but leaves its fields out.
+  const slotFilledTo = (fromStep: string) => ({ fromStep, toRef: "done", guardKind: "slot_filled", guardText: null, outcomeStatus: null, counterLimit: null, ordinal: 0 });
+
+  it("repairs with a slot-filled rule that waits for the fields its step collects, though the draft named none", async () => {
+    const repairedWithUnnamedRule = JSON.stringify({ draft: draftOf("Ask for {{slot.date}}.", { transitions: [slotFilledTo("ask")] }) });
+    const { service, write } = world([invalid, repairedWithUnnamedRule]);
+
+    const result = await service.draft(workspaceId, agentId, "Change bookings.");
+
+    expect(result.routineOrigin).toBe("repaired");
+    expect(write).not.toHaveBeenCalled();
+    const routine = result.items.find((item) => item.kind === "routine");
+    expect(routine).toMatchObject({
+      routine: { transitions: [{ fromStep: "ask", toRef: "done", guardKind: "slot_filled", guardText: "{{slot.date}}" }] },
+      validation: { ok: true, diagnostics: [] },
+    });
+  });
+
+  it("falls back when the repair's slot-filled rule leaves a step that collects nothing to wait for", async () => {
+    const repairedWithDeadRule = JSON.stringify({ draft: draftOf("Ask for {{slot.date}}.", {
+      steps: [
+        { stableStepId: "ask", kind: "chat", instruction: "Ask for {{slot.date}}.", toolRef: null, actionType: null, ordinal: 0, metadata: {} },
+        { stableStepId: "confirm", kind: "chat", instruction: "Confirm the change.", toolRef: null, actionType: null, ordinal: 1, metadata: {} },
+      ],
+      transitions: [
+        { fromStep: "ask", toRef: "confirm", guardKind: "default", guardText: null, outcomeStatus: null, counterLimit: null, ordinal: 0 },
+        slotFilledTo("confirm"),
+      ],
+    }) });
+    const { service, write } = world([invalid, repairedWithDeadRule]);
+
+    const result = await service.draft(workspaceId, agentId, "Change bookings.");
+
+    expect(result.routineOrigin).toBe("fallback");
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     ["an undeclared slot reference", { askRequest: "Ask about {{slot.name}}." }],
     ["a reference that moves email collection into step one", { askRequest: "Ask for {{slot.contact_email}}." }],

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { collectSlotKeys, slotFilledGuardSlots, slotFilledGuardText } from "@radioso/routine-definition";
 import { z } from "zod";
 
 import type { AgentRepositoryPort } from "../../db/repositories/agentRepository.js";
@@ -213,6 +214,20 @@ const hintedSlotKeysUsedInDraft = (
   return variableHints.filter((key) => new RegExp(`(^|[^A-Za-z0-9_])@${key}\\b`, "u").test(text));
 };
 
+// Validation refuses a slot-filled rule whose guard names no field, and the model can leave the
+// fields out. The draft then names the ones its step waits for, read from where the steps collect
+// them. A rule whose step collects none stays as written, and validation reports it to the repair.
+const withSlotFilledGuardNamed = <TTransition extends RoutineDefinitionDraftInput["transitions"][number]>(
+  draft: Pick<RoutineDefinitionDraftInput, "slots" | "steps">,
+  transition: TTransition,
+): TTransition => {
+  if (transition.guardKind !== "slot_filled" || collectSlotKeys(transition.guardText ?? "").length > 0) {
+    return transition;
+  }
+  const waitsFor = slotFilledGuardSlots(draft, transition);
+  return waitsFor.length > 0 ? { ...transition, guardText: slotFilledGuardText(waitsFor) } : transition;
+};
+
 const normalizeDraftSlotReferences = (
   draft: RoutineDefinitionDraftInput,
   variableHints: string[] = [],
@@ -235,14 +250,15 @@ const normalizeDraftSlotReferences = (
   if (slotKeys.size === 0) {
     return draft;
   }
+  const steps = draft.steps.map((step) => ({
+    ...step,
+    instruction: normalizeSlotReferencesInText(step.instruction, slotKeys) ?? step.instruction,
+  }));
   return {
     ...draft,
     slots,
-    steps: draft.steps.map((step) => ({
-      ...step,
-      instruction: normalizeSlotReferencesInText(step.instruction, slotKeys) ?? step.instruction,
-    })),
-    transitions: draft.transitions.map((transition) => ({
+    steps,
+    transitions: draft.transitions.map((transition) => withSlotFilledGuardNamed({ slots, steps }, {
       ...transition,
       guardText: normalizeSlotReferencesInText(transition.guardText, slotKeys),
     })),

@@ -1,11 +1,6 @@
-import {
-  collectSlotKeys,
-  collectedSlotsByStep as collectedSlotsBySteps,
-} from "@radioso/routine-definition";
+import { collectedSlotsByStep as collectedSlotsBySteps } from "@radioso/routine-definition";
 
 import type { RoutineDefinition } from "./domain.js";
-
-export { collectSlotKeys };
 
 /**
  * Which chat step collects which slots. The rule itself is shared

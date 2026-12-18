@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { RoutineDefinition } from "./domain.js";
-import { collectContextVariableRefs, presentBindingOf, routineExposureToolNamePattern, routineValidationCodes, type RoutineValidationCode } from "@radioso/routine-definition";
+import { collectContextVariableRefs, collectSlotKeys, presentBindingOf, routineExposureToolNamePattern, routineValidationCodes, type RoutineValidationCode } from "@radioso/routine-definition";
 import type { SkillAuthoringDescriptor, SkillAuthoringInput } from "../skills/public.js";
 import type { AvailableContextVariable, ContextVariableValueType } from "../context-variables/public.js";
 import { consentDiagnostics, safeConsentValidationMessages } from "./consentValidation.js";
@@ -168,6 +168,13 @@ export interface RoutineValidationContext {
    * compiles.
    */
   agentDefaultLocale?: string;
+  /**
+   * Set by the compile path only. Everywhere else a `slot_filled` guard that names no slot is a
+   * diagnostic, so a draft is repaired and a release refused; a revision published before that
+   * rule may still hold one, and the compiler reads it as waiting for its step's slots
+   * (`slotFilledGuardSlots`), so that revision keeps compiling.
+   */
+  acceptUnnamedSlotFilledGuards?: boolean;
 }
 
 const slotReferencePattern = /\{\{\s*slot\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/gu;
@@ -644,6 +651,17 @@ export const validateRoutineDefinition = (
           message: `structured guard missing parameter: outcome guard from "${transition.fromStep}" must declare an outcome status.`,
         });
       }
+    }
+    if (
+      transition.guardKind === "slot_filled" &&
+      !context.acceptUnnamedSlotFilledGuards &&
+      collectSlotKeys(transition.guardText ?? "").length === 0
+    ) {
+      diagnostics.push({
+        code: "structured_guard_missing_parameter",
+        location: `transition:${transition.fromStep}->${transition.toRef}`,
+        message: `structured guard missing parameter: slot-filled guard from "${transition.fromStep}" must name the slots it waits for as {{slot.key}} references in its guard text.`,
+      });
     }
     if (transition.guardKind === "counter" && !transition.counterLimit && parsePositiveInteger(transition.guardText) === null) {
       diagnostics.push({

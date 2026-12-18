@@ -94,3 +94,40 @@ export const collectedSlotsByStep = (
   }
   return collectedByStep;
 };
+
+/**
+ * The slots a step waits for before it moves on: the ones it collects that are required, or every
+ * one it collects when none of them is, since an optional slot never holds a step (#1371). Empty
+ * for a step that collects nothing.
+ */
+export const slotsHoldingStep = (
+  collected: readonly string[],
+  slots: ReadonlyArray<{ readonly key: string; readonly required: boolean }>,
+): string[] => {
+  const required = new Set(slots.filter((slot) => slot.required).map((slot) => slot.key));
+  const holding = collected.filter((key) => required.has(key));
+  return holding.length > 0 ? holding : [...collected];
+};
+
+/**
+ * The slots a `slot_filled` transition waits for: the `{{slot.<key>}}` references in its guard
+ * text. A guard that names none waits for the slots its step holds for ({@link slotsHoldingStep}),
+ * read from where the routine's steps collect them, never from the guard's words. Validation
+ * refuses a guard that names no slot; this reading keeps one stored before that rule running.
+ */
+export const slotFilledGuardSlots = (
+  definition: {
+    readonly slots: ReadonlyArray<{ readonly key: string; readonly required: boolean }>;
+    readonly steps: readonly SlotCollectionStep[];
+  },
+  transition: { readonly fromStep: string; readonly guardText?: string | null },
+): string[] => {
+  const named = collectSlotKeys(transition.guardText ?? "");
+  return named.length > 0
+    ? named
+    : slotsHoldingStep(collectedSlotsByStep(definition.steps).get(transition.fromStep) ?? [], definition.slots);
+};
+
+/** The guard text of a `slot_filled` transition that waits for `slotKeys`. */
+export const slotFilledGuardText = (slotKeys: readonly string[]): string =>
+  slotKeys.map((key) => `{{slot.${key}}}`).join(" ");

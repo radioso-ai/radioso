@@ -97,7 +97,7 @@ transitions:
   - "outcome" only for an outcome status from a permitted tool action.
   - "counter" for a bounded retry/loop with a positive counterLimit.
   - "slot_filled" only when the procedure structurally depends on declared variables being filled.
-- guardText is the semantic condition for "llm" or null for default; do not encode language-specific keyword lists.
+- guardText is the semantic condition for "llm". For "slot_filled" it is the {{slot.key}} reference of every declared variable the branch waits for, such as "{{slot.email}} {{slot.order_number}}". Otherwise it is null. Do not encode language-specific keyword lists.
 - outcomeStatus is set only for "outcome"; otherwise null.
 - counterLimit is set only for "counter"; otherwise null.
 - ordinal is zero-based precedence order.

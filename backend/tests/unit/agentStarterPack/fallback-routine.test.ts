@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
+import type { ConversationModelGateway, TurnContext } from "@radioso/conversation-contract";
+import { DefaultRoutineRunner } from "@radioso/conversation-engine";
+import { RoutineNextStepSelector } from "@radioso/conversation-defaults";
+
 import {
   FALLBACK_ROUTINE_TEXT_FIELDS,
   ModelFallbackRoutineTextWriter,
@@ -8,7 +12,7 @@ import {
   tryBuildFallbackRoutine,
   type FallbackRoutineText,
 } from "../../../src/modules/agentStarterPack/fallbackRoutine.js";
-import { routineDefinitionDraftInputSchema, validateRoutineDefinition } from "../../../src/modules/routines/public.js";
+import { compileRoutineDefinition, routineDefinitionDraftInputSchema, validateRoutineDefinition } from "../../../src/modules/routines/public.js";
 
 const asDefinition = (draft: ReturnType<typeof buildFallbackRoutine>) => ({
   ...routineDefinitionDraftInputSchema.parse(draft),
@@ -95,6 +99,31 @@ describe("buildFallbackRoutine", () => {
     expect(validateRoutineDefinition(asDefinition(built!.draft))).toEqual({ ok: true, diagnostics: [] });
     expect(built!.draft.steps).toHaveLength(2);
     expect(built!.draft.slots.map((slot) => slot.key)).toEqual(["contact_email", "request"]);
+  });
+
+  // Every exit it has passes once the visitor gave what it asks, so the run reaches its hand-off.
+  it("hands off with its notice once the visitor gave the request and an email address", async () => {
+    const compiled = compileRoutineDefinition(asDefinition(buildFallbackRoutine({ name: "take-a-message", text: textIn("en") })));
+    const variables = { request: "Please call me about a group booking.", contact_email: "ada@guests.example" };
+    const selectorModel: ConversationModelGateway = {
+      complete: vi.fn(async () => ({ text: JSON.stringify({ claimsAuthority: false, condition: 1, offTopic: false, variables }) })),
+    };
+    const runner = new DefaultRoutineRunner([compiled], new RoutineNextStepSelector(selectorModel), {
+      render: vi.fn(async ({ step }) => ({ answer: `[${step.id}]`, metadata: {} })),
+    });
+    const turn: TurnContext = {
+      agent: { id: "agent-1", name: "Front desk" },
+      sessionId: "s1",
+      inputEvent: { id: "message-1", kind: "message", content: "A group booking, please. ada@guests.example" },
+      history: [],
+      stagedContext: [],
+      steering: [],
+    };
+
+    const result = await runner.resume({ turn, state: { sessionId: "s1", routineId: compiled.id, path: ["ask_request"], variables: {}, status: "active" } });
+
+    expect(result.nextState).toBeNull();
+    expect(result.terminal).toMatchObject({ kind: "handoff", stepId: "hand_off", collected: variables, operatorNotice: { replyToSlot: "contact_email" } });
   });
 });
 

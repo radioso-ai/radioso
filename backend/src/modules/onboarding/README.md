@@ -37,8 +37,12 @@ documented in `docs-portal/content/api/workspace-setup.mdx`.
   discovery, `registerSource` and `enqueue`, `DocumentIntake` for pasted text,
   `DraftAnswerProbe` over Test Chat's keyed turns (`createKeyedTestTurns`) and
   the stored reply it reads back, and
-  `OnboardingModelCalls` and `LanguageDetector` on the rewrite tier.
-  `app/composition/onboarding.ts` adapts each of them.
+  `OnboardingModelCalls` on the rewrite tier.
+  `app/composition/onboarding.ts` adapts each of them. The `LanguageDetector`
+  is the module's own (`languageDetection.ts`): `prompts/onboarding/detect-language.md`
+  answers a BCP 47 tag through its schema, kept only when `Intl.getCanonicalLocales`
+  reads it as one. The job description passes over a stored language that is no
+  tag, to the agent's locale and then the operator's language.
 - **The job description signs through two ports** (`contracts/jobDescription.ts`).
   `JobDescriptionAgentFacts` reads the agent's name, locale, publication and the
   token's agent members. `JobDescriptionUnitOfWork` makes every write of a signing in

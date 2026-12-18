@@ -144,7 +144,7 @@ describeIntegration("signing the job description against Postgres", () => {
     return { service, queue, agentWrites, localeChanges };
   };
 
-  const seed = async (options: { defaultAgent?: boolean } = {}) => {
+  const seed = async (options: { defaultAgent?: boolean; agentLanguage?: string } = {}) => {
     const account = await new AccountRepository(database.kysely).create({ name: "Stillwater", email: `onboarding-sign-${randomUUID()}@example.com`, passwordHash: "hash" });
     const workspace = await new WorkspaceRepository(database.kysely).create(account.id, "Stillwater workspace");
     const agents = new AgentRepository(database.kysely);
@@ -153,7 +153,7 @@ describeIntegration("signing the job description against Postgres", () => {
     await agents.setDefault(workspace.id, other.id);
     const briefs = new OnboardingBriefRepository(database.kysely);
     const { brief } = await briefs.findOrCreate({ workspaceId: workspace.id, agentId: agent.id, operatorUserId: randomUUID(), operatorLanguage: "en" });
-    await briefs.setAgentLanguage({ briefId: brief.id, tag: "en" });
+    await briefs.setAgentLanguage({ briefId: brief.id, tag: options.agentLanguage ?? "en" });
     for (const [key, value, origin, status] of BRIEF_SLOTS) {
       await briefs.writeSlot({ briefId: brief.id, key, value, origin, status, sourceRef: null });
     }
@@ -231,6 +231,18 @@ describeIntegration("signing the job description against Postgres", () => {
     expect(result).not.toHaveProperty("followUp");
     expect(queue.wake).toHaveBeenCalled();
     expect(await service.draft(seeded)).toEqual({ state: "signed" });
+  });
+
+  it("signs a brief whose stored language is a language's name, with the greeting and a locale tag from the operator's language", async () => {
+    // What an earlier detector stored: the language's name, not its tag.
+    const seeded = await seed({ agentLanguage: "English" });
+    const { service } = build();
+
+    const { draft, result } = await sign(service, seeded, []);
+
+    expect(draft.payload.items.map((entry) => entry.itemKey)).toContain("greeting");
+    expect(result).toMatchObject({ outcome: "applied" });
+    expect(await stateOf(seeded)).toMatchObject({ locale: "en", greeting: { exactContent: { variants: [{ locale: "en" }] } } });
   });
 
   it("reports the signing applied and writes nothing twice when the same proposal is applied again, and stale for another", async () => {

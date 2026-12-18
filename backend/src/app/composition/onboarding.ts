@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-
 import { OnboardingBriefRepository } from "../../db/repositories/onboardingBriefRepository.js";
 import { OnboardingMaterialRepository } from "../../db/repositories/onboardingMaterialRepository.js";
 import type { StarterPackDraftService } from "../../modules/agentStarterPack/public.js";
@@ -12,6 +10,7 @@ import {
   createFirstReadJobHandler,
   createIdentityOptionsJobHandler,
   createJobDescriptionOffer,
+  createLanguageDetector,
   createNotesIngestJobHandler,
   createRankPagesJobHandler,
   createStartCrawlJobHandler,
@@ -19,7 +18,6 @@ import {
   type DraftAnswer,
   type DraftAnswerProbe,
   type KeyPageReader,
-  type LanguageDetector,
   type JobDescriptionProposals,
   type OnboardingBundle,
   type OnboardingMessages,
@@ -38,7 +36,6 @@ import { AppError } from "../../shared/domain/errors.js";
 import { USAGE_LIMIT_EXCEEDED_CODE } from "../../shared/domain/usageLimitPolicy.js";
 import type { createRewriteTierStructuredInferenceFactory } from "../../shared/infra/llm/contextualGateways.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
-import type { ResponseLanguageDetector } from "../../shared/services/responseLanguageDetector.js";
 
 /** The one ingestion call onboarding makes: pasted text, stored as a document. */
 interface OnboardingDocumentIngestion {
@@ -139,19 +136,6 @@ const modelCalls = (factory: ReturnType<typeof createRewriteTierStructuredInfere
   },
 });
 
-const languageDetector = (detector: ResponseLanguageDetector): LanguageDetector => ({
-  detect: async ({ workspaceId, text, signal }) => {
-    const detection = await detector.detect({
-      query: text,
-      history: [],
-      workspaceContext: { workspaceId },
-      usageContext: { workspaceId, requestId: randomUUID(), surface: ONBOARDING_SURFACE, operation: "onboarding_language", attemptKey: `onboarding.language:${randomUUID()}` },
-      signal,
-    });
-    return detection.responseLanguage ?? null;
-  },
-});
-
 /** A BCP 47 tag as the language label the starter pack's prompts take ("de" becomes "German"); undefined when it names no language. */
 const languageLabel = (tag: string): string | undefined => {
   try {
@@ -192,7 +176,6 @@ export interface OnboardingCompositionInput extends OnboardingObservability {
   readonly crawlingEnabled: boolean;
   readonly executions: Parameters<typeof createKeyedTestTurns>[0];
   readonly inference: ReturnType<typeof createRewriteTierStructuredInferenceFactory>;
-  readonly languageDetector: ResponseLanguageDetector;
   readonly setupOutcomes: SetupOutcomesReader;
   readonly starterPackDraftService: Pick<StarterPackDraftService, "draft">;
   /** The brief's Ray thread; without it a brief opens none and its jobs post nothing. */
@@ -218,7 +201,7 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
   const websites = websiteSources({ ...input, accountOf });
   const discovery = siteUrlDiscovery(input.discovery);
   const models = modelCalls(input.inference);
-  const languages = languageDetector(input.languageDetector);
+  const languages = createLanguageDetector(models);
   const answers = draftAnswerProbe(input.executions, accountOf);
   const documents = documentIntake(input.documents, accountOf);
   const service = new OnboardingService({

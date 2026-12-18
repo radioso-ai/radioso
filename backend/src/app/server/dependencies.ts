@@ -749,7 +749,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     auditService: infrastructure.auditService,
     fetchImpl: fetchPublicUrl,
   });
-  const onboarding = buildOnboardingServices({ infrastructure, repositories, documents, queue: backgroundJobs.queue, crawlerProvider, crawlerLimits: websiteCrawlerLimits, crawlingEnabled: env.WEBSITE_CRAWLER_ENABLED, executions: testExecutionService, starterPack, routineAuthoring, agentService, resolver: llmCapabilityResolver, llmRegistry, logger });
+  const onboarding = buildOnboardingServices({ infrastructure, repositories, documents, queue: backgroundJobs.queue, crawlerProvider, crawlerLimits: websiteCrawlerLimits, crawlingEnabled: env.WEBSITE_CRAWLER_ENABLED, executions: testExecutionService, starterPack, routineAuthoring, agentService, resolver: llmCapabilityResolver, logger });
   const retrievalAuthoring = new AgentRetrievalAuthoringService({
     agentSkills: agentSkillsService,
     defaults: retrievalDefaultsProvider,

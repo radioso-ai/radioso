@@ -24,6 +24,22 @@ export const localeTagOf = (value: unknown): string | undefined => {
   return isLocaleTag(tag) ? tag : undefined;
 };
 
+/**
+ * A value read from outside (a model's output, a stored field) as a BCP 47 tag in its canonical
+ * form ("en-us" becomes "en-US"), of the shape Radioso stores; undefined for anything else, a
+ * language's name included.
+ */
+export const canonicalLocaleTagOf = (value: unknown): string | undefined => {
+  const tag = typeof value === "string" ? value.trim() : "";
+  if (tag.length === 0) return undefined;
+  try {
+    const [canonical] = Intl.getCanonicalLocales(tag);
+    return canonical && isLocaleTag(canonical) ? canonical : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 let languageTagsByEnglishName: ReadonlyMap<string, string> | undefined;
 
 /**

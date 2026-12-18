@@ -10,9 +10,7 @@ import { createOnboardingBundleProposalAdapter } from "../../../modules/operator
 import { assertPublicWebsiteUrl, createRadiosoSiteUrlDiscovery } from "../../../modules/websiteCrawler/public.js";
 import { createRewriteTierStructuredInferenceFactory } from "../../../shared/infra/llm/contextualGateways.js";
 import type { LlmCapabilityResolver } from "../../../shared/infra/llm/capabilityResolver.js";
-import type { LlmProviderRegistry } from "../../../shared/infra/llm/providerRegistry.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
-import { LlmResponseLanguageDetector } from "../../../shared/services/responseLanguageDetector.js";
 import type { buildInfrastructure, buildRepositories } from "./infra.js";
 
 /**
@@ -35,7 +33,6 @@ export const buildOnboardingServices = (input: {
   routineAuthoring: { authoringServicesOn: JobDescriptionCompositionInput["authoringServicesOn"] };
   agentService: JobDescriptionCompositionInput["agentWrites"];
   resolver: LlmCapabilityResolver;
-  llmRegistry: Pick<LlmProviderRegistry, "createRewriteInferencePipeline">;
   logger: AppLogger;
 }) => {
   const { infrastructure, repositories } = input;
@@ -67,7 +64,6 @@ export const buildOnboardingServices = (input: {
     executions: input.executions,
     starterPackDraftService: input.starterPack.starterPackDraftService,
     inference: createRewriteTierStructuredInferenceFactory({ resolver: input.resolver }, infrastructure.usageEventRecorder),
-    languageDetector: new LlmResponseLanguageDetector(input.llmRegistry.createRewriteInferencePipeline(infrastructure.usageEventRecorder)),
     setupOutcomes: buildSetupOutcomesReader({
       database: infrastructure.database,
       agentRepository: repositories.agentRepository,

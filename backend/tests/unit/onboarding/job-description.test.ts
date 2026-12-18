@@ -156,6 +156,22 @@ describe("the job description's items", () => {
     expect(plan.writes.slotWrites.map((entry) => entry.key)).not.toContain("never_list");
   });
 
+  it("reads a stored language that is no locale tag past, to the operator's, so the greeting stays and signing writes a tag", () => {
+    const named: BriefSlotRecord[] = [...signedSlots(), { key: "agent_language", value: { tag: "English" }, origin: "source", status: "proposed", sourceRef: null, updatedAt: new Date() }];
+    const draft = readJobDescription({ brief: { ...brief, agentLanguage: "English", operatorLanguage: "de-at" }, slots: named, agent });
+    if (draft.state !== "ready") throw new Error(draft.state);
+
+    expect(draft.content.language).toBe("de-AT");
+    expect(draft.payload.items.map((entry) => entry.itemKey)).toContain("greeting");
+    const plan = planSigning(draft.content, []);
+    if (plan.outcome !== "planned") throw new Error(plan.reason);
+    expect(plan.writes.assistantDefaultLocale).toBe("de-AT");
+    // Nothing on the brief names a language, so the greeting still has one to be checked in.
+    const unknown = readJobDescription({ brief: { ...brief, agentLanguage: null, operatorLanguage: null }, slots: signedSlots(), agent });
+    if (unknown.state !== "ready") throw new Error(unknown.state);
+    expect(unknown.payload.items.map((entry) => entry.itemKey)).toContain("greeting");
+  });
+
   it("answers signed once the brief is signed", () => {
     expect(readJobDescription({ brief: { ...brief, signedAt: new Date() }, slots: signedSlots(), agent })).toEqual({ state: "signed" });
   });

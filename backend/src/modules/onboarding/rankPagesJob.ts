@@ -89,7 +89,7 @@ const rank = async (
   };
   if (candidates.length === 0) return record({ urls: [], outcome: "no_candidates" });
 
-  const questionLanguage = await deps.languages.detect({ workspaceId: brief.workspaceId, text: question.text, signal }).catch(() => null);
+  const questionLanguage = await deps.languages.detect({ workspaceId: brief.workspaceId, agentId: brief.agentId, text: question.text, signal }).catch(() => null);
   const prompt = renderPromptTemplate(RANK_PAGES_PROMPT_PATH, {
     question: serializeForPrompt(question.text),
     question_language: questionLanguage ?? "unknown",

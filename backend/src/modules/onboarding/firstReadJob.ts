@@ -176,7 +176,7 @@ const firstRead = async (deps: FirstReadJobDependencies, payload: { workspaceId:
   if (excerpts.length === 0) return skipped("not_ready");
 
   const sample = excerpts.map((excerpt) => excerpt.text).join("\n").slice(0, LANGUAGE_SAMPLE_LENGTH);
-  const detected = await deps.languages.detect({ workspaceId: brief.workspaceId, text: sample, signal }).catch(() => null);
+  const detected = await deps.languages.detect({ workspaceId: brief.workspaceId, agentId: brief.agentId, text: sample, signal }).catch(() => null);
   if (detected) {
     await deps.briefs.setAgentLanguage({ briefId: brief.id, tag: detected });
     await deps.briefs.writeSlot({ briefId: brief.id, key: "agent_language", value: { tag: detected }, origin: "source", status: "proposed", sourceRef: null, replaceOnlyOrigins: ["source"] });

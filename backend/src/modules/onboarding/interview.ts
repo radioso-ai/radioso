@@ -139,13 +139,17 @@ export class OnboardingInterview {
     };
   }
 
-  /** A site, pasted text or "I'll tell you myself", given in the thread. */
-  async addSource(scope: OnboardingThreadScope, source: Exclude<AddSourceInput, { kind: "file" }>): Promise<{ sourceId: string; kind: BriefSourceKind; state: SourceReadingState }> {
+  /**
+   * A site, pasted text or "I'll tell you myself", given in the thread. One the brief already holds
+   * (the same site, the same words) comes back as it is, `alreadyOnBrief`, and adds nothing.
+   */
+  async addSource(scope: OnboardingThreadScope, source: Exclude<AddSourceInput, { kind: "file" }>): Promise<{ sourceId: string; kind: BriefSourceKind; state: SourceReadingState; alreadyOnBrief: boolean }> {
     const brief = await this.requireThreadBrief(scope);
+    const held = new Set((await this.deps.briefs.listSources(brief.id)).map((row) => row.id));
     const { sourceIds, brief: view } = await this.deps.service.addSource({ workspaceId: brief.workspaceId, briefId: brief.id, source });
     const added = view.sources.find((item) => item.id === sourceIds[0]);
     if (!added) throw new Error("The brief does not list the source it just added");
-    return { sourceId: added.id, kind: added.kind, state: added.state };
+    return { sourceId: added.id, kind: added.kind, state: added.state, alreadyOnBrief: held.has(added.id) };
   }
 
   /** An answer the operator typed, or their verdict on the first answer, recorded before Ray replies, with the cards that may follow it. */

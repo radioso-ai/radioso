@@ -79,6 +79,19 @@ export class OnboardingMaterialRepository implements SourceProgress, DocumentExc
     });
   }
 
+  /** A key is the document's external id, which `DocumentIntake` stores pasted text under. */
+  async documentKeys({ workspaceId, documentIds }: { workspaceId: string; documentIds: readonly string[] }): Promise<Map<string, string>> {
+    if (documentIds.length === 0) return new Map();
+    const rows = await this.db
+      .selectFrom("documents")
+      .select(["id", "external_document_id"])
+      .where("workspace_id", "=", workspaceId)
+      .where("id", "in", [...documentIds])
+      .where("external_document_id", "is not", null)
+      .execute();
+    return new Map(rows.flatMap((row) => (row.external_document_id ? [[row.id, row.external_document_id] as const] : [])));
+  }
+
   async website({ workspaceId, documentSourceId, crawlJobId, rankedUrls }: Parameters<SourceProgress["website"]>[0]): Promise<WebsiteProgress> {
     const source = await this.db
       .selectFrom("document_sources")

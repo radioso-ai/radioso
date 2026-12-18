@@ -60,7 +60,7 @@ const addSourceInput = z.object({
   text: z.string().trim().min(1).max(PASTED_TEXT_MAX_CHARS).optional().describe("The pasted text, for kind text."),
   title: z.string().trim().min(1).max(200).optional().describe("A title for pasted text, when the operator named one."),
 }).strict();
-const addSourceOutput = z.union([z.object({ sourceId: z.string(), kind: z.string(), state: z.string() }).strict(), copilotToolRefusalSchema]);
+const addSourceOutput = z.union([z.object({ sourceId: z.string(), kind: z.string(), state: z.string(), alreadyOnBrief: z.boolean() }).strict(), copilotToolRefusalSchema]);
 
 const recordAnswerInput = z.object({
   slot: z.enum(rayAnswerSlots).describe("The brief's question this message answers."),
@@ -79,8 +79,9 @@ const showCardOutput = z.union([z.object({ cardId: z.string(), cardType: z.strin
 
 const ADD_SOURCE_DESCRIPTION = "Put material the operator gives in this onboarding thread on the brief: a website address (kind url), "
   + "text they paste (kind text, with a title when they name one), or their choice to describe the business themselves (kind tell_myself). "
-  + "The assistant reads it in the background; a site is crawled once, and giving the same site again reuses it. "
-  + "Returns the source and where its reading stands. Files arrive through the sources card, which show_onboarding_card shows. "
+  + "The assistant reads it in the background; a site is crawled once. "
+  + "Returns the source and where its reading stands; alreadyOnBrief: the brief held this site or these words already, and nothing was added. "
+  + "Files arrive through the sources card, which show_onboarding_card shows. "
   + "A source the brief declines returns refused, with a code and the reason.";
 
 const RECORD_ANSWER_DESCRIPTION = "Record the answer the operator gave to the brief's open question before you reply; it records what they said, never a question you ask next. "

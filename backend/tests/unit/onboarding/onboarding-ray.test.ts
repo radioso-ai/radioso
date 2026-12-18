@@ -350,7 +350,18 @@ describe("what Ray records in the thread", () => {
   it("adds a site given in the thread and reports where its reading stands", async () => {
     const w = world();
     await w.start();
-    expect(await w.interview.addSource(w.scope(), { kind: "website", url: "https://stillwater.example" })).toEqual({ sourceId: expect.any(String), kind: "website", state: "waiting_to_start" });
+    expect(await w.interview.addSource(w.scope(), { kind: "website", url: "https://stillwater.example" })).toEqual({ sourceId: expect.any(String), kind: "website", state: "waiting_to_start", alreadyOnBrief: false });
+  });
+
+  it("returns a source the brief already holds as it is, and says it was there already", async () => {
+    const w = world();
+    const brief = await w.start();
+    const first = await w.interview.addSource(w.scope(), { kind: "website", url: "https://stillwater.example" });
+
+    const again = await w.interview.addSource(w.scope(), { kind: "website", url: "https://stillwater.example/" });
+
+    expect(again).toEqual({ ...first, alreadyOnBrief: true });
+    expect(await w.briefs.listSources(brief.id)).toHaveLength(1);
   });
 });
 

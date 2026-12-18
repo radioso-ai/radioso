@@ -71,7 +71,11 @@ documented in `docs-portal/content/api/workspace-setup.mdx`.
   A new site is refused with `usage_limit_exceeded` when the plan has no document
   left beyond the ten it holds back for uploads, and with
   `website_crawling_disabled` when `WEBSITE_CRAWLER_ENABLED` is off. Giving a site
-  again whose crawl start gave up starts it again.
+  again whose crawl start gave up starts it again. Pasted text is stored under a key
+  of the brief and its words (`documentKeys` reads it back), so the same words given
+  again, however they are spaced, return the source the brief holds and leave its
+  document as it is; a file already on the brief is kept once the same way. Ray's
+  `add_brief_source` reads `alreadyOnBrief` then.
 - `recordAnswer` records `first_question`, `procedure` or `notes`, or skips one.
   An answer longer than its slot stores (2,000 characters, 1,000 a note) or a 51st
   note is refused with a 400.

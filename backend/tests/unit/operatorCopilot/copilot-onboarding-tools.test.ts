@@ -47,7 +47,7 @@ const invocation = (copilotConversationId: string | null = THREAD): CopilotToolI
 type CopilotOnboardingPort = CopilotModeContribution["tools"]["onboarding"];
 
 const recordingPort = () => ({
-  addSource: vi.fn<CopilotOnboardingPort["addSource"]>(async () => ({ sourceId: SESSION, kind: "website", state: "reading" })),
+  addSource: vi.fn<CopilotOnboardingPort["addSource"]>(async () => ({ sourceId: SESSION, kind: "website", state: "reading", alreadyOnBrief: false })),
   recordAnswer: vi.fn<CopilotOnboardingPort["recordAnswer"]>(async (_thread, answer) => ({ slot: answer.slot, status: "settled", origin: "operator", nextCards: [{ card: "question", slot: "procedure" }] })),
   cardFor: vi.fn<CopilotOnboardingPort["cardFor"]>(async () => ({ cardType: "question", cardRef: { briefId: SESSION, slot: "first_question" } })),
 });
@@ -209,7 +209,13 @@ const composed = (runtimeReply = "Your assistant is reading your site.") => {
   const outcomes = outcomesReader(snapshot);
   const websites = { crawlingEnabled: true, register: vi.fn(async ({ url }: { url: string }) => ({ documentSourceId: SESSION, url })) };
   const threadMessages = createOnboardingThreadMessages(repository);
-  const service = new OnboardingService({ briefs, progress, websites, documents: { createText: async () => ({ documentId: SESSION }) }, jobs, outcomes, messages: threadMessages.messages });
+  // Pasted text becomes one document, held under the key it was stored with.
+  const createText = async ({ title, key }: { title: string; key?: string }) => {
+    progress.documentsById.set(SESSION, { documentId: SESSION, title, status: "processing", failure: null });
+    if (key) progress.keysById.set(SESSION, key);
+    return { documentId: SESSION };
+  };
+  const service = new OnboardingService({ briefs, progress, websites, documents: { createText }, jobs, outcomes, messages: threadMessages.messages });
   const answers = { readAnswer: vi.fn(async (): Promise<string | null> => "Yes: twelve spaces behind the barn.") };
   const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers, websites });
   const copilot = buildOnboardingCopilot({ interview, threads: repository, queue: jobs, messages: threadMessages });
@@ -315,6 +321,21 @@ describe("the onboarding thread as composition wires it", () => {
     expect(events.filter((event) => event.event === "card")).toHaveLength(1);
     expect(events.filter((event) => event.event === "activity").map((event) => (event.data as { stage: string }).stage)).toEqual(["started", "completed", "started", "failed"]);
     expect(events).toContainEqual({ event: "outcome", data: { status: "completed" } });
+  });
+
+  it("tells Ray that text it gives again is already on the brief, and keeps one source", async () => {
+    const world = composed();
+    const brief = await world.start();
+    const tool = createOnboardingCopilotTools(world.copilot.tools).find((descriptor) => descriptor.name === "add_brief_source")!;
+    const add = () => tool.createTool(invocation(brief.copilotConversationId!)).invoke(tool.inputSchema.parse({ kind: "text", text: "Breakfast runs from seven to ten." }), { signal: new AbortController().signal } as never);
+
+    const first = await add();
+    const again = await add();
+
+    expect(first).toMatchObject({ kind: "text", alreadyOnBrief: false });
+    expect(again).toEqual({ ...(first as object), alreadyOnBrief: true });
+    expect(tool.outputSchema.safeParse(again).success).toBe(true);
+    expect(await world.briefs.listSources(brief.id)).toHaveLength(1);
   });
 
   it("shows the sources card again once the opening one is answered, so files can follow a site", async () => {

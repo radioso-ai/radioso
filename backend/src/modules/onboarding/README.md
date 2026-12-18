@@ -395,7 +395,9 @@ reads a visitor's words.
   production notice (`notice_sent`, `mail_not_sent` for the `log` driver's
   `not_dispatched`, `notice_refused`).
 - `onboarding.state` is `eligible` (no brief, not dismissed, nothing published,
-  nothing counted), `open`, `done` or `ineligible`.
+  nothing counted), `open` (a brief in progress), `done` or `ineligible`. A dismissal
+  (`workspace_setup_state.dismissed_at`) holds with a brief in progress, so the operator
+  can always leave; a completed brief stays `done`.
 
 ## Observability
 

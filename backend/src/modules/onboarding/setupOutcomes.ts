@@ -71,10 +71,11 @@ export const deriveSetupOutcomes = (facts: SetupOutcomeFacts, hasHandOffDestinat
 /**
  * A workspace is `eligible` when it has no brief, has not dismissed setup, has no published agent
  * and has no conversation the first-conversation rule counts. A brief makes it `open` until the
- * operator has confirmed the first conversation.
+ * operator has confirmed the first conversation, or `ineligible` once the operator dismissed setup:
+ * a dismissal holds with a brief in progress, so the operator can always leave.
  */
 const deriveOnboardingState = (facts: SetupOutcomeFacts, dismissed: boolean): OnboardingState => {
-  if (facts.brief !== null) return facts.brief.setupCompleted ? "done" : "open";
+  if (facts.brief !== null) return facts.brief.setupCompleted ? "done" : dismissed ? "ineligible" : "open";
   return !dismissed && !facts.workspaceHasPublishedAgent && !facts.hasFirstConversation ? "eligible" : "ineligible";
 };
 

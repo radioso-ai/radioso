@@ -7,7 +7,7 @@ import {
 } from "./index.js";
 import type { ActiveTraceCorrelation } from "./index.js";
 
-export type TraceAttributes = Record<string, unknown>;
+type TraceAttributes = Record<string, unknown>;
 
 export const traceOperation = async <T>(input: {
   name: string;

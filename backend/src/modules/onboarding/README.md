@@ -35,7 +35,8 @@ documented in `docs-portal/content/api/workspace-setup.mdx`.
   (`onboardingMaterialRepository.ts`), `KeyPageReader` over the wizard's
   `readKeyPages`, `SiteUrlDiscovery` and `WebsiteSources` over the crawler's
   discovery, `registerSource` and `enqueue`, `DocumentIntake` for pasted text,
-  `DraftAnswerProbe` over Test Chat's keyed turns (`createKeyedTestTurns`), and
+  `DraftAnswerProbe` over Test Chat's keyed turns (`createKeyedTestTurns`),
+  `DraftAnswerReader` over the same turn's stored reply, and
   `OnboardingModelCalls` and `LanguageDetector` on the rewrite tier.
   `app/composition/onboarding.ts` adapts each of them.
 - **The job description signs through two ports** (`contracts/jobDescription.ts`).
@@ -43,16 +44,24 @@ documented in `docs-portal/content/api/workspace-setup.mdx`.
   token's agent members. `JobDescriptionUnitOfWork` makes every write of a signing in
   one transaction. `app/composition/onboardingBundleApply.ts` implements both, over
   the agent repository, the starter pack and `OnboardingBriefRepository.sign`.
+- **Ray's thread is a port too.** `OnboardingMessages` (`contracts/briefs.ts`) opens
+  a Ray conversation for the brief and posts a line about a brief event into it;
+  `app/composition/onboardingCopilot.ts` implements it over Ray's conversations and
+  proactive messages, and implements Ray's mode, context, tool and card ports over
+  `OnboardingInterview`.
 - **It imports only `shared/` and its own contracts.** Ray renders the outcomes
   through `deriveSetupGuidance`; the onboarding routes reach the brief through
-  `OnboardingService`.
+  `OnboardingService`, and Ray reaches it through `OnboardingInterview`.
 
 ## The brief
 
 `briefService.ts` is the service the onboarding routes call:
 
 - `startBrief` opens the agent's brief, bound to the teammate who starts it; one
-  brief per agent.
+  brief per agent. For that teammate it also opens the brief's Ray conversation,
+  binds it (`copilot_conversation_id`), and posts `onboarding.opened` there with the
+  sources card. A brief whose conversation was deleted gets a new one on its next
+  start.
 - `addSource` takes a public site, uploaded files, pasted text, or `tell_myself`.
   A site is registered as a document source at once through the crawler's
   `registerSource`, so its address lives on the source; a site the workspace
@@ -144,6 +153,11 @@ enums only. A job whose precondition is gone is skipped with a typed reason.
   records `failed`. The `tell_myself` source then reads `limited_by_plan` or
   `failed`.
 
+Once the first answer is on the brief, `onboarding.first_answer` posts
+`onboarding.first_answer_ready` with the `first_answer` card to the brief's Ray
+conversation, keyed by the question, so a retry that finds the answer stored posts it
+again and the post lands once.
+
 `domain/firstAnswerGate.ts` decides when the first answer runs: after the question,
 once each site has its ranked pages ready (or twenty pages, or a finished crawl)
 and every file given before the question is read. It closes with a reason when the
@@ -195,6 +209,34 @@ written. The agent's live-write side effects (`AgentService.completeExternalWrit
 and the starter pack's audit run after the commit. One that fails is logged and
 the result carries `followUp: "side_effects_incomplete"`.
 
+## The interview in Ray's thread
+
+`interview.ts` is the brief as its Ray conversation works it. A turn runs in the
+onboarding mode while an open brief is bound to that conversation and to the
+operator taking the turn; the mode carries every onboarding conversation of the
+workspace, which the onboarding turn cap counts across. Each turn reads
+`OnboardingRayContext`: the brief's outcomes, sources and their reading states,
+slot summaries (300 characters at most), the first-answer gate, the card the brief
+waits on (`openCard`) and the cards Ray may show next (`allowedCards`).
+
+`domain/interviewCards.ts` plans the interview as a pure function: material first,
+then the operator's own question, then the verdict on the first answer, then the
+procedure. Ray shows only question cards, and only the ones the plan allows; the
+sources and first-answer cards arrive with the event they report. Ray's tools record
+through the same service the routes call: `addSource` for a site, pasted text or
+`tell_myself`, and `recordAnswer` for `first_question`, `procedure`, `notes`, and
+`correction`, the operator's words on the first answer, which is kept as a note and
+marks the verdict `not_quite`. `voice_adjustment` is refused with `slot_not_open`:
+the brief holds no voice to adjust.
+
+A card's answer is the click on it: a site, files, text or `tellMyself` on the
+sources card, a guess by its place or a skip on a question card, a verdict and an
+optional correction on the first-answer card. Each card takes one answer:
+`claimCardAnswer` stores the answer's digest under the card in
+`onboarding_briefs.observed.cardAnswers` in one update, a repeat of the same answer
+reads `recorded`, a different one `already_answered`, and an answer that fails to
+apply gives the card back.
+
 ## What the outcomes mean
 
 - The setup agent is the agent of the workspace's open brief, else the default
@@ -220,21 +262,23 @@ Every job runs under the `onboarding.job` span and counts
 `radioso_onboarding_model_failures_total`, and the time from the first question to
 its answer is `radioso_onboarding_first_answer_seconds`. Telemetry events
 (`onboarding.brief_started`, `onboarding.source_added`, `onboarding.answer_recorded`,
-`onboarding.outcome_changed`, `onboarding.job_finished`, `onboarding.bundle_applied`) carry ids, counts and enums:
+`onboarding.outcome_changed`, `onboarding.job_finished`, `onboarding.bundle_applied`,
+`onboarding.card_answered`) carry ids, counts and enums:
 never page or document text, a prompt, a completion, an answer or a slot value.
 
 ## Public Surfaces
 
 - `public.ts`: the contract types, `SetupOutcomesService`, `deriveSetupOutcomes`,
-  `deriveSetupGuidance`, `OnboardingService`, `JobDescriptionService`, the seven job
-  handlers.
+  `deriveSetupGuidance`, `OnboardingService`, `JobDescriptionService`,
+  `OnboardingInterview` and the card answer schemas, the seven job handlers.
 - `contracts/`: the outcome, brief, reading and job description ports.
 - HTTP: `app/http/routes/onboardingRoutes.ts` (`/api/v1/onboarding/briefs`,
   session-only).
 
 ## Tests
 
-- `cd backend && pnpm exec vitest run tests/unit/onboarding` (outcomes, the gate, the service, the seven jobs, the job description)
+- `cd backend && pnpm exec vitest run tests/unit/onboarding` (outcomes, the gate, the service, the seven jobs, the job description, the interview in Ray's thread)
+- `cd backend && pnpm exec vitest run tests/unit/operatorCopilot/copilot-onboarding-tools.test.ts` (Ray's onboarding tools and cards as composition wires them)
 - `cd backend && pnpm exec vitest run tests/contract/onboarding-briefs.contract.test.ts` (the routes)
 - `cd backend && pnpm exec vitest run tests/unit/workspace-summary-setup-signals.test.ts tests/unit/operatorCopilot/copilot-setup-context.test.ts`
-- `cd backend && pnpm exec vitest run tests/integration/setup-outcomes.integration.test.ts tests/integration/onboarding-briefs.integration.test.ts tests/integration/onboarding-bundle-apply.integration.test.ts` (needs `INTEGRATION_DATABASE_URL`)
+- `cd backend && pnpm exec vitest run tests/integration/setup-outcomes.integration.test.ts tests/integration/onboarding-briefs.integration.test.ts tests/integration/onboarding-bundle-apply.integration.test.ts tests/integration/onboarding-thread.integration.test.ts` (needs `INTEGRATION_DATABASE_URL`)

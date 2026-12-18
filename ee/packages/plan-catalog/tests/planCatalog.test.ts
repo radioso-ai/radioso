@@ -46,7 +46,7 @@ describe("catalog invariants", () => {
     }
     expect(["exclusive", "inclusive"]).toContain(PLAN_CATALOG.taxBehavior);
     expect(Object.keys(PLAN_CATALOG.countsAs).sort()).toEqual(
-      ["conversation", "copilot", "other", "page_read", "pulse_report", "test_run"],
+      ["conversation", "copilot", "onboarding", "other", "page_read", "pulse_report", "test_run"],
     );
   });
 
@@ -136,6 +136,11 @@ describe("catalog invariants", () => {
 
   it("prices a Ray turn at half a conversation, the same as a test run (CFO-approved 2026-09-15)", () => {
     expect(PLAN_CATALOG.countsAs.copilot).toBe(0.5);
+  });
+
+  it("makes onboarding free on every plan, bounded by a cap on its Ray turns (owner decision 2026-12-17)", () => {
+    expect(PLAN_CATALOG.countsAs.onboarding).toBe(0);
+    expect(PLAN_CATALOG.onboardingTurnsPerWorkspace).toBe(80);
   });
 
   it("keeps the conversation grace share a small fraction of the plan limit (0 to 0.5)", () => {

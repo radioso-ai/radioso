@@ -11,13 +11,17 @@ import { TENTHS_PER_CONVERSATION } from "./conversationUsageLevel.js";
  * `surfaceWeight()` below never returns it. Admitting it here would push an
  * `other: 0` entry into every `byKind` usage summary — including the
  * `/accounts/:id/usage` and `/me` HTTP responses — for a kind no charge ever
- * produces.
+ * produces. `"onboarding"` is excluded for the same reason: it is free on every
+ * plan, so `usageWeight()` opens no reservation for it, and the catalog's
+ * onboarding turn cap bounds it instead.
  */
-export type UsageKind = Exclude<UsageCountKind, "other">;
+export type UsageKind = Exclude<UsageCountKind, "other" | "onboarding">;
+
+const UNMETERED_KINDS: ReadonlySet<UsageCountKind> = new Set(["other", "onboarding"]);
 
 export const USAGE_KINDS: readonly UsageKind[] = (
   Object.keys(PLAN_CATALOG.countsAs) as UsageCountKind[]
-).filter((kind): kind is UsageKind => kind !== "other");
+).filter((kind): kind is UsageKind => !UNMETERED_KINDS.has(kind));
 
 type SurfaceWeight = {
   kind: UsageKind;
@@ -46,6 +50,10 @@ export const usageWeight = (usage: AnswerUsageKind): SurfaceWeight | null => {
     // A turn of a call on Radioso's vendor account: the account's prepaid voice minutes pay for
     // the call (`recordVoiceTime`), so its answer spends no conversation units.
     case "voice_call_turn":
+      return null;
+    // A Ray turn in an onboarding thread, or the brief's first-answer test turn: free on every
+    // plan (`countsAs.onboarding` is 0), bounded by `onboardingTurnsPerWorkspace` rather than here.
+    case "onboarding":
       return null;
     case "copilot_turn":
       return { kind: "copilot", tenths: tenthsFor("copilot"), perConversationBlock: false };

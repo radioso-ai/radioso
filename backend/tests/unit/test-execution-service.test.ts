@@ -439,6 +439,26 @@ describe("TestExecutionService", () => {
     expect(commit).toHaveBeenCalledTimes(2);
   });
 
+  it("charges an onboarding turn and its retry as onboarding, never as a test run", async () => {
+    const reserveAnswer = vi.fn(async () => ({ commit: vi.fn(async () => undefined), release: vi.fn(async () => undefined) }));
+    let attempts = 0;
+    const runner = vi.fn(async (): Promise<TestExecutionRunnerResult> => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("provider unavailable");
+      return { answer: "answer", messageId: ids[6], continuation: null };
+    });
+    const { service } = setup(runner, { reserveAnswer });
+    const execution = await service.start({ idempotencyKey: "idem-test", workspaceId, agentId, accountId: "account-1", mode: "single", revisionIds: [ids[0]], testValues: [] });
+    const turn = { workspaceId, agentId, accountId: "account-1", executionId: execution.id, generation: 1, turnId: ids[6], answerUsage: "onboarding" as const };
+
+    await service.send({ ...turn, message: "first", attemptId: ids[7] });
+    await service.retry({ ...turn, sideId: execution.sides[0].id, attemptId: "70000000-0000-4000-8000-000000000001" });
+
+    expect(reserveAnswer).toHaveBeenCalledTimes(2);
+    expect(reserveAnswer).toHaveBeenNthCalledWith(1, { accountId: "account-1", workspaceId, surface: "test_execution", usage: "onboarding" });
+    expect(reserveAnswer).toHaveBeenNthCalledWith(2, { accountId: "account-1", workspaceId, surface: "test_execution", usage: "onboarding" });
+  });
+
   it("refuses a quota-exhausted side before dispatching its runner and preserves the quota error code", async () => {
     const runner = vi.fn(async (): Promise<TestExecutionRunnerResult> => ({ answer: "answer", messageId: ids[6], continuation: null }));
     const reserveAnswer = vi.fn(async () => { throw Object.assign(new Error("Usage limit exceeded"), { code: "usage_limit_exceeded", statusCode: 429 }); });

@@ -85,7 +85,8 @@ const documentIntake = (documents: OnboardingDocumentIngestion, accountOf: Accou
 /** The draft's answer through Test Chat, one keyed turn per question, skill effects suppressed. */
 const draftAnswerProbe = (turns: KeyedTestTurns, accountOf: AccountOf): DraftAnswerProbe => ({
   ask: async ({ workspaceId, agentId, question, idempotencyKey, signal }): Promise<DraftAnswer> => {
-    const turn = await turns.ask({ workspaceId, agentId, accountId: await accountOf(workspaceId), message: question, key: idempotencyKey, skillEffects: "suppressed", signal });
+    // The brief's first answer is part of onboarding, so it is charged as onboarding, not as a test run.
+    const turn = await turns.ask({ workspaceId, agentId, accountId: await accountOf(workspaceId), message: question, key: idempotencyKey, skillEffects: "suppressed", answerUsage: "onboarding", signal });
     if (turn.state === "in_progress") return { outcome: "in_progress" };
     if (turn.state === "failed") return turn.failureCode === USAGE_LIMIT_EXCEEDED_CODE ? { outcome: "usage_limit" } : { outcome: "failed", failureCode: turn.failureCode };
     return {

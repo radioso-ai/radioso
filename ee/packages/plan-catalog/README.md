@@ -1,7 +1,7 @@
 # @radioso/plan-catalog
 
 The single source of truth for Radioso Cloud plan numbers: prices, quotas, the free/default plan,
-the self-serve ceiling, usage-counting weights, the conversation grace share, the conversation
+the self-serve ceiling, usage-counting weights, the onboarding turn cap, the conversation grace share, the conversation
 top-up, the managed-service add-on, the model set managed plans run on (`managedModels`), and
 whether prices include VAT (`taxBehavior`). `src/plans.json` holds the data; `src/index.ts` exports
 typed access (`PLAN_CATALOG`, `findPlan`, `formatPrice`) and no runtime validation library, so a

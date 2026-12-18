@@ -48,6 +48,7 @@ describe("GET /api/v1/plans", () => {
       "currency",
       "defaultPlanId",
       "managedModels",
+      "onboardingTurnsPerWorkspace",
       "plans",
       "repliesPerConversation",
       "selfServeCeilingPlanId",

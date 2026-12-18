@@ -104,7 +104,7 @@ class KeyedTurnRepository implements Partial<TestExecutionRepositoryPort> {
 
 const citation = { documentId: "40000000-0000-4000-8000-000000000001", chunkId: "chunk-1", title: "Rooms", sourceUrl: "https://stillwater.example/rooms" };
 
-const world = (runner: () => Promise<TestExecutionRunnerResult>) => {
+const world = (runner: () => Promise<TestExecutionRunnerResult>, usageLimitPolicy: ConstructorParameters<typeof TestExecutionService>[0]["usageLimitPolicy"] = new NoopUsageLimitPolicy()) => {
   const repository = new KeyedTurnRepository();
   let clock = 1_000;
   let id = 0;
@@ -115,13 +115,13 @@ const world = (runner: () => Promise<TestExecutionRunnerResult>) => {
     contextCatalog: { get: vi.fn() },
     repository: repository as unknown as TestExecutionRepositoryPort,
     runner: { stream: async function* () { return await run(); } },
-    usageLimitPolicy: new NoopUsageLimitPolicy(),
+    usageLimitPolicy,
     createId: () => `50000000-0000-4000-8000-${String(++id).padStart(12, "0")}`,
     now: () => new Date(clock),
     leaseMs: LEASE_MS,
   });
   const turns = createKeyedTestTurns(service);
-  const ask = () => turns.ask({ workspaceId: WORKSPACE, agentId: AGENT, accountId: null, message: QUESTION, key: KEY, skillEffects: "suppressed" });
+  const ask = (answerUsage?: "onboarding") => turns.ask({ workspaceId: WORKSPACE, agentId: AGENT, accountId: null, message: QUESTION, key: KEY, skillEffects: "suppressed", ...(answerUsage ? { answerUsage } : {}) });
   return { repository, service, run, ask, advance: (ms: number) => { clock += ms; } };
 };
 
@@ -162,5 +162,16 @@ describe("keyed Test Chat turns", () => {
     w.run.mockImplementation(answer);
     await expect(w.ask()).resolves.toMatchObject({ state: "completed" });
     expect(new Set(w.repository.attempts.map((attempt) => attempt.attemptId)).size).toBe(2);
+  });
+
+  it("charges the usage the caller names on the send and on the retry, never a test run", async () => {
+    const policy = new NoopUsageLimitPolicy();
+    const reserveAnswer = vi.spyOn(policy, "reserveAnswer");
+    const w = world(async () => { throw new AppError(503, "provider_unavailable", "The provider is down"); }, policy);
+    await w.ask("onboarding");
+    w.run.mockImplementation(answer);
+    await w.ask("onboarding");
+
+    expect(reserveAnswer.mock.calls.map(([input]) => input.usage)).toEqual(["onboarding", "onboarding"]);
   });
 });

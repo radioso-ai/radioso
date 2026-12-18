@@ -119,6 +119,9 @@ Every kind of work that reserves against the account counts toward the conversat
 | A PDF page a vision model reads while a document is processed | 0.3 |
 | The widget greeting on open | 0 |
 | A minute of a voice call on the workspace's own vendor key | 0 |
+| A Ray turn in an onboarding thread, and the new agent's first test answer | 0 |
+
+Onboarding a new agent costs nothing on any plan: Ray's turns in the onboarding thread and the test answer the agent gives to its first question spend no conversations, and on an account metered by answers they take no monthly answer slot either. They are left out of `byKind`.
 
 A voice call on the workspace's own key counts its answers like any conversation's replies, and the vendor bills its minutes to the workspace, so they read no weight at all: they show in `monthlyVoice` and spend nothing. A call on Radioso's own voice vendor account spends no conversations, its answers included: its seconds come off `balanceSeconds` instead.
 

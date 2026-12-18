@@ -108,7 +108,7 @@ export interface PlanManagedModels {
   readonly default: ManagedModelSelection;
 }
 
-export type UsageCountKind = "conversation" | "copilot" | "test_run" | "pulse_report" | "page_read" | "other";
+export type UsageCountKind = "conversation" | "copilot" | "test_run" | "pulse_report" | "page_read" | "onboarding" | "other";
 
 /** Conversations each kind counts as, a fixed weight per use. */
 export type PlanUsageWeights = Readonly<Record<UsageCountKind, number>>;
@@ -134,6 +134,11 @@ export interface PlanCatalog {
    */
   readonly conversationGraceShare: number;
   readonly countsAs: PlanUsageWeights;
+  /**
+   * The Ray turns a workspace's onboarding threads may take together. Onboarding counts as 0
+   * conversations on every plan, so this cap is what bounds it, beside the per-operator turn rate.
+   */
+  readonly onboardingTurnsPerWorkspace: number;
   readonly topUp: PlanTopUp;
   readonly autoTopUp: PlanAutoTopUp;
   readonly voiceMinutes: PlanVoiceMinutes;

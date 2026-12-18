@@ -626,6 +626,35 @@ describeIfDatabase("EE usage limit service integration", () => {
       .rejects.toBeInstanceOf(UsageLimitExceededError);
   });
 
+  it("never charges onboarding: not the plan's conversations, not its test runs, and not a monthly answer allowance", async () => {
+    const { accountId, workspaceId } = await seedAccountWorkspace();
+    await assignProfile(accountId, { monthlyConversationLimit: 1 });
+    const service = new EnterpriseUsageLimitService(database);
+
+    for (let i = 0; i < 3; i += 1) {
+      const reservation = await service.reserveAnswer({ accountId, workspaceId, surface: "test_execution", usage: "onboarding" });
+      await reservation.commit();
+    }
+
+    const usage = await service.getAccountUsage(accountId);
+    expect(usage.monthlyConversations?.used).toBe(0);
+    expect(usage.monthlyConversations?.byKind).toEqual({ conversation: 0, copilot: 0, test_run: 0, pulse_report: 0, page_read: 0 });
+    // The allowance is untouched, so a test run still fits after three onboarding turns.
+    await expect(service.reserveAnswer({ accountId, workspaceId, surface: "test_execution", usage: "test_run" })).resolves.toBeDefined();
+
+    const legacy = await seedAccountWorkspace();
+    await assignProfile(legacy.accountId, { monthlyAnswerLimit: 1 });
+    await service.reserveAnswer({ accountId: legacy.accountId, workspaceId: legacy.workspaceId, surface: "operator_copilot", usage: "onboarding" });
+    await expect(service.reserveAnswer({ accountId: legacy.accountId, workspaceId: legacy.workspaceId, surface: "assistant", usage: "conversation_reply" })).resolves.toBeDefined();
+  });
+
+  it("caps every workspace's onboarding turns at the catalog's number", async () => {
+    const { workspaceId } = await seedAccountWorkspace();
+    const service = new EnterpriseUsageLimitService(database);
+
+    await expect(service.getOnboardingTurnLimit({ workspaceId })).resolves.toBe(PLAN_CATALOG.onboardingTurnsPerWorkspace);
+  });
+
   it("counts a page read as 0.3 of a conversation and never borrows past the ceiling", async () => {
     const { accountId, workspaceId } = await seedAccountWorkspace();
     await assignProfile(accountId, { monthlyConversationLimit: 1 });

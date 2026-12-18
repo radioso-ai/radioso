@@ -67,6 +67,19 @@ guarantees: all or nothing, one result per idempotency key, and no duplicate
 names under concurrent requests. Applied items land in the agent draft;
 publishing goes through the agent revision flow in `../agents/`.
 
+`apply` is three steps a caller can also run on its own transaction:
+
+1. `prepare` runs the name, excludes and replay checks and the coherence calls. A
+   taken name throws `STARTER_PACK_NAME_CONFLICT_CODE`.
+2. `applyPrepared` writes on a transaction that already holds the agent's draft
+   lock. `starterPackTransactionOn` binds the pack's writes to that transaction.
+3. `completeApplied` runs the routine's follow-ups and the apply's audit once the
+   transaction commits.
+
+Onboarding's job description signing applies its rules and routine this way,
+inside the transaction that signs the brief
+(`app/composition/onboardingBundleApply.ts`).
+
 Whether the workspace can call a chat model comes from
 `shared/infra/llm/chatReadiness.ts`, the same check Ray's availability and the
 workspace summary's `llmConfigured` use. It asks `LlmProviderRegistry` whether

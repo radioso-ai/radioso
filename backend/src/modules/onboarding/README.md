@@ -54,6 +54,8 @@ documented in `docs-portal/content/api/workspace-setup.mdx`.
   `app/composition/onboardingCopilot.ts` implements it over Ray's conversations,
   proposals and proactive messages, and implements Ray's mode, context, tool, card
   and proposal ports over `OnboardingInterview` and `JobDescriptionService`.
+  Ray's context lists each slot with `answered`, true for a settled or a skipped
+  slot; a skipped slot carries no value, so Ray never asks for it again.
 - **The first conversation has three ports** (`contracts/firstConversation.ts`).
   `FirstConversationSource` finds the earliest visitor conversation since the brief
   began and reads the facts of one (`src/db/repositories/firstConversationRepository.ts`,
@@ -210,7 +212,7 @@ scanned PDF, fails as `empty_content`.
 
 `jobDescription.ts` (`JobDescriptionService`, the `OnboardingBundle` port) reads the
 brief as the job description Ray proposes and the operator signs. `draft` answers
-`ready` with the payload and its version token, `not_ready` with what it waits for
+`ready` with the payload (`presentation.routineDrafted` is false when no routine was written, so the card says none takes a message) and its version token, `not_ready` with what it waits for
 (`procedure`, `assemble`, `purpose_missing`, `identity_options`, `name`; a
 skipped procedure is answered, so it waits on `assemble`), or
 `signed`. `domain/jobDescription.ts` holds the rules, pure:

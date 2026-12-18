@@ -120,10 +120,11 @@ export class StarterPackDraftService {
     const messageTaking = brief?.messageTakingRoutine === true;
     const subject = messageTaking && purpose.trim().length === 0 ? agent.name : purpose;
 
-    // With no purpose to go on, nothing is drafted for the rules either: the routine does not
-    // depend on them, so the visitors' language is the caller's and the routine is still written.
-    const pack: Pick<StarterPackDraft, "directives" | "outputLanguage"> & { routine: { name: string; procedure?: string } } = subject.trim().length === 0
-      ? { directives: [], routine: { name: "" }, outputLanguage: brief?.outputLanguage ?? null }
+    // With no purpose to go on, or when the rules cannot be drafted, a message-taking routine is
+    // still written: it does not depend on them, so the visitors' language is the caller's.
+    const noRules = { directives: [], routine: { name: "" }, outputLanguage: brief?.outputLanguage ?? null };
+    const pack: Pick<StarterPackDraft, "directives" | "outputLanguage"> & { routine: { name: string; procedure?: string } } = messageTaking && subject.trim().length === 0
+      ? noRules
       : await this.options.generator.generate({
         workspaceId,
         agent,
@@ -135,7 +136,11 @@ export class StarterPackDraftService {
         ...(brief?.outputLanguage ? { outputLanguage: brief.outputLanguage } : {}),
         ...(messageTaking ? { routineFixed: true } : {}),
         signal,
-      }).catch((error: unknown) => { throw asModelFailure(error); });
+      }).catch((error: unknown) => {
+        if (!messageTaking || signal?.aborted || isAbortError(error)) throw asModelFailure(error);
+        this.options.logger.warn({ workspaceId, agentId, ...describeProviderFailure(error) }, "starter_pack_rules_unavailable");
+        return noRules;
+      });
 
     // The pack's one routine is drafted in a second model call, from the operator's own procedure
     // when the caller has one. The language detected for the pack goes with it, so the routine's
@@ -174,6 +179,9 @@ export class StarterPackDraftService {
         });
       // The words are checked, and the built routine runs through the real validator, before it is offered.
       const fallback = text ? tryBuildFallbackRoutine(text) : null;
+      if (!fallback) {
+        this.options.logger.warn({ workspaceId, agentId, reason: text ? "invalid_routine" : "no_usable_text" }, "starter_pack_fallback_text_unusable");
+      }
       if (fallback) {
         routine = fallback;
       } else if (brief?.routineOptional) {

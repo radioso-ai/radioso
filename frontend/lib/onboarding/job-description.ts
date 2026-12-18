@@ -25,6 +25,8 @@ export interface JobDescription {
   name: string
   summary: string
   agentPublished: boolean
+  /** False when no routine was written, so the card says none takes a message. */
+  routineDrafted: boolean
   items: JobDescriptionItem[]
 }
 
@@ -60,6 +62,7 @@ export const readJobDescription = (proposed: unknown): JobDescription | null => 
     name: proposed.name,
     summary: typeof proposed.summary === 'string' ? proposed.summary : '',
     agentPublished: isRecord(proposed.presentation) && proposed.presentation.agentPublished === true,
+    routineDrafted: !isRecord(proposed.presentation) || proposed.presentation.routineDrafted !== false,
     items: proposed.items.map(readItem).filter((item): item is JobDescriptionItem => item !== null),
   }
 }

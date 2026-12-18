@@ -181,7 +181,7 @@ export const readJobDescription = (facts: JobDescriptionFacts): JobDescriptionRe
   const payload: JobDescriptionPayload = {
     name: name.text,
     summary: purpose,
-    presentation: { agentPublished: facts.agent.published },
+    presentation: { agentPublished: facts.agent.published, routineDrafted: content.routine?.value != null },
     briefId: facts.brief.id,
     briefVersion: facts.brief.version,
     items: itemsOf(content, facts.agent.members),

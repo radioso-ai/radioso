@@ -39,6 +39,11 @@ describe('reading the job description', () => {
     expect(description?.items).toHaveLength(7)
   })
 
+  it('reads whether a routine for taking a message was written', () => {
+    expect(readJobDescription(payload())?.routineDrafted).toBe(true)
+    expect(readJobDescription({ ...payload(), presentation: { agentPublished: false, routineDrafted: false } })?.routineDrafted).toBe(false)
+  })
+
   it('refuses a payload that is not a job description', () => {
     expect(readJobDescription(null)).toBeNull()
     expect(readJobDescription({ name: 'Mira' })).toBeNull()

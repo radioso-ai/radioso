@@ -135,7 +135,7 @@ export const buildStarterPackDraftService = (input: {
     chatReadiness: input.chatReadiness,
     logger: input.logger,
     ...(input.telemetryService ? { telemetryService: input.telemetryService } : {}),
-    fallbackText: new ModelFallbackRoutineTextWriter({ textGenerationClient }),
+    fallbackText: new ModelFallbackRoutineTextWriter({ textGenerationClient, logger: input.logger }),
     generator: new StarterPackDraftGenerator({
       textGenerationClient,
       languageDetector: input.languageDetector,

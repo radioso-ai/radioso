@@ -137,6 +137,14 @@ describe("the job description's items", () => {
     expect(drafted.payload.items.map((entry) => entry.itemKey)).toContain("routine");
   });
 
+  it("says whether a routine for taking a message was drafted, so the card can say when none was", () => {
+    expect(ready().payload.presentation.routineDrafted).toBe(true);
+    const noRoutine = signedSlots({ routine: { value: {}, origin: "generated", status: "skipped" } });
+    const { payload } = ready(noRoutine);
+    expect(payload.presentation.routineDrafted).toBe(false);
+    expect(payload.items.map((entry) => entry.itemKey)).not.toContain("routine");
+  });
+
   it("goes on without voices once the options were skipped, with no greeting and the business's name", () => {
     const skipped = signedSlots({ voice_options: { value: { skipReason: "nothing_to_suggest_from" }, status: "skipped" } });
     const { payload } = ready(skipped);

@@ -29,7 +29,7 @@ const jobItem = (itemKey: string, excludable: boolean): JobDescriptionPayload["i
   ({ itemKey, kind: "rule", lifecycle: "draft", excludable, line: null, origin: null, sourceRef: null, exactText: null, nameTaken: false });
 const readyDraft = (briefId: string, versionToken = "jd1.a.b.c"): Extract<JobDescriptionDraft, { state: "ready" }> => ({
   state: "ready",
-  payload: { name: "Mira", summary: "Answers guests.", presentation: { agentPublished: false }, briefId, briefVersion: 4, items: [jobItem("name", false), jobItem("rule:directive-1", true), jobItem("routine", true)] },
+  payload: { name: "Mira", summary: "Answers guests.", presentation: { agentPublished: false, routineDrafted: true }, briefId, briefVersion: 4, items: [jobItem("name", false), jobItem("rule:directive-1", true), jobItem("routine", true)] },
   versionToken,
 });
 

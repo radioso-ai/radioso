@@ -603,6 +603,41 @@ describe("StarterPackDraftService repair and fallback", () => {
     expect(result.items.some((item) => item.kind === "directive")).toBe(true);
   });
 
+  it.each([
+    ["a pack that matches no schema", ["{\"directives\": 3}", "{\"directives\": 3}"]],
+    ["a provider failure", [new Error("socket hang up")]],
+  ])("keeps the message-taking routine, with no rules, when the pack fails with %s", async (_name, draftAnswers) => {
+    const { service, fallbackText, telemetry } = setup({ draftAnswers });
+
+    const result = await service.draft(workspaceId, agentId, "Stillwater Retreat", {
+      brief: { messageTakingRoutine: true, requiresHandOff: true, routineOptional: true, outputLanguage: "German" },
+    });
+
+    expect(fallbackText.write).toHaveBeenCalledWith(expect.objectContaining({ outputLanguage: "German" }));
+    expect(result.routineOrigin).toBe("fallback");
+    expect(result.items.filter((item) => item.kind === "directive")).toEqual([]);
+    const routine = result.items.find((item) => item.kind === "routine");
+    expect(routine?.kind === "routine" && routine.routine.terminals.map((terminal) => terminal.kind)).toEqual(["handoff"]);
+    expect(telemetry.emit).toHaveBeenCalledWith(expect.objectContaining({ eventType: "agent_starter_pack.draft.routine_origin" }));
+  });
+
+  it("does not hide an abort behind the message-taking routine", async () => {
+    const controller = new AbortController();
+    const { service } = setup({ draftAnswers: [new Error("aborted")] });
+    controller.abort();
+
+    await expect(service.draft(workspaceId, agentId, "Stillwater Retreat", { signal: controller.signal, brief: { messageTakingRoutine: true } })).rejects.toBeDefined();
+  });
+
+  it("fails the draft only when the fallback's own words fail", async () => {
+    const { service, logger } = setup({ draftAnswers: [JSON.stringify(germanPack)], fallbackText: async () => null });
+
+    const result = await service.draft(workspaceId, agentId, "Stillwater Retreat", { brief: { messageTakingRoutine: true, routineOptional: true } });
+
+    expect(result.routineOrigin).toBeNull();
+    expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ reason: "no_usable_text" }), "starter_pack_fallback_text_unusable");
+  });
+
   it("reports a requested message-taking routine at info, not as a drafting failure", async () => {
     const { service, telemetry } = setup({ draftAnswers: [JSON.stringify(germanPack)] });
 

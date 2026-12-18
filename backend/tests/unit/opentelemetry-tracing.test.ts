@@ -228,6 +228,54 @@ describe("OpenTelemetry tracing helpers", () => {
     });
   });
 
+  it("closes the stream it wraps when the reader stops early, so the stream's own cleanup runs", async () => {
+    const exporter = new RecordingExporter();
+    initializeTracing(enabledConfig(exporter));
+    const cleaned = vi.fn();
+    async function* turn(): AsyncIterable<string> {
+      try {
+        yield "first";
+        yield "second";
+      } finally {
+        cleaned();
+      }
+    }
+
+    for await (const value of streamActiveSpan("radioso.stream", {}, turn)) {
+      expect(value).toBe("first");
+      break;
+    }
+
+    expect(cleaned).toHaveBeenCalledTimes(1);
+    expect(exporter.spans).toHaveLength(1);
+    expect(exporter.spans[0]?.status.code).toBe(SpanStatusCode.UNSET);
+  });
+
+  it("names a refusal on the span without marking the span failed, and still throws it", async () => {
+    const exporter = new RecordingExporter();
+    initializeTracing(enabledConfig(exporter));
+    class ConversationBusyError extends Error {
+      override name = "ConversationBusyError";
+    }
+    async function* refused(): AsyncIterable<string> {
+      await Promise.resolve();
+      throw new ConversationBusyError("busy");
+    }
+
+    const consume = async () => {
+      for await (const _value of streamActiveSpan("radioso.stream", {}, refused, { isRefusal: (error) => error instanceof ConversationBusyError })) {
+        // drain
+      }
+    };
+    await expect(consume()).rejects.toBeInstanceOf(ConversationBusyError);
+
+    const [span] = exporter.spans;
+    expect(span?.status.code).toBe(SpanStatusCode.UNSET);
+    expect(span?.events).toEqual([]);
+    expect(span?.attributes).toMatchObject({ "radioso.refusal": "ConversationBusyError" });
+    expect(span?.attributes).not.toHaveProperty("error.type");
+  });
+
   it("logs shutdown failures without throwing", () => {
     const logger = {
       error: vi.fn(),

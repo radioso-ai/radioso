@@ -12796,18 +12796,25 @@ export interface components {
             agentId: string | null;
             /**
              * Format: uuid
-             * @description The conversation that raised the notice.
+             * @description The conversation that raised the notice. Null for a notice that has none.
              */
-            conversationId: string;
+            conversationId: string | null;
             /**
              * @description What raised the notice: a contact request, an approval, or a routine ending's hand-off or completion.
              * @enum {string}
              */
             kind: "contact_request" | "approval" | "handoff" | "completion";
-            /** @description The normalized address the notice was meant for. */
-            recipientEmail: string;
             /**
-             * @description `sent`: the mail provider accepted it. `skipped_unconfirmed`: the address has not confirmed. `skipped_revoked`: its owner stopped notifications. `skipped_suppressed`: an earlier mail bounced or was reported as spam. `skipped_cap`: a daily or per-conversation limit stopped it. `not_dispatched`: the deployment records mail without sending it. `failed`: the mail was attempted and did not go out, or the address's state could not be read.
+             * @description `email`: one address of the notice. `webhook`: the notice's webhook, which reads `sent` when it answered and `failed` when the post errored.
+             * @enum {string}
+             */
+            channel: "email" | "webhook";
+            /** @description The normalized address the notice was meant for. Null on a webhook row. */
+            recipientEmail: string | null;
+            /** @description The webhook URL's host, lowercased: never its path, query or credentials, which are the webhook's secret. Null on an email row. */
+            webhookHost: string | null;
+            /**
+             * @description `sent`: the mail provider accepted it. `skipped_unconfirmed`: the address has not confirmed. `skipped_revoked`: its owner stopped notifications. `skipped_suppressed`: an earlier mail bounced or was reported as spam. `skipped_cap`: a daily or per-conversation limit stopped it. `not_dispatched`: the deployment records mail without sending it. `failed`: the mail was attempted and did not go out, or the address's state could not be read. A webhook row reads `sent` or `failed` only.
              * @enum {string}
              */
             outcome: "sent" | "skipped_unconfirmed" | "skipped_revoked" | "skipped_suppressed" | "skipped_cap" | "not_dispatched" | "failed";

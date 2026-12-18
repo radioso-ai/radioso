@@ -14,8 +14,10 @@ import { buildDashboardHref } from '@/lib/dashboard-routes'
 import {
   appendNotificationDeliveryPage,
   canResendConfirmation,
+  notificationDeliveryRecipientLabel,
   NOTIFICATION_DELIVERY_KIND_LABELS,
   NOTIFICATION_DELIVERY_OUTCOME_LABELS,
+  type EmailNotificationDelivery,
   type NotificationDelivery,
   type NotificationDeliveryOutcome,
 } from '@/lib/notification-deliveries'
@@ -108,7 +110,7 @@ export function RecentNotifications({ agentId }: { agentId: string }) {
       })
   }, [agentId, nextCursor])
 
-  const resend = (item: NotificationDelivery) => {
+  const resend = (item: EmailNotificationDelivery) => {
     if (resending.current.has(item.id)) return
     resending.current.add(item.id)
     setResendingIds(new Set(resending.current))
@@ -141,7 +143,7 @@ export function RecentNotifications({ agentId }: { agentId: string }) {
             <li key={item.id}>
               <article className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3 shadow-sm">
                 <div className="min-w-0 space-y-1">
-                  <p className="truncate text-sm font-medium text-foreground">{item.recipientEmail}</p>
+                  <p className="truncate text-sm font-medium text-foreground">{notificationDeliveryRecipientLabel(item)}</p>
                   <p className="text-xs text-muted-foreground">
                     {formatTime(item.createdAt)} · {NOTIFICATION_DELIVERY_KIND_LABELS[item.kind]}
                   </p>
@@ -150,7 +152,7 @@ export function RecentNotifications({ agentId }: { agentId: string }) {
                   <Badge className={cn(outcomeTone(item.outcome))} variant="secondary">
                     {NOTIFICATION_DELIVERY_OUTCOME_LABELS[item.outcome]}
                   </Badge>
-                  {canManageRecipients && canResendConfirmation(item.outcome) ? (
+                  {canManageRecipients && canResendConfirmation(item) ? (
                     resendResults[item.id] ? (
                       <span className="text-xs text-muted-foreground">{resendResults[item.id]}</span>
                     ) : (
@@ -159,7 +161,7 @@ export function RecentNotifications({ agentId }: { agentId: string }) {
                       </Button>
                     )
                   ) : null}
-                  {conversationHref ? (
+                  {conversationHref && item.conversationId ? (
                     <Link href={conversationHref(item.conversationId)} className="text-xs text-primary hover:underline">
                       Open conversation
                     </Link>

@@ -207,6 +207,88 @@ describeIntegration("notification delivery log (Postgres)", () => {
       expect(await rows()).toEqual([]);
     });
 
+    describe("webhook rows", () => {
+      const webhookRows = () => database.query<{
+        channel: string; recipient_email: string | null; webhook_host: string | null; outcome: string; kind: string; agent_id: string | null; created_at: Date; updated_at: Date;
+      }>("SELECT channel, recipient_email, webhook_host, outcome, kind, agent_id, created_at, updated_at FROM notification_deliveries WHERE workspace_id = $1 AND channel = 'webhook'", [workspaceId]);
+
+      it("writes one webhook row naming the host, taking the conversation's agent, beside the address rows", async () => {
+        const requestId = randomUUID();
+        await deliveries.upsert(subject(requestId), [{ email: "a@example.com", outcome: "sent" }]);
+
+        await deliveries.upsertWebhook(subject(requestId), { host: "hooks.example", outcome: "sent" });
+
+        expect(await webhookRows()).toMatchObject([
+          { channel: "webhook", recipient_email: null, webhook_host: "hooks.example", outcome: "sent", kind: "handoff", agent_id: agentId },
+        ]);
+        expect(await rows("request_id = $1 AND channel = 'email'", [requestId])).toHaveLength(1);
+      });
+
+      it("updates the same row on a retry, so a later success replaces a failure", async () => {
+        const requestId = randomUUID();
+        await deliveries.upsertWebhook(subject(requestId), { host: "hooks.example", outcome: "failed" });
+        const [first] = await webhookRows();
+
+        await deliveries.upsertWebhook(subject(requestId), { host: "hooks.example", outcome: "sent" });
+
+        const all = await webhookRows();
+        expect(all).toHaveLength(1);
+        expect(all[0]).toMatchObject({ outcome: "sent" });
+        expect(all[0]?.created_at.getTime()).toBe(first?.created_at.getTime());
+      });
+
+      it("names the host of the latest attempt when a retry resolves another destination", async () => {
+        const requestId = randomUUID();
+        await deliveries.upsertWebhook(subject(requestId), { host: "old-hooks.example", outcome: "failed" });
+
+        await deliveries.upsertWebhook(subject(requestId), { host: "new-hooks.example", outcome: "sent" });
+
+        expect(await webhookRows()).toMatchObject([{ webhook_host: "new-hooks.example", outcome: "sent" }]);
+      });
+
+      it("never overwrites a webhook that read sent", async () => {
+        const requestId = randomUUID();
+        await deliveries.upsertWebhook(subject(requestId), { host: "hooks.example", outcome: "sent" });
+
+        await deliveries.upsertWebhook(subject(requestId), { host: "hooks.example", outcome: "failed" });
+
+        expect((await webhookRows())[0]?.outcome).toBe("sent");
+      });
+
+      it("keeps different requests apart, and leaves the address upsert as it was", async () => {
+        await deliveries.upsertWebhook(subject(randomUUID()), { host: "hooks.example", outcome: "sent" });
+        await deliveries.upsertWebhook(subject(randomUUID()), { host: "hooks.example", outcome: "sent" });
+        expect(await webhookRows()).toHaveLength(2);
+
+        const requestId = randomUUID();
+        await deliveries.upsert(subject(requestId), [{ email: "a@example.com", outcome: "sent" }]);
+        await deliveries.upsert(subject(requestId), [{ email: "a@example.com", outcome: "skipped_suppressed" }]);
+        expect((await rows("request_id = $1", [requestId]))[0]?.outcome).toBe("sent");
+      });
+
+      it("writes nothing, and does not fail, for a conversation that no longer exists", async () => {
+        await expect(deliveries.upsertWebhook(subject(randomUUID(), { conversationId: randomUUID() }), { host: "hooks.example", outcome: "sent" }))
+          .resolves.toBeUndefined();
+
+        expect(await webhookRows()).toEqual([]);
+      });
+
+      it("lists a webhook row with the address rows, newest first, and filters it by outcome", async () => {
+        const reader = new NotificationDeliveryReader(deliveries);
+        const requestId = randomUUID();
+        await deliveries.upsert(subject(requestId), [{ email: "a@example.com", outcome: "not_dispatched" }]);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        await deliveries.upsertWebhook(subject(requestId), { host: "hooks.example", outcome: "sent" });
+
+        const page = await reader.list(workspaceId, { limit: 10 });
+        expect(page.items.map((item) => [item.channel, item.recipientEmail, item.webhookHost, item.outcome])).toEqual([
+          ["webhook", null, "hooks.example", "sent"],
+          ["email", "a@example.com", null, "not_dispatched"],
+        ]);
+        expect((await reader.list(workspaceId, { limit: 10, outcome: "sent" })).items).toHaveLength(1);
+      });
+    });
+
     it("rejects an outcome or kind the log does not know", async () => {
       await expect(database.query(
         `INSERT INTO notification_deliveries (workspace_id, conversation_id, request_id, kind, recipient_email, outcome)
@@ -261,7 +343,7 @@ describeIntegration("notification delivery log (Postgres)", () => {
       let cursor: string | undefined;
       for (let page = 0; page < 5; page += 1) {
         const result = await reader.list(workspaceId, { limit: 2, cursor });
-        seen.push(...result.items.map((item) => item.recipientEmail));
+        seen.push(...result.items.map((item) => item.recipientEmail ?? ""));
         if (!result.nextCursor) break;
         cursor = result.nextCursor;
       }

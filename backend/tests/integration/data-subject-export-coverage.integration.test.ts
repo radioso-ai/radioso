@@ -73,7 +73,7 @@ const coverage: Record<string, ExportCoverage> = {
   conversation_turn_heads: excluded("The latest turn in flight in a conversation: ids and a time, never content. The row lives only while that turn runs."),
   usage_events: excluded("The billing ledger: models, tokens and costs per turn."),
   notification_delivery_outcomes: excluded("The daily email cap's ledger: counts and a recipient digest."),
-  notification_deliveries: excluded("Which of the workspace's own recipient addresses a notice went to, and whether it was sent: the team's addresses, never the subject's, and no message content. It goes with its conversation."),
+  notification_deliveries: excluded("Which of the workspace's own recipient addresses, or which webhook host, a notice went to, and whether it was sent: the team's addresses and a host, never the subject's, and no message content. It goes with its conversation."),
   workspace_events: excluded("The workspace event log's 30-day copy of what the visitor gave in the conversation, which the export carries: a contact request as its routine_actions section holds it, and a routine's values as the transcript states them (a routine that queued no action has its values there only), sensitive ones masked. It goes with its conversation."),
   agent_test_execution_sides: excluded("A private test side mints a conversation id that never becomes a conversations row; its transcript is a teammate's test."),
   agent_converse_session_mappings: excluded("Maps an agent grant to the public session it minted; it holds no conversation content."),

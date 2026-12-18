@@ -157,6 +157,18 @@ describeIntegration("setup outcomes (Postgres)", () => {
       expect(outcome(await read(), "hand_off_tested").detail).toEqual({ kind: "notice_refused" });
     });
 
+    it("reads the notice's mail, not its webhook row", async () => {
+      await database.query("DELETE FROM notification_deliveries WHERE workspace_id = $1", [workspaceId]);
+      const visitor = await insertConversation({ channel: "anonymous", messages: [{ role: "user" }] });
+      await insertDelivery(visitor, "not_dispatched");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await database.query(
+        "INSERT INTO notification_deliveries (workspace_id, agent_id, conversation_id, request_id, kind, channel, webhook_host, outcome) VALUES ($1,$2,$3,$4,'handoff','webhook','hooks.example','sent')",
+        [workspaceId, agentId, visitor, randomUUID()],
+      );
+      expect(outcome(await read(), "hand_off_tested").detail).toEqual({ kind: "mail_not_sent" });
+    });
+
     it("ignores a delivery of an operator test conversation and one of another agent", async () => {
       const probe = await insertConversation({ channel: "operator_copilot_probe", purpose: "operator_test" });
       await database.query("DELETE FROM notification_deliveries WHERE workspace_id = $1", [workspaceId]);

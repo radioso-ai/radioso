@@ -1039,7 +1039,7 @@ Public surfaces and key files:
   `notificationRecipientPolicy.ts`
 - `backend/src/modules/operatorNotifications/routineEndingNotificationFromAction.ts`
 - `backend/src/modules/operatorNotifications/notificationEmailPlan.ts`,
-  `notificationDelivery.ts` (plan and send, recording one row per address),
+  `notificationDelivery.ts` (plan and send, recording one row per address and one for the webhook, by host),
   `notificationAdministratorFallback.ts` (who gets a notice no configured address can
   receive, and the line their copy opens with; composed in `app/composition/contactDelivery.ts`)
 - `backend/src/modules/operatorNotifications/notificationDeliveryLog.ts`,
@@ -1055,7 +1055,7 @@ Public surfaces and key files:
 Focused checks:
 
 - `cd backend && pnpm exec vitest run tests/unit/operator-notifications tests/contract/notification-deliveries.contract.test.ts`
-- `cd backend && pnpm exec vitest run tests/integration/notification-delivery-log.integration.test.ts --no-file-parallelism`
+- `cd backend && pnpm exec vitest run tests/integration/notification-delivery-log.integration.test.ts tests/integration/notification-delivery-channels-migration.integration.test.ts --no-file-parallelism`
 - `cd frontend && pnpm exec playwright test tests/e2e/notification-deliveries.spec.ts`
 
 ## Agent Bundle (portable agent export/import)

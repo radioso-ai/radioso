@@ -35,6 +35,31 @@ export interface RecipientDelivery {
   via?: "administrator_fallback";
 }
 
+/** What happened to a notice's webhook: it answered, or the post threw. */
+export type WebhookDeliveryOutcome = "sent" | "failed";
+
+/** A notice's webhook as the log keeps it: its host and what happened, never the URL. */
+export interface WebhookDelivery {
+  /** The webhook URL's lowercased host. The URL is the webhook's signing secret, so only the host is kept. */
+  host: string;
+  outcome: WebhookDeliveryOutcome;
+}
+
+const MAX_HOST_LENGTH = 253;
+
+/**
+ * The host of a webhook URL, lowercased and without port, credentials, path or query; null when the
+ * URL does not parse. The log keeps this in place of the URL, which is the webhook's signing secret.
+ */
+export const webhookHost = (url: string): string | null => {
+  try {
+    const { hostname } = new URL(url);
+    return hostname !== "" && hostname.length <= MAX_HOST_LENGTH ? hostname.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+};
+
 /** One copy of a notice, as a sender's transport takes it. */
 interface NotificationEmail {
   to: string;
@@ -61,11 +86,16 @@ export interface NotificationDeliverySubject {
 }
 
 /**
- * Records what happened to each address of a notice. An implementation never rejects: recording is
- * bookkeeping about a delivery that already happened, and must not fail or retry it.
+ * Records what happened to each address of a notice, and to its webhook when it has one. An
+ * implementation never rejects: recording is bookkeeping about a delivery that already happened,
+ * and must not fail or retry it.
  */
 export interface NotificationDeliveryRecorderPort {
-  record(subject: NotificationDeliverySubject, deliveries: readonly RecipientDelivery[]): Promise<void>;
+  record(
+    subject: NotificationDeliverySubject,
+    deliveries: readonly RecipientDelivery[],
+    webhook?: WebhookDelivery,
+  ): Promise<void>;
 }
 
 const SKIP_OUTCOMES: Record<PlannedSkipReason, RecipientDeliveryOutcome> = {
@@ -140,15 +170,18 @@ export const deliverNotification = async (input: {
   message: { subject: string; text: string; idempotencyKey: string };
   /** Sends one copy through the sender's transport, which adds what it owns (mail kind, reply-to). */
   sendEmail: (email: NotificationEmail) => Promise<unknown>;
-  /** The webhook post, when the destination configures one. */
-  postWebhook: (() => Promise<void>) | null;
+  /**
+   * The webhook post, when the destination configures one, with the URL's host for the record. A
+   * null host (a URL that does not parse) posts all the same and leaves no row.
+   */
+  webhook: { host: string | null; post: () => Promise<void> } | null;
   logger?: { warn(payload: Record<string, unknown>, message: string): void };
 }): Promise<Exclude<OperatorNotificationSinkOutcome, { disposition: "not_applicable" }>> => {
   const { plan } = input;
-  const record = async (deliveries: readonly RecipientDelivery[]): Promise<void> => {
-    if (!input.recorder || deliveries.length === 0) return;
+  const record = async (deliveries: readonly RecipientDelivery[], webhook?: WebhookDelivery): Promise<void> => {
+    if (!input.recorder || (deliveries.length === 0 && !webhook)) return;
     try {
-      await input.recorder.record(input.subject, deliveries);
+      await input.recorder.record(input.subject, deliveries, webhook);
     } catch (error) {
       input.logger?.warn(
         { event: "notification_delivery_record_failed", errorName: error instanceof Error ? error.name : "unknown" },
@@ -166,9 +199,13 @@ export const deliverNotification = async (input: {
   const emailCount = copies.length;
   const settled = await Promise.allSettled([
     ...copies.map((copy) => attempt(() => input.sendEmail(copy.email))),
-    ...(input.postWebhook ? [attempt(input.postWebhook)] : []),
+    ...(input.webhook ? [attempt(input.webhook.post)] : []),
   ]);
   const emailResults = settled.slice(0, emailCount);
+  const webhookResult = input.webhook ? settled[emailCount] : undefined;
+  const webhookRecord: WebhookDelivery | undefined = input.webhook?.host && webhookResult
+    ? { host: input.webhook.host, outcome: webhookResult.status === "rejected" ? "failed" : "sent" }
+    : undefined;
   await record([
     ...skippedDeliveries(plan.skipped),
     ...copies.map((copy, index) => ({
@@ -176,7 +213,7 @@ export const deliverNotification = async (input: {
       outcome: emailOutcome(emailResults[index]),
       ...(copy.via ? { via: copy.via } : {}),
     })),
-  ]);
+  ], webhookRecord);
 
   const failure = settled.find((result): result is PromiseRejectedResult => result.status === "rejected");
   if (failure) throw failure.reason;
@@ -184,7 +221,7 @@ export const deliverNotification = async (input: {
   const fulfilled = emailResults.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
   const undispatched = fulfilled.filter(isUndispatchedMailResult);
   const emailGap = plan.emailSkipReason ?? mailDeliverySkipReason(undispatched);
-  if (!input.postWebhook && undispatched.length === emailCount) {
+  if (!input.webhook && undispatched.length === emailCount) {
     return { disposition: "skipped", reason: emailGap ?? "contact_destination_not_configured" };
   }
   return emailGap ? { disposition: "partial", reason: emailGap } : { disposition: "delivered" };

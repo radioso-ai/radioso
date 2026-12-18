@@ -155,7 +155,7 @@ import { buildConversationScopedSkillLookups, buildConversationSkills } from "..
 import { ExternalSkillDefinitionRepository } from "../../../db/repositories/externalSkillDefinitionRepository.js";
 import { ChatAnswerSupport, recordClarificationDecision } from "../../../modules/chat/composition.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
-import { connectorEncryptionKeys, type Env } from "../../config/env.js";
+import { allowsHttpLoopbackWebhooks, connectorEncryptionKeys, type Env } from "../../config/env.js";
 import { buildInfrastructure } from "./infra.js";
 import { LinkGuardedChatGateway } from "../../../modules/chat/services/linkGuardedChatGateway.js";
 import { RoutineChatModelGateway } from "../../../modules/chat/services/routines/routineChatModelGateway.js";
@@ -401,7 +401,7 @@ export const buildChatServices = (input: {
         skills: conversationScopedSkills.webhook,
         destinations: input.webhookDestinations,
         httpClient: new FetchWebhookHttpClient(input.assertPublicWebsiteUrl, {
-          allowHttpLoopback: input.env.NODE_ENV !== "production" && input.env.WEBHOOK_DESTINATIONS_ALLOW_HTTP_LOOPBACK === true,
+          allowHttpLoopback: allowsHttpLoopbackWebhooks(input.env),
           fetchImpl: fetchPublicUrl,
         }),
         logger: input.logger,

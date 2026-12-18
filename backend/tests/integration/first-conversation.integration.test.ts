@@ -153,6 +153,16 @@ describeIntegration("the first conversation (Postgres)", () => {
       expect(await conversations.facts({ workspaceId, agentId, conversationId })).toMatchObject({ latestDelivery: "sent", latestDeliveryRecipient: "maya@stillwater.example" });
     });
 
+    it("reads the notice's mail, not a later webhook row", async () => {
+      const conversationId = await insertConversation({ channel: "anonymous", messages: replied });
+      await insertDelivery(conversationId, "not_dispatched", "2026-09-04T10:00:00Z", "handoff", agentId, "maya@stillwater.example");
+      await database.query(
+        "INSERT INTO notification_deliveries (workspace_id, agent_id, conversation_id, request_id, kind, channel, webhook_host, outcome, created_at) VALUES ($1,$2,$3,$4,'handoff','webhook','hooks.example','sent','2026-09-04T10:05:00Z')",
+        [workspaceId, agentId, conversationId, randomUUID()],
+      );
+      expect(await conversations.facts({ workspaceId, agentId, conversationId })).toMatchObject({ latestDelivery: "not_dispatched", latestDeliveryRecipient: "maya@stillwater.example" });
+    });
+
     it("reports a conversation with no routine and no delivery as exactly that", async () => {
       const conversationId = await insertConversation({ channel: "website_embed", messages: replied });
       expect(await conversations.facts({ workspaceId, agentId, conversationId })).toMatchObject({

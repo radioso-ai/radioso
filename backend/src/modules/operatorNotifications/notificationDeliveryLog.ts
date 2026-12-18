@@ -9,16 +9,23 @@ import {
   type NotificationKind,
   type RecipientDelivery,
   type RecipientDeliveryOutcome,
+  type WebhookDelivery,
 } from "./notificationDelivery.js";
 import type { UndeliveredRecipientAlertPort, UndeliveredRecipientReason } from "./undeliveredRecipientAlert.js";
 
 export interface NotificationDeliveryRecord {
   id: string;
   agentId: string | null;
-  conversationId: string;
+  /** Null for a notice that has no conversation. */
+  conversationId: string | null;
   kind: NotificationKind;
-  /** The normalized address the notice was meant for. */
-  recipientEmail: string;
+  /** `email`: one address of the notice. `webhook`: the notice's webhook. */
+  channel: "email" | "webhook";
+  /** The normalized address the notice was meant for; null on a webhook row. */
+  recipientEmail: string | null;
+  /** The webhook URL's lowercased host, never the URL; null on an email row. */
+  webhookHost: string | null;
+  /** An email row's outcome; a webhook row reads `sent` or `failed`. */
   outcome: RecipientDeliveryOutcome;
   /** When the notice was first handled. */
   createdAt: Date;
@@ -39,6 +46,14 @@ export interface NotificationDeliveryStore {
   upsert(
     subject: NotificationDeliverySubject & { conversationId: string },
     deliveries: readonly RecipientDelivery[],
+  ): Promise<void>;
+  /**
+   * One row per request for the notice's webhook. A later attempt replaces an earlier outcome,
+   * except that a `sent` row stays sent.
+   */
+  upsertWebhook(
+    subject: NotificationDeliverySubject & { conversationId: string },
+    webhook: WebhookDelivery,
   ): Promise<void>;
   list(workspaceId: string, query: {
     agentId?: string;
@@ -100,7 +115,7 @@ const withinBudget = <T>(start: (signal: AbortSignal) => Promise<T>, budgetMs: n
  */
 export class NotificationDeliveryLog implements NotificationDeliveryRecorderPort {
   constructor(private readonly options: {
-    store: Pick<NotificationDeliveryStore, "upsert">;
+    store: Pick<NotificationDeliveryStore, "upsert" | "upsertWebhook">;
     alerts?: UndeliveredRecipientAlertPort;
     logger?: { warn(payload: Record<string, unknown>, message: string): void };
     metrics?: LogMetrics | null;
@@ -108,27 +123,54 @@ export class NotificationDeliveryLog implements NotificationDeliveryRecorderPort
     alertBudgetMs?: number;
   }) {}
 
-  async record(subject: NotificationDeliverySubject, deliveries: readonly RecipientDelivery[]): Promise<void> {
+  async record(
+    subject: NotificationDeliverySubject,
+    deliveries: readonly RecipientDelivery[],
+    webhook?: WebhookDelivery,
+  ): Promise<void> {
     const { conversationId } = subject;
-    if (!conversationId || deliveries.length === 0) return;
+    if (!conversationId || (deliveries.length === 0 && !webhook)) return;
     const agentId = knownAgentId(subject.agentId);
-    try {
-      await this.options.store.upsert({ ...subject, agentId, conversationId }, deliveries);
+    const { store, metrics } = this.options;
+    // The two writes are independent: one that fails must not leave the other unrecorded.
+    await this.keepRecord(subject, "email", async () => {
+      if (deliveries.length === 0) return;
+      await store.upsert({ ...subject, agentId, conversationId }, deliveries);
       this.countOutcomes(deliveries);
+    });
+    await this.keepRecord(subject, "webhook", async () => {
+      if (!webhook) return;
+      await store.upsertWebhook({ ...subject, agentId, conversationId }, webhook);
+      metrics?.incrementCounter("notification_webhook_deliveries_recorded_total", {
+        help: "Notification webhook deliveries recorded, by outcome.",
+        labels: { outcome: webhook.outcome },
+      });
+    });
+    const administratorsSent = this.reportAdministratorFallback(subject, deliveries);
+    if (administratorsSent > 0) return;
+    await this.warnAdministrators(subject, agentId, deliveries);
+  }
+
+  private async keepRecord(
+    subject: NotificationDeliverySubject,
+    channel: "email" | "webhook",
+    write: () => Promise<void>,
+  ): Promise<void> {
+    try {
+      await write();
     } catch (error) {
       this.options.metrics?.incrementCounter("notification_delivery_record_failures_total", {
         help: "Notification delivery records that could not be written.",
+        labels: { channel },
       });
       this.options.logger?.warn({
         event: "notification_delivery_record_failed",
+        channel,
         workspaceId: subject.workspaceId,
         requestId: subject.requestId,
         errorName: error instanceof Error ? error.name : "unknown",
       }, "Notification delivery could not be recorded");
     }
-    const administratorsSent = this.reportAdministratorFallback(subject, deliveries);
-    if (administratorsSent > 0) return;
-    await this.warnAdministrators(subject, agentId, deliveries);
   }
 
   /**

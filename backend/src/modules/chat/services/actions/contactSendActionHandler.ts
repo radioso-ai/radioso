@@ -13,6 +13,7 @@ import {
   deliverNotification,
   planNotificationEmail,
   validVisitorReplyTo,
+  webhookHost,
   type NotificationAdministratorFallbackPort,
   type NotificationDeliveryAdmissionPort,
   type NotificationDeliveryRecorderPort,
@@ -357,18 +358,21 @@ export class ContactSendActionHandler implements ActionHandler {
       logger: this.logger,
       message: { subject: "New contact request", text: lines.join("\n"), idempotencyKey: baseIdempotencyKey },
       sendEmail: (email) => this.mailer.send({ ...email, kind: "contact_notification", replyTo }),
-      postWebhook: webhook ? () => this.postWebhook({
-        webhook,
-        payload: {
-          name,
-          email,
-          message,
-          workspaceId: input.context.workspaceId,
-          conversationId: input.context.conversationId,
-          requestId: input.context.requestId,
-        },
-        idempotencyKey: `${baseIdempotencyKey}:webhook`,
-      }) : null,
+      webhook: webhook ? {
+        host: webhookHost(webhook.url),
+        post: () => this.postWebhook({
+          webhook,
+          payload: {
+            name,
+            email,
+            message,
+            workspaceId: input.context.workspaceId,
+            conversationId: input.context.conversationId,
+            requestId: input.context.requestId,
+          },
+          idempotencyKey: `${baseIdempotencyKey}:webhook`,
+        }),
+      } : null,
     });
     if (outcome.disposition === "skipped") {
       throw new ActionDispatchSkippedError(outcome.reason);

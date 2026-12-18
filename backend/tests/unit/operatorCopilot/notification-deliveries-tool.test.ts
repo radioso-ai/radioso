@@ -32,7 +32,9 @@ const setup = () => {
       agentId: AGENT_ID,
       conversationId: CONVERSATION_ID,
       kind: "handoff" as const,
+      channel: "email" as const,
       recipientEmail: "front-desk@example.com",
+      webhookHost: null,
       outcome: "skipped_unconfirmed" as const,
       createdAt: new Date("2026-11-07T10:00:00.000Z"),
       updatedAt: new Date("2026-11-07T10:00:05.000Z"),
@@ -87,7 +89,9 @@ describe("list_notification_deliveries", () => {
         agentId: AGENT_ID,
         conversationId: CONVERSATION_ID,
         kind: "handoff",
+        channel: "email",
         recipientEmail: "front-desk@example.com",
+        webhookHost: null,
         outcome: "skipped_unconfirmed",
         createdAt: "2026-11-07T10:00:00.000Z",
         updatedAt: "2026-11-07T10:00:05.000Z",
@@ -95,6 +99,30 @@ describe("list_notification_deliveries", () => {
       nextCursor: "next-page",
     });
     expect(list).toHaveBeenCalledWith(WORKSPACE_ID, { agentId: undefined, outcome: "skipped_unconfirmed", cursor: undefined, limit: 10 });
+  });
+
+  it("maps a webhook row to its host, with no address and no URL", async () => {
+    const { invoke, list } = setup();
+    list.mockResolvedValueOnce({
+      items: [{
+        id: "44444444-4444-4444-8444-444444444445",
+        agentId: AGENT_ID,
+        conversationId: CONVERSATION_ID,
+        kind: "handoff",
+        channel: "webhook",
+        recipientEmail: null,
+        webhookHost: "hooks.example",
+        outcome: "sent",
+        createdAt: new Date("2026-11-07T10:00:00.000Z"),
+        updatedAt: new Date("2026-11-07T10:00:00.000Z"),
+      }],
+      nextCursor: null,
+    });
+
+    const output = (await invoke({})) as { items: Array<Record<string, unknown>> };
+
+    expect(output.items[0]).toMatchObject({ channel: "webhook", recipientEmail: null, webhookHost: "hooks.example", outcome: "sent" });
+    expect(JSON.stringify(output)).not.toContain("https://");
   });
 
   it("reads the whole workspace unless an agent is named or selected, and bounds the page by default", async () => {
@@ -183,6 +211,8 @@ describe("list_notification_deliveries paging", () => {
     agentId: AGENT_ID,
     conversationId: CONVERSATION_ID,
     kind: "completion",
+    channel: "email",
+    webhookHost: null,
     // Long enough that a page of them would be cut by a string cap if the cap were ever the bound.
     recipientEmail: `${"a".repeat(60)}-${n}@example.com`,
     outcome: "sent",

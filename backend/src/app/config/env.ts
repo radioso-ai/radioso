@@ -756,6 +756,15 @@ export const emailChannelConfigGaps = (
  * whatever encrypts or decrypts stored credentials, rather than the raw key, so values under a
  * previous key stay readable.
  */
+/**
+ * Whether an outbound webhook client may post plain http to this machine: outside production, where
+ * WEBHOOK_DESTINATIONS_ALLOW_HTTP_LOOPBACK is set (local development, e2e). Every webhook sender
+ * asks here, so the rule is one.
+ */
+export const allowsHttpLoopbackWebhooks = (
+  env: Pick<Env, "NODE_ENV" | "WEBHOOK_DESTINATIONS_ALLOW_HTTP_LOOPBACK">,
+): boolean => env.NODE_ENV !== "production" && env.WEBHOOK_DESTINATIONS_ALLOW_HTTP_LOOPBACK === true;
+
 export const connectorEncryptionKeys = (
   env: Pick<Env, "CONNECTOR_ENCRYPTION_KEY" | "CONNECTOR_ENCRYPTION_PREVIOUS_KEYS">,
 ): FieldEncryptionKeyRing | undefined =>

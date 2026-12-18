@@ -21,13 +21,15 @@ export const listNotificationDeliveriesQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional(),
 }).strict();
 
-/** The wire shape: the address and what happened to it, never a request id or message content. */
+/** The wire shape: the address or webhook host and what happened to it, never a request id, a webhook URL or message content. */
 const presentNotificationDelivery = (record: NotificationDeliveryRecord) => ({
   id: record.id,
   agentId: record.agentId,
   conversationId: record.conversationId,
   kind: record.kind,
+  channel: record.channel,
   recipientEmail: record.recipientEmail,
+  webhookHost: record.webhookHost,
   outcome: record.outcome,
   createdAt: record.createdAt.toISOString(),
   updatedAt: record.updatedAt.toISOString(),

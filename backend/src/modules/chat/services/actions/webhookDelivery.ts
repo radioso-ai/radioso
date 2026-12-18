@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 
+import { isLocalDevelopmentHttpUrl } from "../../../../shared/domain/publicNetwork.js";
 import { fetchPublicUrl } from "../../../../shared/infra/http/publicUrlFetch.js";
 
 export interface WebhookHttpClient {
@@ -22,7 +23,13 @@ const DEFAULT_MAX_WEBHOOK_REDIRECTS = 3;
 export class FetchWebhookHttpClient implements WebhookHttpClient {
   constructor(
     private readonly assertPublicUrl: WebhookUrlGuard,
-    private readonly options: { timeoutMs?: number; maxRedirects?: number; fetchImpl?: typeof fetch } = {},
+    private readonly options: {
+      timeoutMs?: number;
+      maxRedirects?: number;
+      /** Plain http to this machine skips the public-host guard; only a local development stack sets it. */
+      allowHttpLoopback?: boolean;
+      fetchImpl?: typeof fetch;
+    } = {},
   ) {}
 
   async post(request: { url: string; rawBody: string; headers: Record<string, string> }): Promise<void> {
@@ -31,8 +38,10 @@ export class FetchWebhookHttpClient implements WebhookHttpClient {
     let currentUrl = request.url;
 
     for (let hop = 0; hop <= maxRedirects; hop += 1) {
-      await this.assertPublicUrl(currentUrl);
-      const response = await (this.options.fetchImpl ?? fetchPublicUrl)(currentUrl, {
+      // Only the configured URL may skip the guard: a redirect from elsewhere never lands on this machine.
+      const loopback = hop === 0 && this.options.allowHttpLoopback === true && isLocalDevelopmentHttpUrl(currentUrl);
+      if (!loopback) await this.assertPublicUrl(currentUrl);
+      const response = await (loopback ? fetch : (this.options.fetchImpl ?? fetchPublicUrl))(currentUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...request.headers },
         body: request.rawBody,

@@ -16,6 +16,7 @@ import {
 import {
   type CopilotActivityEvent,
   type CopilotAvailability,
+  type CopilotCardAnswer,
   type CopilotConversationSummary,
   type CopilotMessage,
   type CopilotPageEntity,
@@ -33,8 +34,11 @@ export type CopilotEntity = CopilotPageEntity
 export type CopilotLocalMessage = CopilotMessage & {
   streaming?: boolean
   liveActivity?: CopilotActivityEvent[]
-  /** On an operator message sent as a card's answer, before the server's read names it the card's receipt. */
-  answersCardId?: string
+  /**
+   * On an operator message sent as a card's answer: the answer it carried, which names the card it
+   * is the receipt of until the server's read does, and which a retry of its turn sends again.
+   */
+  cardAnswer?: CopilotCardAnswer
 }
 
 export interface CopilotSessionState {

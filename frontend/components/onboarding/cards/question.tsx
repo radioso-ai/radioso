@@ -24,8 +24,8 @@ const readQuestionData = (data: Record<string, unknown>): QuestionCardData | nul
  */
 export function QuestionCard({ card, receipt, answerable, copy, onAnswer }: OnboardingCardProps) {
   const data = readQuestionData(card.data)
-  if (!data) return null
   if (receipt) return <CardReceipt text={receipt.content} copy={copy} />
+  if (!data) return null
   // Answered in words through the composer: the operator's own message is the answer.
   if (data.status === 'settled' || data.status === 'skipped') return null
 

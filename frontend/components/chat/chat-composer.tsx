@@ -1,6 +1,6 @@
 'use client'
 
-import { type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import { Send } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -20,7 +20,10 @@ export function ChatComposer({
   onSubmit,
   placeholder,
   ariaLabel = 'Message',
+  sendLabel = 'Send question',
   disabled = false,
+  sendDisabled = false,
+  inputRef,
   maxLength,
   hint,
   autoFocus,
@@ -31,13 +34,17 @@ export function ChatComposer({
   onSubmit: () => void
   placeholder?: string
   ariaLabel?: string
+  sendLabel?: string
   disabled?: boolean
+  /** Holds the send while something else must finish first; the operator can still type. */
+  sendDisabled?: boolean
+  inputRef?: Ref<HTMLTextAreaElement>
   maxLength?: number
   hint?: ReactNode
   autoFocus?: boolean
   className?: string
 }) {
-  const canSubmit = !disabled && value.trim().length > 0
+  const canSubmit = !disabled && !sendDisabled && value.trim().length > 0
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -55,6 +62,7 @@ export function ChatComposer({
     <form onSubmit={submit} className={cn('space-y-2', className)}>
       <div className="flex items-end gap-1.5 rounded-2xl border border-input bg-background px-2 py-1.5 transition-shadow focus-within:ring-2 focus-within:ring-secondary/40 focus-within:ring-offset-0">
         <Textarea
+          ref={inputRef}
           value={value}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={handleKeyDown}
@@ -65,7 +73,7 @@ export function ChatComposer({
           autoFocus={autoFocus}
           className="min-h-9 max-h-40 flex-1 resize-none border-0 bg-transparent px-2 py-1.5 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
         />
-        <Button type="submit" size="icon" aria-label="Send question" disabled={!canSubmit} className="size-9 shrink-0 rounded-full transition-colors">
+        <Button type="submit" size="icon" aria-label={sendLabel} disabled={!canSubmit} className="size-9 shrink-0 rounded-full transition-colors">
           <Send className="h-4 w-4" aria-hidden />
         </Button>
       </div>

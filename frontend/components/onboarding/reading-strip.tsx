@@ -87,7 +87,7 @@ function BarMark({ bar, wide, dense }: { bar: Bar; wide: boolean; dense: boolean
         wide ? 'w-3' : dense ? 'w-0.5' : 'w-1',
         bar === 'read_early' || bar === 'early_pending' ? 'h-[18px]' : 'h-3',
         (bar === 'read' || bar === 'read_early') && 'bg-foreground',
-        bar === 'reading' && 'bg-amber-500',
+        bar === 'reading' && 'bg-amber-600 dark:bg-amber-500',
         bar === 'queued' && 'bg-border',
         (bar === 'early_pending' || bar === 'failed') && 'bg-transparent ring-1 ring-inset ring-orange-700 dark:ring-orange-400',
       )}

@@ -78,7 +78,7 @@ export function FirstAnswerCard({ card, receipt, answerable, copy, brief, onAnsw
   const [correcting, setCorrecting] = useState(false)
   const [correction, setCorrection] = useState('')
   const data = readFirstAnswerData(card.data)
-  if (!data) return null
+  if (!data) return receipt ? <CardReceipt text={receipt.content} copy={copy} /> : null
 
   const name = assistantNameOf(brief)
   const rankedUrls = new Set(brief.sources.flatMap((source) => source.website?.rankedUrls ?? []))

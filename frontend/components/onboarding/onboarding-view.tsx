@@ -13,8 +13,9 @@ import { useChatScroll } from '@/hooks/use-chat-scroll'
 import { usePolledRead } from '@/hooks/use-polled-read'
 import { workspaceApi } from '@/lib/api'
 import { copilotApi } from '@/lib/api-copilot'
+import { getApiErrorDetails } from '@/lib/api-error'
 import { onboardingApi, type OnboardingBrief } from '@/lib/api-onboarding'
-import { initialCopilotSessionState, type CopilotSessionState } from '@/lib/copilot-context'
+import { initialCopilotSessionState, type CopilotLocalMessage, type CopilotSessionState } from '@/lib/copilot-context'
 import { workspaceDashboardHref } from '@/lib/copilot-dashboard-path'
 import { scrollMessagesOf } from '@/lib/copilot/thread-state'
 import { useCopilotThread } from '@/lib/copilot/use-copilot-thread'
@@ -55,7 +56,25 @@ const threadCopy = (copy: OnboardingCopy) => ({
   turnFailed: copy.turnFailed,
   turnFailedContent: copy.turnFailedContent,
   cardRefused: copy.cardRefused,
+  cardInvalid: copy.cardInvalid,
 })
+
+/** The plan's onboarding turn cap, as the turn route's usage-limit refusal names it. */
+const isOnboardingTurnCap = (error: unknown): boolean => {
+  const details = getApiErrorDetails(error)
+  return Boolean(details && typeof details === 'object' && (details as { resource?: unknown }).resource === 'onboarding_turns')
+}
+
+/**
+ * Ray's latest finished line, for a polite live region: a line that arrives by the head poll, such
+ * as the first answer, is read out once it is complete. A line already there when the region
+ * mounts is not, and the server's copy of a line that streamed here reads the same, so it is not
+ * read out twice.
+ */
+const latestRayLine = (messages: readonly CopilotLocalMessage[]): string => {
+  const latest = messages.findLast((message) => message.role === 'copilot')
+  return latest && latest.role === 'copilot' && !latest.streaming ? latest.content : ''
+}
 
 /**
  * Setting up a new assistant with Ray: Ray's onboarding thread, whose cards take the operator's
@@ -69,6 +88,8 @@ export function OnboardingView({ accountId, workspaceId, workspaceKey }: { accou
   const [attempt, setAttempt] = useState(0)
   const [thread, setThread] = useState<CopilotSessionState>(initialCopilotSessionState)
   const [planOpen, setPlanOpen] = useState(false)
+  const [cardWorking, setCardWorking] = useState(false)
+  const composerRef = useRef<HTMLTextAreaElement | null>(null)
   const brief = load.status === 'open' ? load.brief : null
   const copy = onboardingCopyFor(brief?.operatorLanguage)
   const briefId = brief?.id ?? null
@@ -89,7 +110,8 @@ export function OnboardingView({ accountId, workspaceId, workspaceKey }: { accou
   const sync = async () => {
     if (!briefId) return
     const { brief: next } = await onboardingApi.syncBrief(briefId)
-    setLoad({ status: 'open', brief: next })
+    // A slower read answered after a newer one must not roll the brief back.
+    setLoad((current) => (current.status === 'open' && current.brief.version > next.version ? current : { status: 'open', brief: next }))
   }
   usePolledRead({ enabled: briefId !== null, waiting, read: sync })
 
@@ -99,7 +121,7 @@ export function OnboardingView({ accountId, workspaceId, workspaceKey }: { accou
     pageContext: () => ({ view: 'copilot', agentId: brief?.agentId ?? null, conversationId: null, selection: null, entities: [] }),
     headPolling: brief ? { waiting: waiting || thread.messages.length === 0 } : null,
     copy: threadCopy(copy),
-    describeError: (error) => (getUsageLimitNotice(error) ? copy.usageLimit : null),
+    describeError: (error) => (isOnboardingTurnCap(error) ? copy.onboardingTurnsUsed : getUsageLimitNotice(error) ? copy.usageLimit : null),
     // A card answer can add a source or settle a slot: read the brief at once rather than at the next poll.
     onTurnSettled: () => { void sync().catch(() => undefined) },
   })
@@ -165,7 +187,12 @@ export function OnboardingView({ accountId, workspaceId, workspaceKey }: { accou
 
   const renderCard = (slot: CopilotCardSlotProps) => {
     const Card = onboardingCardRegistry[slot.card.cardType]
-    return Card ? <Card {...slot} copy={copy} brief={brief} onAnswer={({ answer, label }) => void copilot.answerCard(slot.card.cardId, answer, label)} /> : null
+    const onAnswer = ({ answer, label }: { answer: Record<string, unknown>; label: string }) => {
+      void copilot.answerCard(slot.card.cardId, answer, label)
+      // The clicked control turns into the card's receipt, so focus moves on to where the operator writes next.
+      composerRef.current?.focus()
+    }
+    return Card ? <Card {...slot} copy={copy} brief={brief} onAnswer={onAnswer} onWorkingChange={setCardWorking} /> : null
   }
   const openAgent = () => router.push(buildDashboardHref(accountId, { section: 'agents', agentId: brief.agentId, agentTab: 'behavior', workspaceId, workspacePublicRouteKey: workspaceKey }))
   const openDashboardPath = (dashboardPath: string) => {
@@ -173,6 +200,7 @@ export function OnboardingView({ accountId, workspaceId, workspaceKey }: { accou
     if (href) router.push(href)
   }
   const running = thread.isRunning || thread.conversationBusy
+  const turnCapReached = thread.error === copy.onboardingTurnsUsed
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-onboarding-brief={brief.id}>
@@ -180,7 +208,13 @@ export function OnboardingView({ accountId, workspaceId, workspaceKey }: { accou
         <h1 className="font-display text-lg">{copy.viewTitle}</h1>
         <PlanStatusLine brief={brief} copy={copy} expanded={planOpen} onToggle={() => setPlanOpen((value) => !value)} />
       </header>
-      {thread.error ? <div className="border-b border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive sm:px-6" role="alert">{thread.error}</div> : null}
+      {thread.error ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive sm:px-6" role="alert">
+          <span>{thread.error}</span>
+          {turnCapReached ? <Link className="font-medium underline underline-offset-4" href={`/w/${encodeURIComponent(workspaceKey)}`}>{copy.openDashboard}</Link> : null}
+        </div>
+      ) : null}
+      <div className="sr-only" aria-live="polite">{latestRayLine(thread.messages)}</div>
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <aside
           id="onboarding-plan-panel"
@@ -198,7 +232,7 @@ export function OnboardingView({ accountId, workspaceId, workspaceKey }: { accou
           <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
             <div className="mx-auto flex max-w-3xl flex-col gap-6">
               {thread.messages.length === 0 ? (
-                <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status"><span className="size-2 rounded-full bg-secondary animate-pulse" aria-hidden />{copy.rayOpening}</p>
+                <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status"><span className="size-2 rounded-full bg-secondary animate-pulse motion-reduce:animate-none" aria-hidden />{copy.rayOpening}</p>
               ) : (
                 <CopilotThread
                   messages={thread.messages}
@@ -208,9 +242,11 @@ export function OnboardingView({ accountId, workspaceId, workspaceKey }: { accou
                   defaultAgentId={brief.agentId}
                   onOpenEntity={openAgent}
                   onOpenDashboardPath={openDashboardPath}
-                  onRetry={(message) => void copilot.submit({ message })}
+                  onRetry={(turn) => void copilot.submit(turn)}
                   renderCard={renderCard}
                   runningLabel={copy.rayReplying}
+                  conversationBusy={thread.conversationBusy}
+                  cardsLocked={cardWorking}
                   showActivity={false}
                   labels={{ retry: copy.retry, turnFailed: copy.turnFailed, budgetExhausted: copy.budgetExhausted }}
                 />
@@ -219,13 +255,16 @@ export function OnboardingView({ accountId, workspaceId, workspaceKey }: { accou
             </div>
           </div>
           <div className="border-t border-border bg-background p-4 sm:px-6">
-            {/* Never locked: the operator can always type; a message waits in the composer while Ray replies. */}
+            {/* Never locked for typing: a message waits in the composer while Ray replies or a card's upload runs. */}
             <ChatComposer
+              inputRef={composerRef}
               value={thread.input}
               onChange={(value) => setThread((current) => ({ ...current, input: value }))}
               onSubmit={() => void copilot.submit({ message: thread.input })}
               placeholder={copy.composerPlaceholder}
               ariaLabel={copy.composerLabel}
+              sendLabel={copy.send}
+              sendDisabled={running || cardWorking}
               maxLength={8000}
               hint={running ? copy.rayReplying : copy.composerHint}
               className="mx-auto max-w-3xl"

@@ -1,6 +1,6 @@
 'use client'
 
-import { type Dispatch, type SetStateAction, useCallback } from 'react'
+import { type Dispatch, type SetStateAction, useCallback, useEffect, useRef } from 'react'
 
 import { usePolledRead } from '@/hooks/use-polled-read'
 import { copilotApi, type CopilotCardAnswer, type CopilotPageContext } from '@/lib/api-copilot'
@@ -28,6 +28,7 @@ interface CopilotThreadCopy {
   /** Stands in for an answer that never streamed a word before its turn failed. */
   turnFailedContent: string
   cardRefused: string
+  cardInvalid: string
 }
 
 const DEFAULT_COPY: CopilotThreadCopy = {
@@ -36,6 +37,7 @@ const DEFAULT_COPY: CopilotThreadCopy = {
   turnFailed: "Ray couldn't finish that turn.",
   turnFailedContent: "Ray couldn't complete this turn.",
   cardRefused: 'That card no longer takes an answer.',
+  cardInvalid: "That answer doesn't fit this card. Check it and send it again.",
 }
 
 interface CopilotThreadOptions {
@@ -66,6 +68,13 @@ export function useCopilotThread(options: CopilotThreadOptions) {
   const { state, setState, headPolling } = options
   const copy = { ...DEFAULT_COPY, ...options.copy }
   const { loadFailed } = copy
+  // What a send checks, read when it is sent: a second click before the next render must not send
+  // the same turn twice, and a send must see the conversation as it is, not as it was rendered.
+  const stateRef = useRef(state)
+  const sendingRef = useRef(false)
+  useEffect(() => {
+    stateRef.current = state
+  })
 
   const loadConversations = useCallback(async () => {
     const response = await copilotApi.listConversations()
@@ -89,15 +98,18 @@ export function useCopilotThread(options: CopilotThreadOptions) {
     setState((current) => (current.isRunning || current.selectedConversationId !== conversationId ? current : withConversationDetail(current, detail)))
   }, [setState])
 
+  /** Sends a turn: typed text, or a card's answer with the words its receipt shows. A retry sends the same pair again. */
   const submit = async ({ message, cardAnswer }: { message: string; cardAnswer?: CopilotCardAnswer }): Promise<void> => {
     const trimmed = message.trim()
-    const conversationId = state.selectedConversationId
-    if (!trimmed || state.isRunning || state.conversationBusy || state.availability?.available !== true) return
+    const latest = stateRef.current
+    const conversationId = latest.selectedConversationId
+    if (!trimmed || sendingRef.current || latest.isRunning || latest.conversationBusy || latest.availability?.available !== true) return
     if (cardAnswer && !conversationId) return
+    sendingRef.current = true
 
     const now = Date.now()
-    const turn = { operatorId: `operator-${now}`, assistantId: `copilot-${now}` }
-    setState((current) => beginTurn(current, { ...turn, message: trimmed, createdAt: new Date(now).toISOString(), answersCardId: cardAnswer?.cardId }))
+    const turn = { operatorId: `operator-${now}`, assistantId: `copilot-${now}`, message: trimmed, ...(cardAnswer ? { cardAnswer } : {}) }
+    setState((current) => beginTurn(current, { ...turn, createdAt: new Date(now).toISOString() }))
 
     try {
       const result = await copilotApi.streamTurn({
@@ -122,12 +134,16 @@ export function useCopilotThread(options: CopilotThreadOptions) {
       if (options.listConversations) await loadConversations()
     } catch (turnError) {
       const kind = turnFailureKind(turnError)
-      const fallback = kind === 'busy' ? copy.busy : kind === 'card_refused' ? copy.cardRefused : getApiErrorMessage(turnError, copy.turnFailed)
+      const fallback = kind === 'busy' ? copy.busy
+        : kind === 'card_refused' ? copy.cardRefused
+          : kind === 'card_invalid' ? copy.cardInvalid
+            : getApiErrorMessage(turnError, copy.turnFailed)
       const error = kind === 'no_llm' ? null : options.describeError?.(turnError) ?? fallback
       setState((current) => failTurn(current, turn, { kind, error, failedContent: copy.turnFailedContent }))
       // A refused click leaves the card as the server now presents it, answered or gone.
       if (kind === 'card_refused' && conversationId) await refreshConversation(conversationId).catch(() => undefined)
     } finally {
+      sendingRef.current = false
       setState((current) => ({ ...current, isRunning: false }))
       options.onTurnSettled?.()
     }
@@ -141,9 +157,9 @@ export function useCopilotThread(options: CopilotThreadOptions) {
     enabled: Boolean(headPolling) && polledConversationId !== null && state.availability?.available === true,
     waiting: headPolling?.waiting === true || state.conversationBusy,
     read: async () => {
-      if (!polledConversationId || state.isRunning || state.isLoadingConversation) return
+      if (!polledConversationId || sendingRef.current || stateRef.current.isLoadingConversation) return
       const head = await copilotApi.getConversationHead(polledConversationId)
-      if (headChanged(state, head)) await refreshConversation(polledConversationId)
+      if (headChanged(stateRef.current, head)) await refreshConversation(polledConversationId)
     },
   })
 

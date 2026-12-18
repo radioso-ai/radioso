@@ -1,6 +1,7 @@
 import { getApiErrorCode, getApiErrorStatus } from '@/lib/api-error'
 import type {
   CopilotActivityEvent,
+  CopilotCardAnswer,
   CopilotConversationDetail,
   CopilotConversationHead,
   CopilotMessageCard,
@@ -20,10 +21,12 @@ import type { CopilotLocalMessage, CopilotSessionState } from '@/lib/copilot-con
 type ThreadState = CopilotSessionState
 type CopilotLocalAnswer = Extract<CopilotLocalMessage, { role: 'copilot' }>
 
-/** The local ids of a turn's two messages until the server's read replaces them. */
+/** A turn sent and not yet read back: its two messages' local ids, what it said, and the card answer it carried. */
 interface PendingTurn {
   operatorId: string
   assistantId: string
+  message: string
+  cardAnswer?: CopilotCardAnswer
 }
 
 const messagesFromDetail = (detail: CopilotConversationDetail): CopilotLocalMessage[] => detail.messages.map((message) => (
@@ -40,14 +43,14 @@ export const withConversationDetail = (state: ThreadState, detail: CopilotConver
 
 export const beginTurn = (
   state: ThreadState,
-  turn: PendingTurn & { message: string; createdAt: string; answersCardId?: string },
+  turn: PendingTurn & { createdAt: string },
 ): ThreadState => {
   const operatorMessage: CopilotLocalMessage = {
     id: turn.operatorId,
     role: 'operator',
     content: turn.message,
     createdAt: turn.createdAt,
-    ...(turn.answersCardId ? { answersCardId: turn.answersCardId } : {}),
+    ...(turn.cardAnswer ? { cardAnswer: turn.cardAnswer } : {}),
   }
   const assistantMessage: CopilotLocalMessage = {
     id: turn.assistantId,
@@ -65,7 +68,7 @@ export const beginTurn = (
     ...state,
     messages: [...state.messages, operatorMessage, assistantMessage],
     // A click on a card leaves whatever the operator was typing in the composer.
-    input: turn.answersCardId ? state.input : '',
+    input: turn.cardAnswer ? state.input : '',
     selection: null,
     error: null,
     isRunning: true,
@@ -127,23 +130,32 @@ export const finishTurn = (
   isRunning: false,
 })
 
-/** Why a turn did not run: the conversation was busy, no model is connected, the card refused the click, or the turn failed. */
-type TurnFailureKind = 'busy' | 'no_llm' | 'card_refused' | 'failed'
+/**
+ * Why a turn did not finish. Every kind but `failed` is a refusal the server sent before the stream
+ * began, so the turn did not run: the conversation is still running one (`busy`), no model is
+ * connected, the card no longer takes the click, the answer does not fit the card, or another
+ * refusal whose message the server words. `failed` broke after the stream began.
+ */
+type TurnFailureKind = 'busy' | 'no_llm' | 'card_refused' | 'card_invalid' | 'refused' | 'failed'
 
-const CARD_REFUSAL_CODES = new Set(['card_already_answered', 'card_stale', 'card_not_found', 'invalid_card_answer'])
+const CARD_REFUSAL_CODES = new Set(['card_already_answered', 'card_stale', 'card_not_found'])
 
 export const turnFailureKind = (error: unknown): TurnFailureKind => {
+  const status = getApiErrorStatus(error)
+  if (status === undefined) return 'failed'
   const code = getApiErrorCode(error)
   if (code && CARD_REFUSAL_CODES.has(code)) return 'card_refused'
-  const status = getApiErrorStatus(error)
-  if (status === 409) return 'busy'
+  if (code === 'invalid_card_answer') return 'card_invalid'
+  if (code === 'turn_in_progress') return 'busy'
   if (status === 503) return 'no_llm'
-  return 'failed'
+  return 'refused'
 }
 
 /**
- * A turn that did not run leaves no trace but its error; one that failed while running keeps what
- * streamed, marked failed. `failedContent` stands in for an answer that never streamed a word.
+ * A turn that did not run leaves no trace but its error: its messages and a card's receipt go, and
+ * a typed message goes back to an empty composer. One that failed while running keeps what
+ * streamed, marked failed, and its card answer for a retry. `failedContent` stands in for an
+ * answer that never streamed a word.
  */
 export const failTurn = (
   state: ThreadState,
@@ -160,8 +172,15 @@ export const failTurn = (
       isRunning: false,
     }
   }
-  if (failure.kind === 'busy' || failure.kind === 'card_refused') {
-    return { ...state, error: failure.error, messages: withoutTurn, conversationBusy: failure.kind === 'busy', isRunning: false }
+  if (failure.kind !== 'failed') {
+    return {
+      ...state,
+      error: failure.error,
+      messages: withoutTurn,
+      input: turn.cardAnswer || state.input ? state.input : turn.message,
+      conversationBusy: failure.kind === 'busy',
+      isRunning: false,
+    }
   }
   return {
     ...updateAnswer(state, turn.assistantId, (message) => ({
@@ -200,7 +219,7 @@ export const cardReceipts = (messages: readonly CopilotLocalMessage[]): Map<stri
   for (const message of messages) {
     if (message.role !== 'operator') continue
     operatorMessages.set(message.id, message)
-    if (message.answersCardId) receipts.set(message.answersCardId, message)
+    if (message.cardAnswer) receipts.set(message.cardAnswer.cardId, message)
   }
   for (const message of messages) {
     if (message.role !== 'copilot') continue

@@ -16,6 +16,8 @@ export interface OnboardingCardProps {
   copy: OnboardingCopy
   brief: OnboardingBrief
   onAnswer: (answer: OnboardingCardAnswer) => void
+  /** The card has work of its own in flight, such as an upload, that the thread's other cards and the send must wait for. */
+  onWorkingChange: (working: boolean) => void
 }
 
 /** The onboarding thread's card types, by the card type the server names; any other card is not shown. */

@@ -43,6 +43,8 @@ const detail = (messages: CopilotConversationDetail['messages'], status: 'idle' 
 })
 
 const apiError = (status: number, code?: string) => ({ status, error: { code: code ?? 'HTTP_ERROR', message: 'refused' } })
+const cardAnswer = { cardId: 'card-1', answer: { url: 'https://stillwater.example' } }
+const refusal = 'refusal shown to the operator'
 
 describe('Ray thread state', () => {
   it('sends a typed turn: both messages appear, the composer empties, and the thread is busy', () => {
@@ -54,7 +56,7 @@ describe('Ray thread state', () => {
   })
 
   it('sends a card click without losing what the operator was typing, and marks it as the card\'s receipt', () => {
-    const next = beginTurn(ready, { ...turn, message: 'Read stillwater.example', createdAt, answersCardId: 'card-1' })
+    const next = beginTurn(ready, { ...turn, message: 'Read stillwater.example', createdAt, cardAnswer })
     expect(next.input).toBe('half-typed note')
     expect(cardReceipts(next.messages).get('card-1')?.id).toBe('operator-1')
   })
@@ -73,31 +75,58 @@ describe('Ray thread state', () => {
     expect(answer.role === 'copilot' ? answer.cards : null).toEqual([sourcesCard({ data: { given: [{ kind: 'website' }] } })])
   })
 
-  it('tells a refused card click from a busy conversation by its code', () => {
+  it('tells why a turn was refused by its code, and calls only turn_in_progress busy', () => {
     expect(turnFailureKind(apiError(409, 'card_already_answered'))).toBe('card_refused')
     expect(turnFailureKind(apiError(409, 'card_stale'))).toBe('card_refused')
-    expect(turnFailureKind(apiError(400, 'invalid_card_answer'))).toBe('card_refused')
-    expect(turnFailureKind(apiError(409))).toBe('busy')
+    expect(turnFailureKind(apiError(404, 'card_not_found'))).toBe('card_refused')
+    expect(turnFailureKind(apiError(400, 'invalid_card_answer'))).toBe('card_invalid')
+    expect(turnFailureKind(apiError(409, 'turn_in_progress'))).toBe('busy')
     expect(turnFailureKind(apiError(503))).toBe('no_llm')
-    expect(turnFailureKind(apiError(500))).toBe('failed')
   })
 
-  it('drops a refused click and leaves the thread free to answer again', () => {
-    const started = beginTurn(ready, { ...turn, message: 'Read stillwater.example', createdAt, answersCardId: 'card-1' })
-    const refused = failTurn(started, turn, { kind: 'card_refused', error: 'That card no longer takes an answer.', failedContent: '' })
-    expect(refused.messages).toEqual([])
-    expect(refused).toMatchObject({ isRunning: false, conversationBusy: false, error: 'That card no longer takes an answer.' })
+  it('reads every other refusal before the stream as a turn that did not run', () => {
+    for (const error of [apiError(409, 'slot_not_open'), apiError(409, 'website_crawling_disabled'), apiError(409, 'conflict'), apiError(429, 'usage_limit_exceeded'), apiError(500)]) {
+      expect(turnFailureKind(error)).toBe('refused')
+    }
+    expect(turnFailureKind(new Error('The stream broke'))).toBe('failed')
+  })
+
+  it('drops a refused click and its receipt, and leaves the thread free to answer again', () => {
+    const click = { ...turn, message: 'Read stillwater.example', cardAnswer }
+    const started = beginTurn(ready, { ...click, createdAt })
+    for (const kind of ['card_refused', 'card_invalid', 'refused'] as const) {
+      const refused = failTurn(started, click, { kind, error: refusal, failedContent: '' })
+      expect(refused.messages).toEqual([])
+      expect(cardReceipts(refused.messages).size).toBe(0)
+      expect(refused).toMatchObject({ isRunning: false, conversationBusy: false, error: refusal, input: 'half-typed note' })
+    }
+  })
+
+  it('gives a refused typed message back to the composer', () => {
+    const typed = { ...turn, message: 'What is left?' }
+    const started = beginTurn(ready, { ...typed, createdAt })
+    expect(failTurn(started, typed, { kind: 'refused', error: refusal, failedContent: '' }).input).toBe('What is left?')
+    expect(failTurn(started, typed, { kind: 'busy', error: refusal, failedContent: '' })).toMatchObject({ input: 'What is left?', conversationBusy: true, messages: [] })
   })
 
   it('keeps a turn that failed while running, marked failed', () => {
-    const started = withChunk(beginTurn(ready, { ...turn, message: 'Hello', createdAt }), 'copilot-1', 'Half')
-    const failed = failTurn(started, turn, { kind: 'failed', error: 'Turn failed', failedContent: 'Nothing streamed' })
+    const hello = { ...turn, message: 'Hello' }
+    const started = withChunk(beginTurn(ready, { ...hello, createdAt }), 'copilot-1', 'Half')
+    const failed = failTurn(started, hello, { kind: 'failed', error: refusal, failedContent: 'Nothing streamed' })
     expect(failed.messages[1]).toMatchObject({ content: 'Half', outcome: 'failed', streaming: false })
   })
 
+  it('keeps the card answer on a click whose turn failed while running, so a retry sends it again', () => {
+    const click = { ...turn, message: 'Read stillwater.example', cardAnswer }
+    const started = beginTurn(ready, { ...click, createdAt })
+    const failed = failTurn(started, click, { kind: 'failed', error: refusal, failedContent: 'Nothing streamed' })
+    expect(failed.messages[0]).toMatchObject({ role: 'operator', content: 'Read stillwater.example', cardAnswer })
+  })
+
   it('turns off the thread when no model is connected', () => {
-    const started = beginTurn(ready, { ...turn, message: 'Hello', createdAt })
-    const off = failTurn(started, turn, { kind: 'no_llm', error: null, failedContent: '' })
+    const hello = { ...turn, message: 'Hello' }
+    const started = beginTurn(ready, { ...hello, createdAt })
+    const off = failTurn(started, hello, { kind: 'no_llm', error: null, failedContent: '' })
     expect(off.availability).toEqual({ available: false, reason: 'no_llm_capability', canManage: true })
     expect(off.messages).toEqual([])
   })

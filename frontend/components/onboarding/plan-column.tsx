@@ -62,12 +62,12 @@ function Lamp({ state }: { state: Light }) {
       className={cn(
         'mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full',
         state === 'todo' && 'border-2 border-border',
-        state === 'in_progress' && 'border-2 border-amber-500',
+        state === 'in_progress' && 'border-2 border-amber-600 dark:border-amber-500',
         state === 'done' && 'bg-emerald-600 text-white dark:bg-emerald-500',
       )}
       aria-hidden
     >
-      {state === 'in_progress' ? <span className="size-2 rounded-full bg-amber-500" /> : null}
+      {state === 'in_progress' ? <span className="size-2 rounded-full bg-amber-600 dark:bg-amber-500" /> : null}
       {state === 'done' ? <Check className="size-3" strokeWidth={3} /> : null}
     </span>
   )

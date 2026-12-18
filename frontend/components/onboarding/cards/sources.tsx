@@ -31,30 +31,37 @@ const readSourcesData = (data: Record<string, unknown>): SourcesCardData | null 
 
 /**
  * The first material: a site, files, pasted text, or the operator's own account. Files upload
- * through the documents import first, and the answer carries their document ids.
+ * through the documents import first, and the answer carries their document ids. The ids stay with
+ * the card until a receipt shows the answer landed, so a refused answer is sent again as it was
+ * rather than uploading the files a second time.
  */
-export function SourcesCard({ card, receipt, answerable, copy, onAnswer }: OnboardingCardProps) {
+export function SourcesCard({ card, receipt, answerable, copy, onAnswer, onWorkingChange }: OnboardingCardProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const uploadingRef = useRef(false)
   const [url, setUrl] = useState('')
   const [pasting, setPasting] = useState(false)
   const [pastedText, setPastedText] = useState('')
   const [pastedTitle, setPastedTitle] = useState('')
   const [uploading, setUploading] = useState(false)
+  const [uploadedIds, setUploadedIds] = useState<string[]>([])
   const [uploadErrors, setUploadErrors] = useState<string[]>([])
   const data = readSourcesData(card.data)
-  if (!data) return null
+  if (!data) return receipt ? <CardReceipt text={receipt.content} copy={copy} /> : null
 
   const { filesPerSource, pastedTextMaxChars } = data.accepts
+  const sendFiles = (documentIds: string[]) => onAnswer(sourcesCardAnswer({ kind: 'files', documentIds }, copy))
   const uploadFiles = async (files: File[]) => {
-    if (files.length === 0) return
-    if (files.length > filesPerSource) {
+    if (files.length === 0 || uploadingRef.current || !answerable) return
+    const accepted = files.filter((file) => isAcceptedFileName(file.name))
+    const errors = files.filter((file) => !isAcceptedFileName(file.name)).map((file) => uploadFailureMessage('wrong_type', file.name, copy))
+    if (uploadedIds.length + accepted.length > filesPerSource) {
       setUploadErrors([copy.tooManyFiles(filesPerSource)])
       return
     }
-    const errors = files.filter((file) => !isAcceptedFileName(file.name)).map((file) => uploadFailureMessage('wrong_type', file.name, copy))
-    const accepted = files.filter((file) => isAcceptedFileName(file.name))
+    uploadingRef.current = true
     setUploading(true)
-    const documentIds: string[] = []
+    onWorkingChange(true)
+    const documentIds = [...uploadedIds]
     for (const file of accepted) {
       // One at a time: the import route reserves a document per file and limits uploads a minute.
       const outcome = await documentsApi.importDocument(file).then(
@@ -64,9 +71,12 @@ export function SourcesCard({ card, receipt, answerable, copy, onAnswer }: Onboa
       if ('documentId' in outcome) documentIds.push(outcome.documentId)
       else errors.push(outcome.error)
     }
+    uploadingRef.current = false
     setUploading(false)
+    setUploadedIds(documentIds)
     setUploadErrors(errors)
-    if (documentIds.length > 0) onAnswer(sourcesCardAnswer({ kind: 'files', documentIds }, copy))
+    onWorkingChange(false)
+    if (documentIds.length > uploadedIds.length) sendFiles(documentIds)
   }
 
   const body = (
@@ -95,6 +105,9 @@ export function SourcesCard({ card, receipt, answerable, copy, onAnswer }: Onboa
         <Button type="button" variant="outline" disabled={!answerable || uploading} onClick={() => fileInputRef.current?.click()}>
           <Upload className="size-4" aria-hidden />{uploading ? copy.uploading : copy.uploadFiles}
         </Button>
+        {uploadedIds.length > 0 && !receipt ? (
+          <Button type="button" disabled={!answerable} onClick={() => sendFiles(uploadedIds)}>{copy.sendUploaded(uploadedIds.length)}</Button>
+        ) : null}
         <Button type="button" variant="outline" disabled={!answerable} aria-expanded={pasting} onClick={() => setPasting((value) => !value)}>
           <ClipboardPaste className="size-4" aria-hidden />{copy.pasteText}
         </Button>

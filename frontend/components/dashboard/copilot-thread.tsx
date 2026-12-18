@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import type {
   CopilotActivityEvent,
+  CopilotCardAnswer,
   CopilotEntityReference,
   CopilotMessageCard,
   CopilotOperatorMessage,
@@ -127,8 +128,9 @@ const activitiesOf = (message: Extract<CopilotLocalMessage, { role: 'copilot' }>
 /**
  * A Ray conversation's turns: the operator's messages, Ray's answers with their activity, the
  * proposals and cards they carry, and a retry on a failed turn. Cards render through `renderCard`,
- * so each surface decides which card types it shows; an operator message that answered a card is
- * the card's receipt, not a turn of its own.
+ * so each surface decides which card types it shows (null shows none). An operator message that
+ * answered a card the surface shows is that card's receipt and is drawn there; on a surface that
+ * does not show the card, it stays a turn of its own, so the operator's answer never disappears.
  */
 export function CopilotThread({
   messages,
@@ -141,6 +143,8 @@ export function CopilotThread({
   onRetry,
   renderCard,
   runningLabel,
+  conversationBusy = false,
+  cardsLocked = false,
   showActivity = true,
   labels = DEFAULT_LABELS,
 }: {
@@ -151,27 +155,47 @@ export function CopilotThread({
   defaultAgentId: string | null
   onOpenEntity: (entity: CopilotEntityReference, targetAgentId?: string) => void
   onOpenDashboardPath: (dashboardPath: string) => void
-  onRetry: (message: string) => void
+  /** Sends the failed turn again as it was sent, a card's answer included. */
+  onRetry: (turn: { message: string; cardAnswer?: CopilotCardAnswer }) => void
   renderCard?: (props: CopilotCardSlotProps) => ReactNode
   runningLabel: string
+  /** The head says a turn is running on the server, so no card takes a click until it ends. */
+  conversationBusy?: boolean
+  /** The surface has work of its own in flight, such as an upload, that a card click must wait for. */
+  cardsLocked?: boolean
   /** Shows which tools each turn ran; off where the tools are the thread's own plumbing. */
   showActivity?: boolean
   labels?: CopilotThreadLabels
 }) {
   const receipts = useMemo(() => cardReceipts(messages), [messages])
-  const receiptIds = useMemo(() => new Set([...receipts.values()].map((message) => message.id)), [receipts])
+  const answerable = !isRunning && !conversationBusy && !cardsLocked
+  // Each card drawn once, before the turns, so a receipt is hidden only under a card that shows.
+  const drawnCards = new Map<string, ReactNode>()
+  const shownReceiptIds = new Set<string>()
+  if (renderCard) {
+    for (const message of messages) {
+      if (message.role !== 'copilot') continue
+      for (const card of message.cards ?? []) {
+        const receipt = receipts.get(card.cardId) ?? null
+        const drawn = renderCard({ card, receipt, answerable })
+        if (drawn === null || drawn === undefined || drawn === false) continue
+        drawnCards.set(card.cardId, drawn)
+        if (receipt) shownReceiptIds.add(receipt.id)
+      }
+    }
+  }
 
   return (
     <>
       {messages.map((message, index) => {
         if (message.role === 'operator') {
-          if (receiptIds.has(message.id)) return null
+          if (shownReceiptIds.has(message.id)) return null
           return <ChatTurn key={message.id} messageId={message.id} role="user" userVariant="quiet">{message.content}</ChatTurn>
         }
         const previousOperatorMessage = [...messages.slice(0, index)].reverse().find((candidate) => candidate.role === 'operator')
         const activities = showActivity ? activitiesOf(message) : []
         const proposals = message.proposals ?? []
-        const cards = renderCard ? message.cards ?? [] : []
+        const cards = (message.cards ?? []).filter((card) => drawnCards.has(card.cardId))
         const footer = (
           <>
             {activities.length > 0 ? (
@@ -180,12 +204,10 @@ export function CopilotThread({
                 <EntityChips activities={activities} entities={entities} onOpen={onOpenEntity} />
               </div>
             ) : null}
-            {cards.length > 0 && renderCard ? (
+            {cards.length > 0 ? (
               <div className="mt-4 space-y-3">
                 {cards.map((card) => (
-                  <div key={card.cardId} data-card-type={card.cardType}>
-                    {renderCard({ card, receipt: receipts.get(card.cardId) ?? null, answerable: !isRunning })}
-                  </div>
+                  <div key={card.cardId} data-card-type={card.cardType}>{drawnCards.get(card.cardId)}</div>
                 ))}
               </div>
             ) : null}
@@ -199,7 +221,7 @@ export function CopilotThread({
             {!message.streaming && (message.outcome === 'budget_exhausted' || message.outcome === 'failed') ? (
               <div className="mt-4 flex flex-wrap items-center gap-2">
                 <Badge variant="outline" className="border-destructive/40 text-destructive">{outcomeLabel(message.outcome, labels)}</Badge>
-                {previousOperatorMessage ? <Button type="button" variant="outline" size="sm" onClick={() => onRetry(previousOperatorMessage.content)}>{labels.retry}</Button> : null}
+                {previousOperatorMessage ? <Button type="button" variant="outline" size="sm" onClick={() => onRetry({ message: previousOperatorMessage.content, ...(previousOperatorMessage.cardAnswer ? { cardAnswer: previousOperatorMessage.cardAnswer } : {}) })}>{labels.retry}</Button> : null}
               </div>
             ) : null}
           </>
@@ -215,7 +237,7 @@ export function CopilotThread({
           </ChatTurn>
         )
       })}
-      {isRunning ? <p className="flex items-center gap-2 text-xs text-muted-foreground" role="status"><span className="size-2 rounded-full bg-secondary animate-pulse" aria-hidden />{runningLabel}</p> : null}
+      {isRunning ? <p className="flex items-center gap-2 text-xs text-muted-foreground" role="status"><span className="size-2 rounded-full bg-secondary animate-pulse motion-reduce:animate-none" aria-hidden />{runningLabel}</p> : null}
     </>
   )
 }

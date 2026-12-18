@@ -412,7 +412,7 @@ export function CopilotChatSurface({
                       defaultAgentId={pageContext.agentId}
                       onOpenEntity={openEntity}
                       onOpenDashboardPath={openDashboardPath}
-                      onRetry={(message) => void handleSubmit(message)}
+                      onRetry={(turn) => void thread.submit(turn)}
                       runningLabel="Ray is looking into it…"
                     />
                   </>

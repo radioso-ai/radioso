@@ -12,7 +12,7 @@ import { LogoSpinner } from '@/components/ui/spinner'
 import { useChatScroll } from '@/hooks/use-chat-scroll'
 import { usePolledRead } from '@/hooks/use-polled-read'
 import { workspaceApi } from '@/lib/api'
-import { copilotApi } from '@/lib/api-copilot'
+import { copilotApi, type CopilotProposalSummary } from '@/lib/api-copilot'
 import { getApiErrorDetails } from '@/lib/api-error'
 import { onboardingApi, type OnboardingBrief } from '@/lib/api-onboarding'
 import { initialCopilotSessionState, type CopilotLocalMessage, type CopilotSessionState } from '@/lib/copilot-context'
@@ -23,9 +23,10 @@ import { buildDashboardHref } from '@/lib/dashboard-routes'
 import { buildProviderSettingsHref, isLlmMissing } from '@/lib/llm-readiness'
 import { onboardingCopyFor, type OnboardingCopy } from '@/lib/onboarding/copy'
 import { getUsageLimitNotice } from '@/lib/usage-limit-error'
-import { cn } from '@/lib/utils'
 import { onboardingCardRegistry } from './cards/registry'
+import { JobDescriptionCard } from './cards/job-description'
 import { PlanColumn, PlanStatusLine } from './plan-column'
+import { PlanPanel } from './plan-panel'
 import { ReadingStrip } from './reading-strip'
 
 type BriefLoad =
@@ -95,6 +96,8 @@ export function OnboardingView({ accountId, workspaceId, workspaceKey }: { accou
   const briefId = brief?.id ?? null
   const conversationId = brief?.copilotConversationId ?? null
   const waiting = (brief?.waiting.length ?? 0) > 0
+  // A signed description waits for what happens outside the thread: the go-live card Ray posts, then a guest's first conversation.
+  const awaitingLaunch = brief !== null && brief.signed && !brief.setupCompleted
 
   useEffect(() => {
     let live = true
@@ -113,13 +116,13 @@ export function OnboardingView({ accountId, workspaceId, workspaceKey }: { accou
     // A slower read answered after a newer one must not roll the brief back.
     setLoad((current) => (current.status === 'open' && current.brief.version > next.version ? current : { status: 'open', brief: next }))
   }
-  usePolledRead({ enabled: briefId !== null, waiting, read: sync })
+  usePolledRead({ enabled: briefId !== null, waiting: waiting || awaitingLaunch, read: sync })
 
   const copilot = useCopilotThread({
     state: thread,
     setState: setThread,
     pageContext: () => ({ view: 'copilot', agentId: brief?.agentId ?? null, conversationId: null, selection: null, entities: [] }),
-    headPolling: brief ? { waiting: waiting || thread.messages.length === 0 } : null,
+    headPolling: brief ? { waiting: waiting || awaitingLaunch || thread.messages.length === 0 } : null,
     copy: threadCopy(copy),
     describeError: (error) => (isOnboardingTurnCap(error) ? copy.onboardingTurnsUsed : getUsageLimitNotice(error) ? copy.usageLimit : null),
     // A card answer can add a source or settle a slot: read the brief at once rather than at the next poll.
@@ -192,9 +195,30 @@ export function OnboardingView({ accountId, workspaceId, workspaceKey }: { accou
       // The clicked control turns into the card's receipt, so focus moves on to where the operator writes next.
       composerRef.current?.focus()
     }
-    return Card ? <Card {...slot} copy={copy} brief={brief} onAnswer={onAnswer} onWorkingChange={setCardWorking} /> : null
+    return Card ? <Card {...slot} copy={copy} brief={brief} inboxHref={inboxHref} onAnswer={onAnswer} onWorkingChange={setCardWorking} /> : null
   }
+  // Signing is Ray's proposal, rendered as its own card; every other proposal keeps the standard one.
+  const renderProposal = (proposal: CopilotProposalSummary) => proposal.targetType === 'onboarding_bundle' ? (
+    <JobDescriptionCard
+      proposal={proposal}
+      canApply={(thread.availability?.applyableProposalTargets ?? []).includes(proposal.targetType)}
+      copy={copy}
+      onSigned={() => {
+        // The brief reads signed at once, and the go-live card Ray's job posts is read from the thread.
+        void sync().catch(() => undefined)
+        if (thread.selectedConversationId) void refreshConversation(thread.selectedConversationId).catch(() => undefined)
+      }}
+    />
+  ) : undefined
   const openAgent = () => router.push(buildDashboardHref(accountId, { section: 'agents', agentId: brief.agentId, agentTab: 'behavior', workspaceId, workspacePublicRouteKey: workspaceKey }))
+  const inboxHref = (conversationId: string) => buildDashboardHref(accountId, {
+    section: 'activity',
+    activityTab: 'all',
+    historyItemKind: 'chat',
+    historyItemId: conversationId,
+    workspaceId,
+    workspacePublicRouteKey: workspaceKey,
+  })
   const openDashboardPath = (dashboardPath: string) => {
     const href = workspaceDashboardHref(workspaceKey, dashboardPath)
     if (href) router.push(href)
@@ -216,18 +240,12 @@ export function OnboardingView({ accountId, workspaceId, workspaceKey }: { accou
       ) : null}
       <div className="sr-only" aria-live="polite">{latestRayLine(thread.messages)}</div>
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <aside
-          id="onboarding-plan-panel"
-          className={cn(
-            'shrink-0 overflow-y-auto border-b border-border bg-muted/20 p-4 lg:order-last lg:block lg:max-h-none lg:w-80 lg:border-b-0 lg:border-l lg:p-5',
-            planOpen ? 'block max-h-[44vh]' : 'hidden',
-          )}
-        >
-          <div className="space-y-6">
+        {brief.setupCompleted ? null : (
+          <PlanPanel open={planOpen} label={copy.planHeading}>
             <PlanColumn brief={brief} copy={copy} />
             <ReadingStrip brief={brief} copy={copy} />
-          </div>
-        </aside>
+          </PlanPanel>
+        )}
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div ref={scrollContainerRef} className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
             <div className="mx-auto flex max-w-3xl flex-col gap-6">
@@ -244,6 +262,7 @@ export function OnboardingView({ accountId, workspaceId, workspaceKey }: { accou
                   onOpenDashboardPath={openDashboardPath}
                   onRetry={(turn) => void copilot.submit(turn)}
                   renderCard={renderCard}
+                  renderProposal={renderProposal}
                   runningLabel={copy.rayReplying}
                   conversationBusy={thread.conversationBusy}
                   cardsLocked={cardWorking}

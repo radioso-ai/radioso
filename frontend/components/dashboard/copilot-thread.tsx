@@ -1,6 +1,6 @@
 'use client'
 
-import { type ReactNode, useMemo, useState } from 'react'
+import { Fragment, type ReactNode, useMemo, useState } from 'react'
 import { ChevronDown, Wrench } from 'lucide-react'
 
 import { ChatTurn } from '@/components/chat/chat-turn'
@@ -15,6 +15,7 @@ import type {
   CopilotMessageCard,
   CopilotOperatorMessage,
   CopilotOutcomeStatus,
+  CopilotProposalSummary,
 } from '@/lib/api-copilot'
 import { cardReceipts } from '@/lib/copilot/thread-state'
 import { resolveCopilotEntityLabel, type CopilotEntity, type CopilotLocalMessage } from '@/lib/copilot-context'
@@ -142,6 +143,7 @@ export function CopilotThread({
   onOpenDashboardPath,
   onRetry,
   renderCard,
+  renderProposal,
   runningLabel,
   conversationBusy = false,
   cardsLocked = false,
@@ -158,6 +160,8 @@ export function CopilotThread({
   /** Sends the failed turn again as it was sent, a card's answer included. */
   onRetry: (turn: { message: string; cardAnswer?: CopilotCardAnswer }) => void
   renderCard?: (props: CopilotCardSlotProps) => ReactNode
+  /** A surface's own card for a proposal; null or undefined leaves the proposal to the standard card. */
+  renderProposal?: (proposal: CopilotProposalSummary) => ReactNode
   runningLabel: string
   /** The head says a turn is running on the server, so no card takes a click until it ends. */
   conversationBusy?: boolean
@@ -214,7 +218,9 @@ export function CopilotThread({
             {proposals.length > 0 ? (
               <div className="mt-4 space-y-3">
                 {proposals.map((proposal) => (
-                  <CopilotProposalCard key={proposal.id} proposal={proposal} canApply={applyableProposalTargets.includes(proposal.targetType)} defaultAgentId={defaultAgentId} onOpenEntity={onOpenEntity} onOpenDashboardPath={onOpenDashboardPath} />
+                  <Fragment key={proposal.id}>
+                    {renderProposal?.(proposal) ?? <CopilotProposalCard proposal={proposal} canApply={applyableProposalTargets.includes(proposal.targetType)} defaultAgentId={defaultAgentId} onOpenEntity={onOpenEntity} onOpenDashboardPath={onOpenDashboardPath} />}
+                  </Fragment>
                 ))}
               </div>
             ) : null}

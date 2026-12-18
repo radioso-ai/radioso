@@ -301,6 +301,22 @@ describe('deriveCopilotPageContext', () => {
     })
   })
 
+  it('sends the unticked items of a bundle with the apply, and nothing when none are unticked', async () => {
+    requestMock.mockResolvedValue({ status: 'applied' })
+    const { copilotApi } = await import('@/lib/api-copilot')
+    requestMock.mockClear()
+
+    await copilotApi.applyProposal('proposal-1', undefined, { excludedItemKeys: [] })
+    await copilotApi.applyProposal('proposal-2', 'workspace-1', { excludedItemKeys: ['greeting', 'rule-1'] })
+
+    expect(requestMock).toHaveBeenNthCalledWith(1, '/copilot/proposals/proposal-1/apply', { method: 'POST', headers: undefined }, { withSession: true })
+    expect(requestMock).toHaveBeenNthCalledWith(2, '/copilot/proposals/proposal-2/apply', {
+      method: 'POST',
+      body: JSON.stringify({ excludedItemKeys: ['greeting', 'rule-1'] }),
+      headers: { 'Content-Type': 'application/json', 'X-Radioso-CSRF': '1', 'X-Workspace-Id': 'workspace-1' },
+    }, { withSession: true })
+  })
+
   it('assembles bounded v2 page context', async () => {
     const { buildCopilotPageContext } = await import('@/lib/api-copilot')
     expect(buildCopilotPageContext(

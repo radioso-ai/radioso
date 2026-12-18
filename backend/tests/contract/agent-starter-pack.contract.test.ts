@@ -79,7 +79,52 @@ const fakeModel = vi.fn(async (input: ModelInferenceRequest) => {
   }
 });
 
+const germanFallbackText = {
+  triggerDescription: "Der Besucher möchte dem Team eine Nachricht hinterlassen.",
+  requestDescription: "Das Anliegen des Besuchers",
+  contactDescription: "Die E-Mail-Adresse für die Antwort",
+  askRequest: "Frage, worum sich das Team kümmern soll.",
+  askContact: "Frage nach der E-Mail-Adresse für die Antwort.",
+  closing: "Sage, dass die Nachricht weitergegeben wird.",
+  noticeSubject: "Ein Besucher hat eine Nachricht hinterlassen",
+  noticeIntro: "Ein Besucher bittet um Hilfe.",
+};
+
 describe("starter pack draft contract", () => {
+  it("answers with the message-taking routine, valid and in German, when the drafted routine never validates", async () => {
+    // The declared slot is never used, so the routine never validates, whatever the repair says.
+    const unusable = { ...routineDraft, steps: routineDraft.steps.map((step) => ({ ...step, instruction: "Frage nach dem Termin." })), terminals: [{ ...routineDraft.terminals[0]!, instruction: "Bestätige." }] };
+    const model = vi.fn(async (input: ModelInferenceRequest) => {
+      switch (input.operation.operation) {
+        case "response_language_detection":
+          return textResult('{"responseLanguage":"German"}');
+        case "draft_starter_pack":
+          return textResult(JSON.stringify(germanPack));
+        case "draft_fallback_routine_text":
+          return textResult(JSON.stringify(germanFallbackText));
+        default:
+          return textResult(JSON.stringify({ draft: unusable }));
+      }
+    });
+    const { app } = createTestApp({ chatInferencePipelineComplete: model });
+    const { token } = await issueTestToken(app, "starter-pack-fallback@example.com");
+    const authorization = `Bearer ${token}`;
+    const agent = await request(app).post("/api/v1/agents").set("Authorization", authorization).send({ name: "Zahnarztpraxis" }).expect(201);
+
+    const draft = await request(app)
+      .post(`/api/v1/agents/${agent.body.id}/starter-pack/draft`)
+      .set("Authorization", authorization)
+      .send({ purpose: "Hilf Besuchern unserer Zahnarztpraxis, Termine zu buchen." })
+      .expect(200);
+
+    expect(draft.body.routineOrigin).toBe("fallback");
+    const routine = draft.body.items.find((item: { kind: string }) => item.kind === "routine");
+    expect(routine).toMatchObject({
+      validation: { ok: true, diagnostics: [] },
+      routine: { name: "termin-buchen", activation: { triggerDescription: germanFallbackText.triggerDescription }, terminals: [expect.objectContaining({ kind: "handoff" })] },
+    });
+  });
+
   it("drafts German directives and exactly one routine without saving anything", async () => {
     const { app } = createTestApp({ chatInferencePipelineComplete: fakeModel });
     const { token } = await issueTestToken(app, "starter-pack-draft@example.com");
@@ -103,6 +148,7 @@ describe("starter pack draft contract", () => {
       .expect(200);
 
     expect(draft.body.outputLanguage).toBe("German");
+    expect(draft.body.routineOrigin).toBe("drafted");
     const routines = draft.body.items.filter((item: { kind: string }) => item.kind === "routine");
     expect(routines).toHaveLength(1);
     // The routine definition is drafted in its own model call; it gets the same detected language.

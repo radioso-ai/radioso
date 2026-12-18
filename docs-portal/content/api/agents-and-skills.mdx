@@ -356,11 +356,13 @@ be in any language; the suggestions come back in the language it is written in.
 
 The response holds one to six directives and exactly one routine. Each item has
 an `itemKey`, and `outputLanguage` is the language that was detected (`null`
-when it could not be told, in which case the suggestions mirror the purpose):
+when it could not be told, in which case the suggestions mirror the purpose).
+`routineOrigin` says how the routine came to be:
 
 ```json
 {
   "outputLanguage": "German",
+  "routineOrigin": "drafted",
   "items": [
     {
       "itemKey": "directive-1",
@@ -393,6 +395,16 @@ each value the routine collects is marked in it with an `@key`, which becomes
 one of the routine's slots. `validation` is the routine validator's result, and
 `conflict` is `name_exists` when the agent already has an item with that name;
 applying a pack that includes it is refused.
+
+`routineOrigin` is `drafted` when the model's first draft of the routine
+validates. It is `repaired` when the first draft did not validate and a second
+draft, written with the first one's validation diagnostics in front of the
+model, does. When neither validates, it is `fallback`: the routine is a
+message-taking routine whose structure is fixed. It collects the visitor's
+request and email address, then hands off to your team with replies going to
+that address. Its text is written in the language of the suggestions. A
+`fallback` routine always validates, and you can edit it like any other draft
+item.
 
 Apply the items you keep with `POST /api/v1/agents/{agentId}/starter-pack/apply`.
 Send only the selected items, and an `idempotencyKey` you choose: 8 to 128

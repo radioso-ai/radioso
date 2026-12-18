@@ -34,7 +34,7 @@ const starterPackDirectiveInputSchema = authoredDirectiveInputSchema.omit({ rout
  * Limits and the built-in-name rule are not repeated here; every kept directive must also pass
  * `starterPackDirectiveInputSchema`, so a draft never suggests a directive apply would refuse.
  */
-const starterPackDirectiveDraftSchema = z.object({
+export const starterPackDirectiveDraftSchema = z.object({
   name: nonEmpty(),
   condition: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("always") }),
@@ -102,6 +102,32 @@ export const parseStarterPackDraftModelOutput = (
   };
 };
 
+/** How the pack's routine came to be: drafted as written, redrafted once after validation, or the fixed message-taking routine. */
+export const starterPackRoutineOrigins = ["drafted", "repaired", "fallback"] as const;
+export type StarterPackRoutineOrigin = (typeof starterPackRoutineOrigins)[number];
+
+/** What a caller that already knows the business hands the drafter, so the pack fits it. The operator's own facts only. */
+export const starterPackFactsSchema = z.object({
+  businessName: nonEmpty().max(200).optional(),
+  firstQuestion: nonEmpty().max(2_000).optional(),
+  handOffSituations: z.array(nonEmpty().max(300)).max(2).optional(),
+}).strict();
+export type StarterPackFacts = z.infer<typeof starterPackFactsSchema>;
+
+/**
+ * Optional input to the draft service beyond the purpose; the HTTP request body carries none of it.
+ * `procedure` is the operator's own procedure and becomes the routine's prose as written.
+ * `outputLanguage` is a language label such as "German" and replaces detection.
+ * `routineOptional` lets the draft come back with directives only when not even the fallback
+ * routine could be written, instead of failing.
+ */
+export interface StarterPackBriefInput {
+  procedure?: string;
+  facts?: StarterPackFacts;
+  outputLanguage?: string;
+  routineOptional?: boolean;
+}
+
 export interface StarterPackDraft extends StarterPackDraftModelOutput {
   /** The detected language label (for example "German"), or null when detection gave no usable answer. */
   outputLanguage: string | null;
@@ -137,11 +163,13 @@ export type StarterPackDraftItem =
   };
 
 /**
- * Response of the draft endpoint: reviewable suggestions, nothing saved. `items` always holds
- * exactly one routine item.
+ * Response of the draft endpoint: reviewable suggestions, nothing saved. `items` holds exactly
+ * one routine item unless `routineOrigin` is null.
  */
 export interface StarterPackDraftResponse {
   outputLanguage: string | null;
+  /** Null only when the caller set `routineOptional` and no routine could be written; the HTTP route never does. */
+  routineOrigin: StarterPackRoutineOrigin | null;
   items: StarterPackDraftItem[];
 }
 

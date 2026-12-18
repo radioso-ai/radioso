@@ -3,6 +3,7 @@ import { agentRevisionLockKey } from "../../db/repositories/agentDraftMutation.j
 import { AgentStarterPackApplyRepository } from "../../db/repositories/agentStarterPackApplyRepository.js";
 import type { AuthoredDirectiveService } from "../../modules/agents/public.js";
 import {
+  ModelFallbackRoutineTextWriter,
   StarterPackApplyService,
   StarterPackDraftGenerator,
   StarterPackDraftService,
@@ -100,8 +101,12 @@ export const buildStarterPackDraftService = (input: {
   chatReadiness: Pick<ChatReadiness, "assertChatConfigured">;
   logger: Pick<AppLogger, "info" | "warn">;
   telemetryService?: Pick<TelemetryService, "emit">;
-}): StarterPackDraftService =>
-  new StarterPackDraftService({
+}): StarterPackDraftService => {
+  // Forwards the abort signal, so a client that disconnects stops the model call.
+  const textGenerationClient = {
+    complete: async (request: Parameters<ModelInferencePipeline["complete"]>[0]) => (await input.chatInferencePipeline.complete(request)).text,
+  };
+  return new StarterPackDraftService({
     agents: input.agentRepository,
     directives: { list: (workspaceId, agentId) => input.authoredDirectiveService.list(workspaceId, agentId) },
     routines: {
@@ -114,13 +119,13 @@ export const buildStarterPackDraftService = (input: {
     },
     chatReadiness: input.chatReadiness,
     logger: input.logger,
+    ...(input.telemetryService ? { telemetryService: input.telemetryService } : {}),
+    fallbackText: new ModelFallbackRoutineTextWriter({ textGenerationClient }),
     generator: new StarterPackDraftGenerator({
-      // Forwards the abort signal, so a client that disconnects stops the model call.
-      textGenerationClient: {
-        complete: async (request) => (await input.chatInferencePipeline.complete(request)).text,
-      },
+      textGenerationClient,
       languageDetector: input.languageDetector,
       logger: input.logger,
       telemetryService: input.telemetryService,
     }),
   });
+};

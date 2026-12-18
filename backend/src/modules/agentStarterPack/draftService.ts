@@ -1,11 +1,20 @@
 import { AppError, notFound } from "../../shared/domain/errors.js";
 import { describeProviderFailure } from "../../shared/infra/llm/providerErrors.js";
-import { INVALID_ROUTINE_DRAFT_CODE, type RoutineDefinitionDraftInput, type RoutineValidationResult } from "../routines/public.js";
+import type { TelemetryService } from "../../shared/observability/telemetry/telemetryService.js";
+import {
+  INVALID_ROUTINE_DRAFT_CODE,
+  type RoutineDefinitionDraftInput,
+  type RoutineValidationDiagnostic,
+  type RoutineValidationResult,
+} from "../routines/public.js";
 import type {
+  StarterPackBriefInput,
   StarterPackDraftItem,
   StarterPackDraftResponse,
   StarterPackItemConflict,
+  StarterPackRoutineOrigin,
 } from "./contracts.js";
+import { buildFallbackRoutine, type FallbackRoutineTextWriter } from "./fallbackRoutine.js";
 import { invalidStarterPackDraftError, type StarterPackAgentContext, type StarterPackDraftGenerator } from "./draftGenerator.js";
 
 /**
@@ -34,12 +43,18 @@ export interface StarterPackDraftServiceOptions {
       workspaceId: string,
       agentId: string,
       input: { prose: string },
-      options: { outputLanguage?: string; name: string; signal?: AbortSignal },
+      options: { outputLanguage?: string; name: string; repair?: RoutineValidationDiagnostic[]; signal?: AbortSignal },
     ): Promise<{ draft: RoutineDefinitionDraftInput; validation: RoutineValidationResult }>;
   };
   chatReadiness: { assertChatConfigured(workspaceId: string): Promise<void> };
+  /** Writes the words of the message-taking routine the draft falls back to. */
+  fallbackText: FallbackRoutineTextWriter;
   generator: Pick<StarterPackDraftGenerator, "generate">;
-  logger: { warn(bindings: Record<string, unknown>, message: string): void };
+  logger: {
+    info(bindings: Record<string, unknown>, message: string): void;
+    warn(bindings: Record<string, unknown>, message: string): void;
+  };
+  telemetryService?: Pick<TelemetryService, "emit">;
 }
 
 interface StarterPackDraftRequestOptions {
@@ -49,7 +64,11 @@ interface StarterPackDraftRequestOptions {
    * caller spends its rate-limit budget here, so a request refused for those reasons spends none.
    */
   beforeModelCalls?: () => Promise<void>;
+  /** The operator's procedure, facts and language, from a caller that has them. The HTTP route passes none. */
+  brief?: StarterPackBriefInput;
 }
+
+type RoutineAttempt = { draft: RoutineDefinitionDraftInput; validation: RoutineValidationResult };
 
 const llmUnavailable = (): AppError =>
   new AppError(
@@ -79,7 +98,7 @@ export class StarterPackDraftService {
     }
     await this.options.chatReadiness.assertChatConfigured(workspaceId);
     await requestOptions.beforeModelCalls?.();
-    const { signal } = requestOptions;
+    const { signal, brief } = requestOptions;
     const asModelFailure = (error: unknown): unknown => this.asModelFailure(error, { workspaceId, agentId, signal });
 
     const [directives, routines] = await Promise.all([
@@ -95,27 +114,74 @@ export class StarterPackDraftService {
       purpose,
       existingDirectiveNames: [...directiveNames],
       existingRoutineNames: [...routineNames],
+      ...(brief?.procedure ? { procedure: brief.procedure } : {}),
+      ...(brief?.facts ? { facts: brief.facts } : {}),
+      ...(brief?.outputLanguage ? { outputLanguage: brief.outputLanguage } : {}),
       signal,
     }).catch((error: unknown) => { throw asModelFailure(error); });
 
-    // The pack's one routine is drafted in a second model call; the language detected for the
-    // pack goes with it, so the routine's user-facing text matches the directives'. The pack's
-    // routine name was chosen with the agent's taken names in view, so the drafter uses it, and
-    // validates under it, instead of suggesting its own.
-    const routineDraft = await this.options.routineDrafter
-      .draft(
-        workspaceId,
-        agentId,
-        { prose: pack.routine.procedure },
-        {
-          ...(pack.outputLanguage ? { outputLanguage: pack.outputLanguage } : {}),
-          name: pack.routine.name,
-          ...(signal ? { signal } : {}),
-        },
-      )
-      .catch((error: unknown) => { throw asModelFailure(error); });
-    const routine = routineDraft.draft;
-    const routineNameTaken = await this.options.routines.findCreateConflict(workspaceId, agentId, routine.name) !== null;
+    // The pack's one routine is drafted in a second model call, from the operator's own procedure
+    // when the caller has one. The language detected for the pack goes with it, so the routine's
+    // user-facing text matches the directives'. The pack's routine name was chosen with the agent's
+    // taken names in view, so the drafter uses it, and validates under it, instead of suggesting
+    // its own.
+    const prose = brief?.procedure ?? pack.routine.procedure;
+    const outputLanguage = pack.outputLanguage ?? undefined;
+    const attempt = async (repair?: RoutineValidationDiagnostic[]): Promise<RoutineAttempt | null> => {
+      try {
+        return await this.options.routineDrafter.draft(
+          workspaceId,
+          agentId,
+          { prose },
+          {
+            ...(outputLanguage ? { outputLanguage } : {}),
+            name: pack.routine.name,
+            ...(repair ? { repair } : {}),
+            ...(signal ? { signal } : {}),
+          },
+        );
+      } catch (error) {
+        // A procedure the drafter cannot turn into a routine is a failed attempt, not a failed request.
+        if (error instanceof AppError && error.code === INVALID_ROUTINE_DRAFT_CODE) {
+          return null;
+        }
+        throw asModelFailure(error);
+      }
+    };
+
+    let routineOrigin: StarterPackRoutineOrigin | null = "drafted";
+    let routineDraft = await attempt();
+    const repairAttempted = routineDraft === null || !routineDraft.validation.ok;
+    const diagnostics = routineDraft?.validation.diagnostics ?? [];
+    if (repairAttempted) {
+      const repaired = await attempt(diagnostics);
+      routineDraft = repaired?.validation.ok ? repaired : null;
+      routineOrigin = routineDraft ? "repaired" : "fallback";
+    }
+    if (routineDraft === null) {
+      const text = await this.options.fallbackText
+        .write({ workspaceId, agentId, outputLanguage: outputLanguage ?? null, context: prose, signal })
+        .catch((error: unknown) => {
+          if (brief?.routineOptional && !signal?.aborted) {
+            this.options.logger.warn({ workspaceId, agentId, ...describeProviderFailure(error) }, "starter_pack_fallback_text_failed");
+            return null;
+          }
+          throw asModelFailure(error);
+        });
+      if (text) {
+        const fallback = buildFallbackRoutine({ name: pack.routine.name, text });
+        routineDraft = { draft: fallback, validation: { ok: true, diagnostics: [] } };
+      } else if (brief?.routineOptional) {
+        routineOrigin = null;
+      } else {
+        throw invalidStarterPackDraftError();
+      }
+    }
+    await this.recordOrigin({ workspaceId, agentId, routineOrigin, repairAttempted, diagnostics });
+
+    const routineNameTaken = routineDraft
+      ? await this.options.routines.findCreateConflict(workspaceId, agentId, routineDraft.draft.name) !== null
+      : false;
 
     const items: StarterPackDraftItem[] = [
       ...pack.directives.map((directive, index): StarterPackDraftItem => ({
@@ -124,16 +190,42 @@ export class StarterPackDraftService {
         directive,
         conflict: conflictFor(directive.name, directiveNames),
       })),
-      {
+      ...(routineDraft ? [{
         itemKey: "routine-1",
-        kind: "routine",
-        routine,
-        procedure: pack.routine.procedure,
+        kind: "routine" as const,
+        routine: routineDraft.draft,
+        procedure: prose,
         validation: routineDraft.validation,
-        conflict: routineNameTaken ? "name_exists" : null,
-      },
+        conflict: routineNameTaken ? "name_exists" as const : null,
+      }] : []),
     ];
-    return { outputLanguage: pack.outputLanguage, items };
+    return { outputLanguage: pack.outputLanguage, routineOrigin, items };
+  }
+
+  /** Counts and enums only: never the procedure, the diagnostics' text, or the fallback's words. */
+  private async recordOrigin(input: {
+    workspaceId: string;
+    agentId: string;
+    routineOrigin: StarterPackRoutineOrigin | null;
+    repairAttempted: boolean;
+    diagnostics: readonly RoutineValidationDiagnostic[];
+  }): Promise<void> {
+    const diagnosticCodes = [...new Set(input.diagnostics.map((diagnostic) => diagnostic.code))];
+    this.options.logger.info({
+      workspaceId: input.workspaceId,
+      agentId: input.agentId,
+      routineOrigin: input.routineOrigin ?? "none",
+      repairAttempted: input.repairAttempted,
+      diagnosticCodes,
+    }, "starter_pack_routine_origin");
+    await this.options.telemetryService?.emit({
+      eventType: "agent_starter_pack.draft.routine_origin",
+      severity: input.routineOrigin === "drafted" ? "info" : "warn",
+      correlation: { workspaceId: input.workspaceId },
+      metrics: { diagnosticCount: input.diagnostics.length },
+      tags: { routine_origin: input.routineOrigin ?? "none", repair_attempted: String(input.repairAttempted) },
+      metadata: { agentId: input.agentId },
+    }).catch(() => undefined);
   }
 
   /**

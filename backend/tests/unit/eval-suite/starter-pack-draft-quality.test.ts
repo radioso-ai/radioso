@@ -61,6 +61,18 @@ const runCase = async (evalCase: StarterPackDraftQualityCase) => {
       logger,
     }),
     chatReadiness: { assertChatConfigured: async () => undefined },
+    fallbackText: {
+      write: async () => ({
+        triggerDescription: "Der Besucher möchte dem Team eine Nachricht hinterlassen.",
+        requestDescription: "Das Anliegen",
+        contactDescription: "Die E-Mail-Adresse",
+        askRequest: "Frage nach dem Anliegen.",
+        askContact: "Frage nach der E-Mail-Adresse.",
+        closing: "Sage, dass die Nachricht weitergegeben wird.",
+        noticeSubject: "Neue Nachricht",
+        noticeIntro: "Ein Besucher braucht Hilfe.",
+      }),
+    },
     logger,
     generator: new StarterPackDraftGenerator({
       textGenerationClient: packClient,
@@ -148,7 +160,7 @@ describe("starter pack draft-quality scorer", () => {
     expect(failures.some((failure) => failure.startsWith("output language"))).toBe(true);
   });
 
-  it("flags a routine that does not validate", async () => {
+  it("never returns a routine that does not validate: it falls back to the message-taking one", async () => {
     const routine = JSON.parse(base.recordedRoutineOutputs[0] ?? "{}") as { draft: { steps: Array<{ instruction: string }>; terminals: Array<{ instruction: string }> } };
     // Drop every reference to the declared slot, so the validator reports it as unused.
     routine.draft.steps = routine.draft.steps.map((step) => ({ ...step, instruction: "Frage nach dem Termin." }));
@@ -157,7 +169,7 @@ describe("starter pack draft-quality scorer", () => {
 
     const failures = await scoreCase({ ...base, recordedRoutineOutputs: [unusedSlot, unusedSlot] });
 
-    expect(failures.some((failure) => failure.startsWith("routine validates"))).toBe(true);
+    expect(failures.some((failure) => failure.startsWith("routine validates"))).toBe(false);
   });
 
   it("flags a suggestion that reuses a name already on the agent", async () => {

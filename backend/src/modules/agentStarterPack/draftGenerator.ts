@@ -17,6 +17,7 @@ import {
   parseStarterPackDraftModelOutput,
   starterPackPurposeSchema,
   type StarterPackDraft,
+  type StarterPackFacts,
 } from "./contracts.js";
 
 export const STARTER_PACK_DRAFT_PROMPT_PATH = "agent-setup/starter-pack-draft.md";
@@ -54,6 +55,11 @@ interface StarterPackDraftGenerationInput {
   purpose: string;
   existingDirectiveNames?: readonly string[];
   existingRoutineNames?: readonly string[];
+  /** The operator's own procedure and facts; the pack is drafted to fit them. */
+  procedure?: string;
+  facts?: StarterPackFacts;
+  /** A language label that replaces detection. */
+  outputLanguage?: string;
   signal?: AbortSignal;
 }
 
@@ -69,7 +75,7 @@ const reservedDirectiveNames = (): string[] => defaultAnswerDirectives.map((dire
 // `<` or `>` and stays on its line; an opening tag is bare, self-closing, or carries `name=value`
 // attributes. Serialized data is stripped per string value, before JSON encoding, so a match can
 // never span JSON structure.
-const BLOCK_NAMES = "(?:purpose|agent_context|names_in_use)";
+const BLOCK_NAMES = "(?:purpose|agent_context|names_in_use|brief_context)";
 const ATTRIBUTE_VALUE = String.raw`(?:"[^"\n]*"|'[^'\n]*'|[^\s"'<>=]+)`;
 const PROMPT_BLOCK_TAG = new RegExp(
   [
@@ -112,6 +118,8 @@ export const buildStarterPackDraftPrompt = (input: {
   outputLanguageInstruction: string;
   existingDirectiveNames?: readonly string[];
   existingRoutineNames?: readonly string[];
+  procedure?: string;
+  facts?: StarterPackFacts;
 }): string =>
   renderPromptTemplate(STARTER_PACK_DRAFT_PROMPT_PATH, {
     output_language_instruction: input.outputLanguageInstruction,
@@ -126,6 +134,7 @@ export const buildStarterPackDraftPrompt = (input: {
       routines: [...(input.existingRoutineNames ?? [])],
     }),
     purpose: stripPromptBlockTags(input.purpose),
+    brief_context: serializePromptData({ procedure: input.procedure ?? null, facts: input.facts ?? null }),
   });
 
 export const invalidStarterPackDraftError = (): AppError =>
@@ -146,7 +155,9 @@ export class StarterPackDraftGenerator {
     const purpose = this.parsePurpose(input.purpose);
     const requestId = randomUUID();
 
-    const detection = await this.detectOutputLanguage(input.workspaceId, input.agent.id, requestId, purpose, input.signal);
+    const detection: ResponseLanguageDetection = input.outputLanguage
+      ? { responseLanguage: input.outputLanguage }
+      : await this.detectOutputLanguage(input.workspaceId, input.agent.id, requestId, purpose, input.signal);
     const outputLanguage = detection.responseLanguage ?? null;
 
     const prompt = buildStarterPackDraftPrompt({
@@ -155,6 +166,8 @@ export class StarterPackDraftGenerator {
       outputLanguageInstruction: renderOutputLanguageInstruction(detection.responseLanguage),
       existingDirectiveNames: input.existingDirectiveNames,
       existingRoutineNames: input.existingRoutineNames,
+      procedure: input.procedure,
+      facts: input.facts,
     });
 
     const attempts = [

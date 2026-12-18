@@ -50,6 +50,8 @@ export type RoutineDraftAssistActionCatalogEntry = z.infer<typeof routineDraftAs
 type RoutineDraftAssistOptions = {
   outputLanguage?: string;
   name?: string;
+  /** Diagnostics from an earlier draft of the same procedure; the first prompt asks the model to revise against them. */
+  repair?: RoutineValidationDiagnostic[];
   signal?: AbortSignal;
 };
 type RoutineDraftAssistResponse = {
@@ -332,7 +334,8 @@ export class RoutineDraftAssistService {
    * `options.outputLanguage` is a language label a caller already detected (for example
    * "German"). Without one, the draft mirrors the procedure's own language. `options.name` is a
    * name the caller already chose: every attempt takes it before validation, so the returned
-   * validation describes the routine under that name. `options.signal` aborts the model calls.
+   * validation describes the routine under that name. `options.repair` carries the diagnostics of
+   * an earlier draft, so the model revises against them. `options.signal` aborts the model calls.
    */
   async draft(
     workspaceId: string,
@@ -345,13 +348,14 @@ export class RoutineDraftAssistService {
     const actionCatalog = await this.resolveActionCatalog(workspaceId, agentId);
     const requestId = randomUUID();
     const variableHints = extractVariableHints(parsedInput.prose, actionCatalog);
-    const prompt = this.buildPrompt(
+    const basePrompt = this.buildPrompt(
       agent,
       parsedInput,
       variableHints,
       actionCatalog,
       renderOutputLanguageInstruction(options.outputLanguage, "the procedure"),
     );
+    const prompt = options.repair?.length ? appendValidationDiagnosticsToPrompt(basePrompt, options.repair) : basePrompt;
 
     const primary = await this.callLlm({
       workspaceId,

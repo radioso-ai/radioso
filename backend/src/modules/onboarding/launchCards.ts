@@ -4,7 +4,7 @@ import type { BriefRecord, BriefStore } from "./contracts/briefs.js";
 import type { FirstConversationAudit, FirstConversationSource } from "./contracts/firstConversation.js";
 import type { AgentLiveSurface } from "./contracts/setupOutcomes.js";
 import { assistantNameOf, guestsGetOf, launchCardRefSchemas, type LaunchCardAnswer } from "./domain/launchCards.js";
-import { handOffResultOfConversation } from "./domain/handOffDelivery.js";
+import { handOffRecipientOf, handOffResultOfConversation } from "./domain/handOffDelivery.js";
 
 interface LaunchCardsDependencies {
   readonly briefs: Pick<BriefStore, "find" | "listSlots" | "markFirstConversation">;
@@ -71,6 +71,7 @@ export class LaunchCards {
       routine: facts.routine,
       // Read from the delivery row on every presentation, so a queued notice shows as sent once dispatch records it.
       result: handOffResultOfConversation(facts),
+      recipient: handOffRecipientOf(facts),
       answeredBy: brief.firstConversationId === facts.conversationId ? brief.firstConversationBy : null,
     };
   }

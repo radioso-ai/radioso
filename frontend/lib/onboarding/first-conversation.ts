@@ -13,6 +13,8 @@ interface FirstConversationData {
   result: { kind: HandOffResultKind; reason: NoticeRefusalReason | null }
   /** Whose the conversation was once the operator said so; null while the question is open. */
   answeredBy: 'operator' | 'visitor' | null
+  /** The operator's own notice destination, when the notice went out. */
+  recipient: string | null
 }
 
 const RESULT_KINDS: readonly HandOffResultKind[] = ['handoff_sent', 'mail_not_sent', 'notice_refused', 'notice_queued', 'routine_running', 'answered']
@@ -33,6 +35,7 @@ export const readFirstConversation = (data: Record<string, unknown>): FirstConve
     channel: CHANNELS.find((candidate) => candidate === data.channel) ?? null,
     routine: isRecord(routine) ? { outcome: OUTCOMES.find((candidate) => candidate === routine.outcome) ?? null } : null,
     result: { kind, reason: REFUSALS.find((candidate) => candidate === result.reason) ?? null },
+    recipient: typeof data.recipient === 'string' && data.recipient ? data.recipient : null,
     answeredBy: data.answeredBy === 'operator' || data.answeredBy === 'visitor' ? data.answeredBy : null,
   }
 }
@@ -41,8 +44,8 @@ export const readFirstConversation = (data: Record<string, unknown>): FirstConve
  * The hand-off's result as one line. A notice the mail driver recorded without sending, the common
  * state of a new server, points at the mail-setup page; a refused notice names its reason.
  */
-export const resultLine = (result: FirstConversationData['result'], copy: Pick<LaunchCopy, 'fcResults' | 'fcRefusals'>): { text: string; mailSetupHelp: boolean } => {
-  const base = copy.fcResults[result.kind]
+export const resultLine = (result: FirstConversationData['result'], copy: Pick<LaunchCopy, 'fcResults' | 'fcRefusals' | 'fcNoticeSentTo'>, recipient: string | null = null): { text: string; mailSetupHelp: boolean } => {
+  const base = result.kind === 'handoff_sent' && recipient ? copy.fcNoticeSentTo(recipient) : copy.fcResults[result.kind]
   const text = result.kind === 'notice_refused' && result.reason ? `${base}: ${copy.fcRefusals[result.reason]}` : base
   return { text, mailSetupHelp: result.kind === 'mail_not_sent' }
 }

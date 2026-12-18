@@ -44,6 +44,7 @@ describe('the first conversation card’s facts', () => {
       channel: 'anonymous',
       routine: { outcome: 'handoff' },
       result: { kind: 'handoff_sent', reason: null },
+      recipient: null,
       answeredBy: null,
     })
     expect(readFirstConversation({ ...base, channel: 'phone', routine: null, result: { kind: 'notice_refused', reason: 'skipped_cap' }, answeredBy: 'visitor' })).toMatchObject({ channel: null, routine: null, result: { reason: 'skipped_cap' }, answeredBy: 'visitor' })
@@ -53,6 +54,9 @@ describe('the first conversation card’s facts', () => {
   it('words every result of the hand-off table, with the mail-setup help only for a notice not sent', () => {
     const line = (kind: string, reason: string | null = null) => resultLine({ kind: kind as 'answered', reason: reason as null }, copy)
     expect(line('handoff_sent')).toEqual({ text: 'Details taken, notice sent', mailSetupHelp: false })
+    expect(resultLine({ kind: 'handoff_sent', reason: null }, copy, 'maya@stillwater.example').text).toBe('Details taken, notice sent to maya@stillwater.example')
+    expect(resultLine({ kind: 'handoff_sent', reason: null }, onboardingCopyFor('de'), 'maya@stillwater.example').text).toContain('maya@stillwater.example')
+    expect(readFirstConversation({ ...base, result: { kind: 'handoff_sent' }, recipient: 'maya@stillwater.example' })?.recipient).toBe('maya@stillwater.example')
     expect(line('mail_not_sent')).toEqual({ text: 'Notice recorded, not sent: this server has no mail set up', mailSetupHelp: true })
     expect(line('notice_queued').text).toBe('Notice queued')
     expect(line('notice_refused', 'skipped_unconfirmed')).toEqual({ text: 'Notice not sent: the address is not confirmed', mailSetupHelp: false })

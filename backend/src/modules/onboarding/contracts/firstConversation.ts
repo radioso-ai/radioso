@@ -26,6 +26,8 @@ export interface FirstConversationFacts {
   /** Some routine run of the conversation ended in a hand-off. */
   readonly routineHandedOff: boolean;
   readonly latestDelivery: string | null;
+  /** The operator's own notice destination the latest delivery went to; never visitor text. */
+  readonly latestDeliveryRecipient?: string | null;
 }
 
 export interface FirstConversationSource {

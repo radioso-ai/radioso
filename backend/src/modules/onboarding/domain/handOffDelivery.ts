@@ -55,6 +55,10 @@ export const handOffResultOf = (input: { readonly delivery: string | null; reado
   return { kind: "notice_refused", reason: delivery.reason };
 };
 
+/** Where a notice that went out was sent: the operator's own destination, and null for any notice that did not go out. */
+export const handOffRecipientOf = (facts: Pick<FirstConversationFacts, "latestDelivery" | "latestDeliveryRecipient">): string | null =>
+  facts.latestDelivery !== null && handOffDeliveryOf(facts.latestDelivery).outcome === "sent" ? (facts.latestDeliveryRecipient ?? null) : null;
+
 /** The result for a conversation as the repository read it; a run with no outcome is still open. */
 export const handOffResultOfConversation = (facts: Pick<FirstConversationFacts, "latestDelivery" | "routineHandedOff" | "routine">): HandOffResult =>
   handOffResultOf({ delivery: facts.latestDelivery, routineHandedOff: facts.routineHandedOff, routineRunning: facts.routine !== null && facts.routine.outcome === null });

@@ -142,13 +142,14 @@ describeIntegration("the first conversation (Postgres)", () => {
         routine: { routineId: "book-a-visit", outcome: "handoff" },
         routineHandedOff: true,
         latestDelivery: "not_dispatched",
+        latestDeliveryRecipient: "owner@stillwater.example",
       });
     });
 
     it("reports a conversation with no routine and no delivery as exactly that", async () => {
       const conversationId = await insertConversation({ channel: "website_embed", messages: replied });
       expect(await conversations.facts({ workspaceId, agentId, conversationId })).toMatchObject({
-        channel: "website_embed", routine: null, routineHandedOff: false, latestDelivery: null,
+        channel: "website_embed", routine: null, routineHandedOff: false, latestDelivery: null, latestDeliveryRecipient: null,
       });
     });
 

@@ -179,6 +179,7 @@ describe("the first-conversation card", () => {
       startedAt: "2026-12-02T09:30:00.000Z",
       channel: "anonymous",
       routine: { routineId: "change-a-booking", outcome: "handoff" },
+      recipient: null,
       result: { kind: "mail_not_sent" },
       answeredBy: null,
     });
@@ -190,10 +191,14 @@ describe("the first-conversation card", () => {
     const ref = { briefId, conversationId: CONVERSATION };
     w.conversations.byId.set(CONVERSATION, facts({ latestDelivery: null }));
     expect(await w.launch.presentFirstConversation({ workspaceId: WORKSPACE, cardRef: ref })).toMatchObject({ result: { kind: "notice_queued" } });
-    w.conversations.byId.set(CONVERSATION, facts({ latestDelivery: "sent" }));
-    expect(await w.launch.presentFirstConversation({ workspaceId: WORKSPACE, cardRef: ref })).toMatchObject({ result: { kind: "handoff_sent" } });
-    w.conversations.byId.set(CONVERSATION, facts({ latestDelivery: "skipped_cap" }));
-    expect(await w.launch.presentFirstConversation({ workspaceId: WORKSPACE, cardRef: ref })).toMatchObject({ result: { kind: "notice_refused", reason: "skipped_cap" } });
+    w.conversations.byId.set(CONVERSATION, facts({ latestDelivery: "sent", latestDeliveryRecipient: "maya@stillwater.example" }));
+    expect(await w.launch.presentFirstConversation({ workspaceId: WORKSPACE, cardRef: ref })).toMatchObject({ result: { kind: "handoff_sent" }, recipient: "maya@stillwater.example" });
+    // The address is shown only for a notice that went out; a refused or recorded one names no one.
+    w.conversations.byId.set(CONVERSATION, facts({ latestDelivery: "skipped_cap", latestDeliveryRecipient: "maya@stillwater.example" }));
+    const refused = await w.launch.presentFirstConversation({ workspaceId: WORKSPACE, cardRef: ref });
+    expect(refused).toMatchObject({ result: { kind: "notice_refused", reason: "skipped_cap" }, recipient: null });
+    w.conversations.byId.set(CONVERSATION, facts({ latestDelivery: "not_dispatched", latestDeliveryRecipient: "maya@stillwater.example" }));
+    expect(await w.launch.presentFirstConversation({ workspaceId: WORKSPACE, cardRef: ref })).toMatchObject({ recipient: null });
   });
 
   it("says answered when nothing was handed off, with no routine", async () => {

@@ -366,7 +366,9 @@ reads a visitor's words.
   routine handed off and dispatch has recorded nothing yet), `routine_running` (a run is
   still open) or `answered` (no hand-off so far). Both repositories return the delivery's
   stored outcome, and `domain/handOffDelivery.ts` maps it. Ray's line gets the same state
-  so far, worded as such, and never a final outcome.
+  so far, worded as such, and never a final outcome. For `handoff_sent` the card also
+  carries `recipient`, the operator's own notice destination from the delivery row
+  (`handOffRecipientOf`); Ray's line never gets it.
 - **"Was that you?"** takes `{by: "operator" | "visitor"}`. `markFirstConversation`
   writes `first_conversation_by`, `first_conversation_answered_at` and
   `setup_completed_at` in one statement, once; the same answer again is recorded again

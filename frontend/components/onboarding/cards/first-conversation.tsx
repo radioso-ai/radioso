@@ -27,7 +27,7 @@ export function FirstConversationCard({ card, receipt, answerable, copy, brief, 
   const data = readFirstConversation(card.data)
   if (!data) return receipt ? <CardReceipt text={receipt.content} copy={copy} /> : null
 
-  const result = resultLine(data.result, copy)
+  const result = resultLine(data.result, copy, data.recipient)
   const routine = routineLine(data.routine, copy)
   const answered = receipt !== null || data.answeredBy !== null
   const inbox = data.conversationId ? inboxHref(data.conversationId) : null

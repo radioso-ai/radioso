@@ -51,7 +51,7 @@ For a workspace nothing has happened in, the setup state includes:
 - `live` reports `no_public_door` when the agent is published and neither the hosted chat link nor the website embed is on.
 - `first_conversation` reports `unconfirmed` once it is done, then `by_operator` or `by_visitor` after a teammate says in the onboarding thread whose that conversation was.
 
-`onboarding.state` is `eligible` for a workspace nothing has happened in and `ineligible` once the workspace is live, has been talked to, or has dismissed setup. It is `open` while an onboarding brief is being filled and `done` once a teammate has answered whose the first conversation was. `shouldShowFirstRun` is true while the state is `eligible`. It is workspace state, so dismissing setup follows the operator to another browser or device.
+`onboarding.state` is `eligible` for a workspace nothing has happened in and `ineligible` once the workspace is live, has been talked to, or has dismissed setup, which holds even after a brief was started. It is `open` while an onboarding brief is being filled and setup is not dismissed and `done` once a teammate has answered whose the first conversation was. `shouldShowFirstRun` is true while the state is `eligible`. It is workspace state, so dismissing setup follows the operator to another browser or device.
 
 The step fields `skippedSteps`, `hasNotifyDestination`, and `hasNotifyDeliveryConfirmed` are computed from the outcomes and stay in the response for clients that read them. New code reads `outcomes`.
 

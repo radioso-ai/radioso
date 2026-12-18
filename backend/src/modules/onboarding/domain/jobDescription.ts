@@ -120,7 +120,7 @@ const itemsOf = (content: Omit<JobDescriptionContent, "payload">, taken: JobDesc
       : []),
     ...(language ? [item({ itemKey: "language", kind: "language", lifecycle: "live", excludable: false, line: language })] : []),
     ...keptRules.map((rule) => item({
-      itemKey: ruleKey(rule), kind: "rule", lifecycle: "draft", excludable: true, line: rule.directive.name, origin: rule.origin, exactText: rule.directive.action,
+      itemKey: ruleKey(rule), kind: "rule", lifecycle: "draft", excludable: true, line: rule.directive.action, origin: rule.origin,
       nameTaken: taken.directiveNames.includes(rule.directive.name),
     })),
     ...(routine?.value

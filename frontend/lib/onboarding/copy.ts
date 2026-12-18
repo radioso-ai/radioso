@@ -1,4 +1,5 @@
 import type { SetupOutcome } from '@/lib/api-onboarding'
+import { LAUNCH_COPY_DE, LAUNCH_COPY_EN } from './copy-launch'
 
 /**
  * The onboarding view's interface copy in English and German: labels, buttons, captions and
@@ -17,6 +18,7 @@ const englishOrdinal = (value: number): string => {
 }
 
 const ONBOARDING_COPY_EN = {
+  ...LAUNCH_COPY_EN,
   viewTitle: 'Set up your assistant',
   planHeading: 'Setup',
   outcomes: {
@@ -153,6 +155,7 @@ export type OnboardingCopy = typeof ONBOARDING_COPY_EN
 
 // Formal "Sie" throughout, as in the shipped embed locale packs.
 const ONBOARDING_COPY_DE: OnboardingCopy = {
+  ...LAUNCH_COPY_DE,
   viewTitle: 'Richten Sie Ihren Assistenten ein',
   planHeading: 'Einrichtung',
   outcomes: {

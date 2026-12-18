@@ -457,7 +457,7 @@ describe("the onboarding thread as composition wires it", () => {
 
     const shown = events.filter((event) => event.event === "card").map((event) => event.data as CopilotCardView);
     expect(shown).toEqual([expect.objectContaining({ cardType: "question", data: expect.objectContaining({ slot: "first_question", chips: [{ index: 0, text: "Is there parking?" }] }) })]);
-    expect(toldFirst()).toContain(`The card of type "question" is shown with your reply`);
+    expect(toldFirst()).toContain(`The card of type "question" (the brief's "first_question" question) is shown with your reply`);
     const reloaded = await world.copilotService([]).get(WORKSPACE, OPERATOR, thread);
     expect(reloaded?.messages.at(-1)).toMatchObject({ role: "copilot", content: "Thanks. Now the question your guests ask most.", cards: shown });
 
@@ -500,7 +500,9 @@ describe("the onboarding thread as composition wires it", () => {
     const events = await world.turn(world.copilotServiceOver(gateway), thread, { message: "Pasted text: Guest guide", cardAnswer: { cardId: more[0].cardId, answer: { text: "Breakfast runs from seven to ten.", title: "Guest guide" } } });
 
     expect(events.filter((event) => event.event === "card")).toEqual([]);
-    expect(toldFirst()).toContain(`The card of type "question" is still open above`);
+    expect(toldFirst()).toContain(`The card of type "question" (the brief's "first_question" question) is still open above`);
+    // Ray is told to name what the brief asks, not to describe the card as a question already answered.
+    expect(toldFirst()).toContain("names what the context's `openCard` asks");
     const questionCards = (await world.repository.listCards({ workspaceId: WORKSPACE, conversationId: thread })).filter((card) => card.cardType === "question");
     expect(questionCards).toHaveLength(1);
   });

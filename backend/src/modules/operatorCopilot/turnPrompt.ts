@@ -26,14 +26,15 @@ export interface CopilotAnsweredCardTurn {
   readonly cardType: string;
   /** The answer ended the onboarding of the assistant: this reply closes it, in Ray's ordinary mode. */
   readonly setupComplete: boolean;
-  readonly next: { readonly cardType: string; readonly placement: "shown" | "open_above" } | null;
+  readonly next: { readonly cardType: string; /** The question the card asks, for a card that asks one of several. */ readonly slot?: string; readonly placement: "shown" | "open_above" } | null;
 }
 
 const nextCardLine = (next: CopilotAnsweredCardTurn["next"]): string => {
-  if (!next) return "";
+  if (!next) return " No card is open now: point the operator to no card, and say in one line what comes next without naming one.";
+  const card = `The card of type ${JSON.stringify(next.cardType)}${next.slot ? ` (the brief's ${JSON.stringify(next.slot)} question)` : ""}`;
   return next.placement === "shown"
-    ? ` The card of type ${JSON.stringify(next.cardType)} is shown with your reply: write one line of your own that leads into it, and show no card yourself.`
-    : ` The card of type ${JSON.stringify(next.cardType)} is still open above: write one line of your own that points the operator to it, and show no card yourself.`;
+    ? ` ${card} is shown with your reply: write one line of your own that leads into it, and show no card yourself.`
+    : ` ${card} is still open above, the only card that asks anything now: write one line of your own that names what the context's \`openCard\` asks and points the operator to it, and show no card yourself.`;
 };
 
 /** `answeredCard` says the message is the label of a card the operator clicked, whose answer is already recorded; tools that record the operator's words record nothing on that turn. */
@@ -48,6 +49,6 @@ export const buildCopilotTurnInput = (pageContext: CopilotPageContext, priorTran
     "- rendered entities (typed data):",
     JSON.stringify(pageContext.entities),
   ].join("\n");
-  const answered = answeredCard ? `\n\nThe operator answered a card of type ${JSON.stringify(answeredCard.cardType)}; this message is the card's label. The answer is already recorded, so record nothing from this message and add nothing from it again.${answeredCard.setupComplete ? " Setup is complete: this answer was its last step, so close it with one short, warm line, ask nothing about setup, and record or show nothing." : ""}${nextCardLine(answeredCard.next)}` : "";
+  const answered = answeredCard ? `\n\nThe operator answered a card of type ${JSON.stringify(answeredCard.cardType)}; this message is the card's label, and that card is done: never call it open or above. The answer is already recorded, so record nothing from this message and add nothing from it again.${answeredCard.setupComplete ? " Setup is complete: this answer was its last step, so close it with one short, warm line, ask nothing about setup, and record or show nothing." : ""}${nextCardLine(answeredCard.next)}` : "";
   return `${priorTranscript ?? ""}${context}${answered}\n\nCurrent operator message:\n${message}`;
 };

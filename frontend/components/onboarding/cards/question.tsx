@@ -1,11 +1,12 @@
 'use client'
 
 import { Button } from '@/components/ui/button'
-import { questionCardAnswer } from '@/lib/onboarding/card-answers'
+import { isQuestionAnswered, questionCardAnswer } from '@/lib/onboarding/card-answers'
 import { CardReceipt } from './card-receipt'
 import type { OnboardingCardProps } from './registry'
 
 interface QuestionCardData {
+  slot?: string
   status: string
   chips: Array<{ index: number; text: string }>
 }
@@ -15,19 +16,19 @@ const readQuestionData = (data: Record<string, unknown>): QuestionCardData | nul
   const chips = data.chips.filter((chip): chip is { index: number; text: string } => (
     Boolean(chip) && typeof chip === 'object' && typeof (chip as { index?: unknown }).index === 'number' && typeof (chip as { text?: unknown }).text === 'string'
   ))
-  return { status: data.status, chips }
+  return { slot: typeof data.slot === 'string' ? data.slot : undefined, status: data.status, chips }
 }
 
 /**
  * One interview question: Ray's guesses from the first read as chips, and a skip. Ray's line above
  * the card asks the question; words the operator types go through the composer instead.
  */
-export function QuestionCard({ card, receipt, answerable, copy, onAnswer }: OnboardingCardProps) {
+export function QuestionCard({ card, receipt, answerable, copy, brief, onAnswer }: OnboardingCardProps) {
   const data = readQuestionData(card.data)
   if (receipt) return <CardReceipt text={receipt.content} copy={copy} />
   if (!data) return null
-  // Answered in words through the composer: the operator's own message is the answer.
-  if (data.status === 'settled' || data.status === 'skipped') return null
+  // Answered in words through the composer, or by a skip: the operator's own message is the answer, and no control is left.
+  if (isQuestionAnswered(data, brief)) return null
 
   return (
     <div className="space-y-2">

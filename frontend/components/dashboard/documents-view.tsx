@@ -1220,7 +1220,6 @@ export function DocumentsView({
                 hasNextPage={hasNextPage}
                 accountId={accountId}
                 routeState={routeState}
-                onboarding={onboarding}
                 deleteErrorById={deleteErrorById}
                 retryErrorById={retryErrorById}
                 deletingDocumentId={deletingDocumentId}

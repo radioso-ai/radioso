@@ -54,7 +54,7 @@ export class FirstConversationRepository implements FirstConversationSource {
       this.db.selectFrom("routine_runs").select("execution_id")
         .where("workspace_id", "=", workspaceId).where("conversation_id", "=", conversationId).where("outcome", "=", "handoff")
         .limit(1).executeTakeFirst(),
-      this.db.selectFrom("notification_deliveries").select("outcome")
+      this.db.selectFrom("notification_deliveries").select(["outcome", "recipient_email"])
         .where("workspace_id", "=", workspaceId).where("conversation_id", "=", conversationId).where("kind", "in", HAND_OFF_DELIVERY_KINDS)
         .orderBy("created_at", "desc").orderBy("id", "desc").limit(1).executeTakeFirst(),
     ]);
@@ -65,6 +65,7 @@ export class FirstConversationRepository implements FirstConversationSource {
       routine: latestRun ? { routineId: latestRun.routine_id, outcome: routineOutcomeOf(latestRun.outcome) } : null,
       routineHandedOff: handedOff !== undefined,
       latestDelivery: delivery?.outcome ?? null,
+      latestDeliveryRecipient: delivery?.recipient_email ?? null,
     };
   }
 }

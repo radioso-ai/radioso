@@ -202,6 +202,13 @@ describe("setup outcomes", () => {
       expect(open).toMatchObject({ onboardingState: "open", briefId: BRIEF_ID });
       expect(done).toMatchObject({ onboardingState: "done", briefId: BRIEF_ID });
     });
+
+    it("holds a dismissal even with a brief in progress, and leaves a finished setup done", async () => {
+      const skipped = await read(freshFacts({ brief: briefFacts() }), { dismissed: true });
+      const done = await read(freshFacts({ brief: briefFacts({ setupCompleted: true }) }), { dismissed: true });
+      expect(skipped).toMatchObject({ onboardingState: "ineligible", briefId: BRIEF_ID });
+      expect(done.onboardingState).toBe("done");
+    });
   });
 });
 

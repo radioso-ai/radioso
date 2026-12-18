@@ -44,9 +44,9 @@ describeIntegration("the first conversation (Postgres)", () => {
     }
     return id;
   };
-  const insertDelivery = (conversationId: string, outcome: string, createdAt: string, kind = "handoff", agent = agentId) => database.query(
-    "INSERT INTO notification_deliveries (workspace_id, agent_id, conversation_id, request_id, kind, recipient_email, outcome, created_at) VALUES ($1,$2,$3,$4,$5,'owner@stillwater.example',$6,$7::timestamptz)",
-    [workspaceId, agent, conversationId, randomUUID(), kind, outcome, createdAt],
+  const insertDelivery = (conversationId: string, outcome: string, createdAt: string, kind = "handoff", agent = agentId, recipient = "owner@stillwater.example") => database.query(
+    "INSERT INTO notification_deliveries (workspace_id, agent_id, conversation_id, request_id, kind, recipient_email, outcome, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::timestamptz)",
+    [workspaceId, agent, conversationId, randomUUID(), kind, recipient, outcome, createdAt],
   );
   const insertRun = (conversationId: string, routineId: string, outcome: string | null, startedAt: string) => database.query(
     "INSERT INTO routine_runs (execution_id, workspace_id, conversation_id, channel, routine_id, start_source, outcome, started_at, ended_at) VALUES ($1,$2,$3,'anonymous',$4,'visitor_request',$5,$6::timestamptz,CASE WHEN $5::text IS NULL THEN NULL ELSE $6::timestamptz END)",
@@ -142,13 +142,21 @@ describeIntegration("the first conversation (Postgres)", () => {
         routine: { routineId: "book-a-visit", outcome: "handoff" },
         routineHandedOff: true,
         latestDelivery: "not_dispatched",
+        latestDeliveryRecipient: "owner@stillwater.example",
       });
+    });
+
+    it("reads the recipient of the latest hand-off notice, a sent one included", async () => {
+      const conversationId = await insertConversation({ channel: "anonymous", messages: replied });
+      await insertDelivery(conversationId, "failed", "2026-09-04T10:00:00Z", "handoff", agentId, "old@stillwater.example");
+      await insertDelivery(conversationId, "sent", "2026-09-04T10:05:00Z", "handoff", agentId, "maya@stillwater.example");
+      expect(await conversations.facts({ workspaceId, agentId, conversationId })).toMatchObject({ latestDelivery: "sent", latestDeliveryRecipient: "maya@stillwater.example" });
     });
 
     it("reports a conversation with no routine and no delivery as exactly that", async () => {
       const conversationId = await insertConversation({ channel: "website_embed", messages: replied });
       expect(await conversations.facts({ workspaceId, agentId, conversationId })).toMatchObject({
-        channel: "website_embed", routine: null, routineHandedOff: false, latestDelivery: null,
+        channel: "website_embed", routine: null, routineHandedOff: false, latestDelivery: null, latestDeliveryRecipient: null,
       });
     });
 

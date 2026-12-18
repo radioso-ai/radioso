@@ -17,8 +17,8 @@ export default function Home() {
   const { user, isAuthenticated, isBootstrapping } = useAuth()
   const { activeWorkspace, isLoading: isWorkspaceLoading } = useWorkspace()
   // The only signal that decides whether this login lands on the Agents chat
-  // tab (first-run onboarding renders only there, see dashboard-shell.tsx's
-  // `isAgentChatView` / `showFirstRun`) or the Inbox (the normal landing
+  // tab (setting up with Ray renders only there, see dashboard-shell.tsx's
+  // `isAgentChatView` / `showOnboarding`) or the Inbox (the normal landing
   // section for every returning workspace).
   const onboarding = useWorkspaceOnboarding(activeWorkspace?.id ?? null)
   const [landingAgentState, setLandingAgentState] = useState<{
@@ -101,7 +101,7 @@ export default function Home() {
       isAuthBootstrapping: isBootstrapping,
       isWorkspaceLoading,
       activeWorkspace,
-      section: onboarding.shouldShowFirstRun ? 'agents' : 'activity',
+      section: onboarding.shouldShowOnboarding ? 'agents' : 'activity',
       agentId: landingAgentState.agentId,
     })
 
@@ -115,7 +115,7 @@ export default function Home() {
     isWorkspaceLoading,
     landingAgentState,
     onboarding.isLoading,
-    onboarding.shouldShowFirstRun,
+    onboarding.shouldShowOnboarding,
     router,
     user?.accountId,
   ])

@@ -510,10 +510,17 @@ export const copilotApi = {
     }, { withSession: true })
   },
 
-  applyProposal(proposalId: string, workspaceId?: string): Promise<CopilotProposalApplyResult> {
+  /** `excludedItemKeys` names the items of a bundled proposal the operator unticked; only a bundle takes them. */
+  applyProposal(proposalId: string, workspaceId?: string, selection?: { excludedItemKeys: string[] }): Promise<CopilotProposalApplyResult> {
+    const withSelection = selection && selection.excludedItemKeys.length > 0
+    const headers = {
+      ...(withSelection ? { 'Content-Type': 'application/json', 'X-Radioso-CSRF': '1' } : {}),
+      ...(workspaceId ? { 'X-Workspace-Id': workspaceId } : {}),
+    }
     return request(copilotPath(`/proposals/${encodeURIComponent(proposalId)}/apply`), {
       method: 'POST',
-      headers: workspaceId ? { 'X-Workspace-Id': workspaceId } : undefined,
+      ...(withSelection ? { body: JSON.stringify({ excludedItemKeys: selection.excludedItemKeys }) } : {}),
+      headers: Object.keys(headers).length > 0 ? headers : undefined,
     }, { withSession: true })
   },
 

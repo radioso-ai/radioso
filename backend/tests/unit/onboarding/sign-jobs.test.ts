@@ -40,7 +40,7 @@ const modelVoice = (label: string, overrides: Record<string, unknown> = {}) => (
   line: `${label}, kurz und klar.`,
   style: "Spricht wie die Rezeption an einem ruhigen Morgen.",
   greeting: "Hello, welcome to Stillwater Retreat. How can I help?",
-  sample: "Yes, there is free parking behind the main house.",
+  sample: `${label}: yes, there is free parking behind the main house.`,
   sourceSample: null,
   ...overrides,
 });
@@ -180,6 +180,27 @@ describe("onboarding.identity_options", () => {
     expect(ran.offer).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: WORKSPACE, briefId: ran.briefId }));
     const gaveUp = await offered((w, handler) => handler.onDeadLetter!({ workspaceId: WORKSPACE, briefId: w.brief.id, questionDigest: null }, { jobId: "job", attempt: 3, error: new Error("x") } as never));
     expect(gaveUp.offer).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: WORKSPACE, briefId: gaveUp.briefId }));
+  });
+
+  it("asks again when voices carry the same sample, and keeps a repeated sample out when it still does", async () => {
+    const same = (label: string) => modelVoice(label, { sample: "Yes, there is free parking behind the main house." });
+    const repeated = modelOutput({ voices: [same("Warm"), same("Knapp"), same("Förmlich")] });
+    const w = await world();
+    await seed(w);
+    const fixed = handlerFor(w, vi.fn().mockResolvedValueOnce(repeated).mockResolvedValueOnce(modelOutput()));
+    await fixed.handler.run({ workspaceId: WORKSPACE, briefId: w.brief.id, questionDigest: questionDigest(QUESTION) }, context());
+    expect(vi.mocked(fixed.models.complete)).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(fixed.models.complete).mock.calls[1]?.[0].prompt).toContain("attempt \"again\"");
+    const written = w.briefs.slotValue(w.brief.id, "voice_options") as { voices: { sample: string | null }[] };
+    expect(new Set(written.voices.map((voice) => voice.sample)).size).toBe(3);
+
+    const stubborn = await world();
+    await seed(stubborn);
+    const still = handlerFor(stubborn, async () => repeated);
+    await still.handler.run({ workspaceId: WORKSPACE, briefId: stubborn.brief.id, questionDigest: questionDigest(QUESTION) }, context());
+    expect(vi.mocked(still.models.complete)).toHaveBeenCalledTimes(2);
+    const kept = stubborn.briefs.slotValue(stubborn.brief.id, "voice_options") as { voices: { sample: string | null }[] };
+    expect(kept.voices.map((voice) => voice.sample)).toEqual(["Yes, there is free parking behind the main house.", null, null]);
   });
 
   it("retries an answer out of shape, and leaves the options skipped once it gives up", async () => {

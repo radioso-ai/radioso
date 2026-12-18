@@ -208,7 +208,7 @@ test("the Inbox badge counts commented negative feedback too, matching the tab t
 test("an established workspace lands on the Inbox after login, not the agent chat surface", async ({ page }) => {
   // At least one prior conversation — an established workspace, not a
   // genuinely first-run one, so onboarding must not activate and hijack the
-  // landing section (see app/(workspace-app)/page.tsx's onboarding.shouldShowFirstRun gate).
+  // landing section (see app/(workspace-app)/page.tsx's onboarding.shouldShowOnboarding gate).
   await seedDashboardStorage(page);
   await installDashboardApiMocks(page, {
     historyList: { conversations: [], total: 1, nextCursor: null, hasMore: false },

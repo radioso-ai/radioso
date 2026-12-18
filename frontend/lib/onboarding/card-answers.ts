@@ -42,6 +42,16 @@ export const sourcesCardAnswer = (choice: SourcesChoice, copy: OnboardingCopy): 
 }
 
 /** A guess rides with its words, so a list the first read rewrote since cannot record another guess. */
+/**
+ * Whether a question card is answered: its own data says so, or the brief the view keeps read
+ * does. An answer typed to Ray settles the brief's slot without answering the card, so the
+ * brief is what turns the card's controls off at once; the card's data catches up on the next read.
+ */
+export const isQuestionAnswered = (card: { slot?: string; status: string }, brief: { slots: ReadonlyArray<{ key: string; status: string }> }): boolean => {
+  const settled = (status: string | undefined) => status === 'settled' || status === 'skipped'
+  return settled(card.status) || (card.slot !== undefined && settled(brief.slots.find((slot) => slot.key === card.slot)?.status))
+}
+
 export const questionCardAnswer = (
   choice: { kind: 'chip'; index: number; text: string } | { kind: 'skip' },
   copy: OnboardingCopy,
@@ -82,3 +92,34 @@ export const uploadFailureMessage = (failure: UploadFailure, fileName: string, c
   if (failure === 'usage_limit') return copy.uploadLimited(fileName)
   return copy.uploadFailed(fileName)
 }
+
+/** The voice card: the voice at its place, with the operator's own words on it, or the first voice assumed. */
+export const voiceCardAnswer = (
+  choice: { kind: 'voice'; index: number; label: string; adjustment?: string } | { kind: 'skip' },
+  copy: OnboardingCopy,
+): OnboardingCardAnswer => {
+  if (choice.kind === 'skip') return { answer: { skip: true }, label: copy.voiceSkippedLabel }
+  const adjustment = choice.adjustment?.trim() || null
+  return {
+    answer: { index: choice.index, ...(adjustment ? { adjustment } : {}) },
+    label: copy.voiceChosenLabel(choice.label, adjustment),
+  }
+}
+
+/** The name card: a name from the card, or one typed; a skip leaves the choice to the brief, marked assumed. */
+export const nameCardAnswer = (choice: { kind: 'chose' | 'typed'; name: string } | { kind: 'skip' }, copy: OnboardingCopy): OnboardingCardAnswer => {
+  if (choice.kind === 'skip') return { answer: { skip: true }, label: copy.nameSkippedLabel }
+  const name = choice.name.trim()
+  return { answer: { name, how: choice.kind }, label: copy.nameChosenLabel(name) }
+}
+
+/** The go-live click, sent after the publish and the link switch took effect; the server checks it against the agent's real state. */
+export const goLiveCardAnswer = (linkEnabled: boolean, copy: OnboardingCopy): OnboardingCardAnswer => ({
+  answer: { published: true, linkEnabled },
+  label: copy.glAnswerLabel(linkEnabled),
+})
+
+export const firstConversationCardAnswer = (by: 'operator' | 'visitor', copy: OnboardingCopy): OnboardingCardAnswer => ({
+  answer: { by },
+  label: by === 'operator' ? copy.fcThatWasMeLabel : copy.fcNoGuestLabel,
+})

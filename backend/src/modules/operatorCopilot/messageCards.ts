@@ -132,8 +132,8 @@ export const findOpenCopilotCard = async (
  * owner asks nothing next, or names a card this deployment cannot present.
  */
 export type CopilotCardAfterAnswer =
-  | { readonly placement: "shown"; readonly view: CopilotCardView }
-  | { readonly placement: "open_above"; readonly cardType: string };
+  | { readonly placement: "shown"; readonly view: CopilotCardView; readonly slot?: string }
+  | { readonly placement: "open_above"; readonly cardType: string; readonly slot?: string };
 
 export const copilotCardAfterAnswer = async (
   deps: CopilotCardDeps,
@@ -145,10 +145,11 @@ export const copilotCardAfterAnswer = async (
   if (!next || !type) return null;
   const scope = { workspaceId: thread.workspaceId, conversationId: thread.conversationId };
   const open = await findOpenCopilotCard(deps.threads, scope, next);
-  if (open && open.messageId !== null) return { placement: "open_above", cardType: open.cardType };
+  const slot = typeof next.cardRef.slot === "string" ? { slot: next.cardRef.slot } : {};
+  if (open && open.messageId !== null) return { placement: "open_above", cardType: open.cardType, ...slot };
   const card = open ?? await deps.threads.createCard({ ...scope, cardType: next.cardType, cardRef: next.cardRef });
   const view = await presentCopilotCard(deps.cards, thread.workspaceId, card);
-  return view ? { placement: "shown", view } : null;
+  return view ? { placement: "shown", view, ...slot } : null;
 };
 
 /** Each message with the cards it carries, for a reload of the thread. */

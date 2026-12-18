@@ -411,13 +411,6 @@
   // operator-supplied packs or overrides are applied.
   const resolveBuiltInLocaleCopy = () => resolveLocaleCopy(builtInLocaleCopy)
 
-  // The AI chip is never an operator override: a visitor sees the built-in pack's word for their language.
-  const resolveBuiltInAiLabel = (fallback) => {
-    const pack = pickLocalePack(builtInLocaleCopy, getVisitorLanguageList())
-    const label = pack && typeof pack.publicChatAiLabel === 'string' ? pack.publicChatAiLabel.trim() : ''
-    return label || fallback.trim()
-  }
-
   const fetchEmbedConfig = async (scriptUrl, token) => {
     try {
       const response = await fetch(new URL(`/api/embed/config/${encodeURIComponent(token)}`, scriptUrl).toString(), {
@@ -1207,11 +1200,11 @@
     const collapseOnScrollEnabled =
       displayMode === 'bubble' && Boolean(label) && normalizeCollapseOnScroll(expertOverrides.launcherCollapseOnScroll)
     const teaserText = (copyOverrides.proactiveGreetingTeaser || defaultCopy.proactiveGreetingTeaser).trim()
-    // The teaser is the first thing a visitor hears from the agent and it renders
-    // outside the iframe, so it names the assistant and marks it as software here
-    // rather than relying on the in-frame identity line.
+    // The teaser renders outside the iframe and is the first thing a visitor hears, so it
+    // names the assistant and marks it as software here, in the built-in pack's word for the
+    // visitor's language (never an operator override).
     const teaserAssistantName = (typeof config.assistantName === 'string' ? config.assistantName : '').trim()
-    const teaserAiLabel = resolveBuiltInAiLabel(defaultCopy.publicChatAiLabel)
+    const teaserAiLabel = ((pickLocalePack(builtInLocaleCopy, getVisitorLanguageList()) || {}).publicChatAiLabel || defaultCopy.publicChatAiLabel).trim()
     const reducedMotion = prefersReducedMotion()
     const openedStorageKey = `radioso:embed:opened:${token}`
     const teaserStorageKey = `radioso:embed:teaserDismissed:${token}`

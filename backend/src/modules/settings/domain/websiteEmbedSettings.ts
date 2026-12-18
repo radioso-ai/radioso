@@ -1,10 +1,5 @@
 export {
-  DEFAULT_WEBSITE_EMBED_LAUNCHER_LABEL,
-  DEFAULT_WEBSITE_EMBED_LAUNCHER_POSITION,
-  DEFAULT_WEBSITE_EMBED_SCRIPT_PATH,
-  defaultWebsiteEmbedTheme,
   isAllowedWebsiteEmbedOrigin,
-  normalizeWebsiteEmbedOrigin,
   websiteEmbedLauncherPositions,
   type WebsiteEmbedCopyPacks,
   type WebsiteEmbedExpertOverrides,
@@ -36,7 +31,7 @@ export interface WebsiteEmbedSettingsRecord {
   websiteEmbedExpertOverrides: WebsiteEmbedExpertOverrides;
 }
 
-export interface WebsiteEmbedSettingsInput {
+interface WebsiteEmbedSettingsInput {
   websiteEmbedEnabled?: boolean;
   websiteEmbedToken?: string | null;
   websiteEmbedAllowedOrigins?: string[];

@@ -16,7 +16,7 @@ export type WebsiteEmbedExpertOverrides = Record<string, string>;
  * The visitor-facing words that say the assistant is an AI. Visitors always see the localised
  * packs for them, so no operator copy, expert override or share-link parameter replaces them.
  */
-export const fixedWebsiteEmbedCopyKeys = ["publicChatAiLabel", "publicChatDisclaimerTemplate"] as const;
+const fixedWebsiteEmbedCopyKeys = ["publicChatAiLabel", "publicChatDisclaimerTemplate"] as const;
 
 export const withoutFixedEmbedCopy = (pack: Record<string, string>): Record<string, string> =>
   Object.fromEntries(Object.entries(pack).filter(([key]) => !(fixedWebsiteEmbedCopyKeys as readonly string[]).includes(key.trim())));
@@ -26,7 +26,6 @@ export const withoutFixedEmbedCopyPacks = (packs: WebsiteEmbedCopyPacks): Websit
 
 export const DEFAULT_WEBSITE_EMBED_LAUNCHER_LABEL = "Chat with us";
 export const DEFAULT_WEBSITE_EMBED_LAUNCHER_POSITION: WebsiteEmbedLauncherPosition = "bottom-right";
-export const DEFAULT_WEBSITE_EMBED_SCRIPT_PATH = "/radioso-embed.js";
 
 export const defaultWebsiteEmbedTheme = (): WebsiteEmbedThemeSettings => ({
   brand: "#0f172a",

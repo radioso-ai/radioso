@@ -14,7 +14,9 @@ Each voice has:
 - `sample`: the answer below rewritten in this voice, in the visitors' language, under 1,200 characters. Keep every fact it states and add none: no new prices, times, places, policies, or offers. When there is no answer, return null.
 - `sourceSample`: the id of the voice sample this voice follows, or null.
 
-When the voice samples show how the business talks, make the first voice follow them and name the sample it follows. Make the three voices clearly different from one another. When there are no voice samples, suggest three voices that suit the kind of business the material describes.
+When the voice samples show how the business talks, make the first voice follow them and name the sample it follows. Make the three voices clearly different from one another, and make the three `sample` texts read differently: a different wording and rhythm for each voice, never the same text in two voices, even when the answer is one short sentence.
+
+This is attempt {{attempt}}. On attempt "again", your previous answer gave two or more voices the same `sample`: rewrite them so no two match. When there are no voice samples, suggest three voices that suit the kind of business the material describes.
 
 Each name has:
 

@@ -92,6 +92,20 @@ const toOptions = (raw: string, input: { samples: SlotValue<"voice_samples"> | n
   };
 };
 
+const sameWords = (left: string, right: string): boolean => left.replace(/\s+/gu, " ").trim().toLowerCase() === right.replace(/\s+/gu, " ").trim().toLowerCase();
+
+/** Whether two voices carry the same sample, which would let the operator hear one voice three times. */
+const hasRepeatedSample = (options: SlotValue<"voice_options">): boolean =>
+  options.voices.some((voice, index) => voice.sample !== null && options.voices.slice(0, index).some((earlier) => earlier.sample !== null && sameWords(earlier.sample, voice.sample as string)));
+
+/** A sample that repeats an earlier voice's is left out: no sample is better than the same one three times. */
+const withoutRepeatedSamples = (options: SlotValue<"voice_options">): SlotValue<"voice_options"> => ({
+  ...options,
+  voices: options.voices.map((voice, index) => (
+    voice.sample !== null && options.voices.slice(0, index).some((earlier) => earlier.sample !== null && sameWords(earlier.sample, voice.sample as string)) ? { ...voice, sample: null } : voice
+  )),
+});
+
 /** The first answer this job was asked about, while it is still the brief's; "gone" when the brief has moved on. */
 const answerFor = (slots: readonly BriefSlotRecord[], digest: string | null): SlotValue<"first_answer"> | null | "gone" => {
   const answer = slotOf(slots, "first_answer")?.value ?? null;
@@ -99,12 +113,12 @@ const answerFor = (slots: readonly BriefSlotRecord[], digest: string | null): Sl
   return answer && questionDigest(answer.question) === digest ? answer : "gone";
 };
 
-const askModel = async (deps: IdentityOptionsJobDependencies, brief: BriefRecord, payload: Payload, input: { prompt: string; withSamples: boolean }, signal: AbortSignal): Promise<string> =>
+const askModel = async (deps: IdentityOptionsJobDependencies, brief: BriefRecord, payload: Payload, input: { prompt: string; withSamples: boolean; retry?: boolean }, signal: AbortSignal): Promise<string> =>
   deps.models.complete({
     workspaceId: brief.workspaceId,
     agentId: brief.agentId,
     operation: "identity_options",
-    attemptKey: `${identityOptionsJob.kind}:${brief.id}:${payload.questionDigest ?? "unanswered"}`,
+    attemptKey: `${identityOptionsJob.kind}:${brief.id}:${payload.questionDigest ?? "unanswered"}${input.retry ? ":distinct_samples" : ""}`,
     prompt: input.prompt,
     schemaName: "onboarding_identity_options",
     schema: IDENTITY_RESPONSE_SCHEMA,
@@ -139,7 +153,8 @@ const identityOptions = async (deps: IdentityOptionsJobDependencies, payload: Pa
   const answerText = answer
     ? await deps.answers.readAnswer({ workspaceId: brief.workspaceId, agentId: brief.agentId, testSessionId: answer.testSessionId, turnId: answer.turnId })
     : null;
-  const prompt = renderPromptTemplate(IDENTITY_OPTIONS_PROMPT_PATH, {
+  const promptFor = (attempt: "first" | "again") => renderPromptTemplate(IDENTITY_OPTIONS_PROMPT_PATH, {
+    attempt: serializeForPrompt(attempt),
     operator_language: serializeForPrompt(brief.operatorLanguage ?? "unknown"),
     agent_language: serializeForPrompt(brief.agentLanguage ?? "unknown"),
     business_name: serializeForPrompt(businessName),
@@ -147,7 +162,13 @@ const identityOptions = async (deps: IdentityOptionsJobDependencies, payload: Pa
     first_question: serializeForPrompt(answer?.question ?? null),
     first_answer: serializeForPrompt(answerText),
   });
-  const options = toOptions(await askModel(deps, brief, payload, { prompt, withSamples: answerText !== null }, signal), { samples, operatorLanguage: brief.operatorLanguage, agentLanguage: brief.agentLanguage });
+  const read = (raw: string) => toOptions(raw, { samples, operatorLanguage: brief.operatorLanguage, agentLanguage: brief.agentLanguage });
+  let options = read(await askModel(deps, brief, payload, { prompt: promptFor("first"), withSamples: answerText !== null }, signal));
+  // Three voices that answer in the same words are one voice: ask once more, then keep only the first such sample.
+  if (options && hasRepeatedSample(options)) {
+    const again = read(await askModel(deps, brief, payload, { prompt: promptFor("again"), withSamples: answerText !== null, retry: true }, signal));
+    options = withoutRepeatedSamples(again ?? options);
+  }
   if (!options) {
     logModelFailure(deps, { workspaceId: brief.workspaceId, briefId: brief.id, job: identityOptionsJob.kind, failure: "invalid_output" });
     throw new IdentityOptionsOutputError();

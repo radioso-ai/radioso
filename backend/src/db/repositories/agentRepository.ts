@@ -32,7 +32,7 @@ import {
 import { parseDirectiveLifecycle } from "../../modules/directives/public.js";
 import { answerCoverageCriteriaSchema } from "../../modules/answerCoverage/public.js";
 import { MANUALLY_ADDED_DOCUMENTS_SOURCE_ID } from "../../modules/documents/contracts/index.js";
-import { currentTimestamp, optionalTimestampMatch, toJsonb } from "../../shared/infra/kysely/sqlHelpers.js";
+import { currentTimestamp, optionalTimestampMatch, toJsonb, transactionAdvisoryLock } from "../../shared/infra/kysely/sqlHelpers.js";
 import type { DB, Db, OwnerCommitHook } from "../../shared/infra/kysely/types.js";
 import type { LlmProviderName } from "../../shared/infra/llm/providerTypes.js";
 import { toBehaviorSettings } from "./agentBehaviorSettingsRow.js";
@@ -603,6 +603,8 @@ export interface AgentGreetingUpdateOptions {
 
 export interface AgentRepositoryPort {
   create(workspaceId: string, input: AgentInput, options?: { agentId?: string }): Promise<AgentRecord>;
+  /** Race-safe first-agent bootstrap: one concurrent caller creates and defaults, the rest read it. */
+  createDefaultIfAbsent(workspaceId: string, input: AgentInput): Promise<{ agent: AgentRecord; created: boolean }>;
   findByIdAndWorkspaceId(agentId: string, workspaceId: string): Promise<AgentRecord | null>;
   findDefaultByWorkspaceId(workspaceId: string): Promise<AgentRecord | null>;
   findByAnonymousChatToken(token: string): Promise<AgentRecord | null>;
@@ -643,73 +645,111 @@ export class AgentRepository implements AgentRepositoryPort {
       extensions: this.surfaceExtensions,
       skillSettings: this.skillSettings,
     });
-    return this.db.transaction().execute(async (trx) => {
-      const agentId = options.agentId ?? randomUUID();
-      const result = await sql<AgentRow>`
-        INSERT INTO agents (
-          id,
-          workspace_id,
-          name,
-          internal_name,
-          retrieval_enabled,
-          source_scope_mode,
-          behavior_settings,
-          greeting_settings,
-          output_modes,
-          skill_settings,
-          chat_provider,
-          chat_model,
-          public_id,
-          public_description,
-          agent_card_enabled,
-          public_agent_access_enabled,
-          walk_in_conversations_per_hour
-        )
-        VALUES (
-          ${agentId},
-          ${workspaceId},
-          ${normalized.name},
-          ${normalized.internalName},
-          ${normalized.retrievalEnabled},
-          ${normalized.sourceScope.mode},
-          ${toJsonb(toBehaviorSettings(normalized))},
-          ${toJsonb(toGreetingSettings(normalized))},
-          ${toJsonb(toOutputModes(normalized))},
-          ${toJsonb(toSkillSettings(normalized))},
-          ${normalized.chatModelOverride?.provider ?? null},
-          ${normalized.chatModelOverride?.model ?? null},
-          ${normalized.publicId},
-          ${normalized.publicDescription},
-          ${normalized.agentCardEnabled},
-          ${normalized.publicAgentAccessEnabled},
-          ${normalized.walkInConversationsPerHour}
-        )
-        RETURNING ${agentColumns}
-      `.execute(trx);
-      await this.replaceSourceScope(trx, agentId, normalized.sourceScope);
-      const syncedDefaultRetrieveSkill = await this.syncDefaultRetrieveSkill(trx, workspaceId, agentId, normalized);
-      const row = result.rows[0];
-      if (!row) {
-        throw new Error("Expected created agent");
-      }
-      await trx.insertInto("agent_drafts").values({
-        agent_id: agentId,
-        workspace_id: workspaceId,
-        snapshot: toJsonb({
-          customInstruction: normalized.customInstruction,
-          directives: [],
-          routines: [],
-          contextVariableEnablements: [],
-          visitorImagesEnabled: normalized.visitorImagesEnabled,
-        }),
-      }).onConflict((oc) => oc.column("agent_id").doNothing()).execute();
-      return mapAgent({
-        ...row,
-        source_ids: normalized.sourceScope.mode === "selected" ? normalized.sourceScope.sourceIds : [],
-        default_retrieve_enabled: syncedDefaultRetrieveSkill ? normalized.retrievalEnabled : row.default_retrieve_enabled,
-        default_retrieve_config: syncedDefaultRetrieveSkill ? toDefaultRetrieveSkillConfig(normalized) : row.default_retrieve_config,
-      }, this.surfaceExtensions, this.skillSettings);
+    return this.db.transaction().execute(async (trx) => this.insertAgent(trx, workspaceId, normalized, options.agentId ?? randomUUID()));
+  }
+
+  /**
+   * Creates the workspace's first agent and makes it the default, or returns the default that
+   * already exists. Concurrent first requests serialize on a per-workspace lock and the default
+   * is re-read inside it, so exactly one of them creates.
+   */
+  async createDefaultIfAbsent(workspaceId: string, input: AgentInput): Promise<{ agent: AgentRecord; created: boolean }> {
+    const normalized = validateAgentInput(input, {
+      extensions: this.surfaceExtensions,
+      skillSettings: this.skillSettings,
     });
+    return this.db.transaction().execute(async (trx) => {
+      await transactionAdvisoryLock(`workspace-default-agent:${workspaceId}`).execute(trx);
+      const existing = await sql<AgentRow>`
+        SELECT ${agentColumns}
+        FROM agents
+        WHERE id = (SELECT default_agent_id FROM workspaces WHERE id = ${workspaceId})
+          AND workspace_id = ${workspaceId}
+      `.execute(trx);
+      const existingRow = existing.rows[0];
+      if (existingRow) {
+        return { agent: mapAgent(existingRow, this.surfaceExtensions, this.skillSettings), created: false };
+      }
+      const agent = await this.insertAgent(trx, workspaceId, normalized, randomUUID());
+      await trx
+        .updateTable("workspaces")
+        .set({ default_agent_id: agent.id, updated_at: currentTimestamp() })
+        .where("id", "=", workspaceId)
+        .execute();
+      return { agent, created: true };
+    });
+  }
+
+  private async insertAgent(
+    trx: Transaction<DB>,
+    workspaceId: string,
+    normalized: ReturnType<typeof validateAgentInput>,
+    agentId: string,
+  ): Promise<AgentRecord> {
+    const result = await sql<AgentRow>`
+      INSERT INTO agents (
+        id,
+        workspace_id,
+        name,
+        internal_name,
+        retrieval_enabled,
+        source_scope_mode,
+        behavior_settings,
+        greeting_settings,
+        output_modes,
+        skill_settings,
+        chat_provider,
+        chat_model,
+        public_id,
+        public_description,
+        agent_card_enabled,
+        public_agent_access_enabled,
+        walk_in_conversations_per_hour
+      )
+      VALUES (
+        ${agentId},
+        ${workspaceId},
+        ${normalized.name},
+        ${normalized.internalName},
+        ${normalized.retrievalEnabled},
+        ${normalized.sourceScope.mode},
+        ${toJsonb(toBehaviorSettings(normalized))},
+        ${toJsonb(toGreetingSettings(normalized))},
+        ${toJsonb(toOutputModes(normalized))},
+        ${toJsonb(toSkillSettings(normalized))},
+        ${normalized.chatModelOverride?.provider ?? null},
+        ${normalized.chatModelOverride?.model ?? null},
+        ${normalized.publicId},
+        ${normalized.publicDescription},
+        ${normalized.agentCardEnabled},
+        ${normalized.publicAgentAccessEnabled},
+        ${normalized.walkInConversationsPerHour}
+      )
+      RETURNING ${agentColumns}
+    `.execute(trx);
+    await this.replaceSourceScope(trx, agentId, normalized.sourceScope);
+    const syncedDefaultRetrieveSkill = await this.syncDefaultRetrieveSkill(trx, workspaceId, agentId, normalized);
+    const row = result.rows[0];
+    if (!row) {
+      throw new Error("Expected created agent");
+    }
+    await trx.insertInto("agent_drafts").values({
+      agent_id: agentId,
+      workspace_id: workspaceId,
+      snapshot: toJsonb({
+        customInstruction: normalized.customInstruction,
+        directives: [],
+        routines: [],
+        contextVariableEnablements: [],
+        visitorImagesEnabled: normalized.visitorImagesEnabled,
+      }),
+    }).onConflict((oc) => oc.column("agent_id").doNothing()).execute();
+    return mapAgent({
+      ...row,
+      source_ids: normalized.sourceScope.mode === "selected" ? normalized.sourceScope.sourceIds : [],
+      default_retrieve_enabled: syncedDefaultRetrieveSkill ? normalized.retrievalEnabled : row.default_retrieve_enabled,
+      default_retrieve_config: syncedDefaultRetrieveSkill ? toDefaultRetrieveSkillConfig(normalized) : row.default_retrieve_config,
+    }, this.surfaceExtensions, this.skillSettings);
   }
 
   async findByIdAndWorkspaceId(agentId: string, workspaceId: string): Promise<AgentRecord | null> {

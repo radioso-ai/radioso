@@ -9,7 +9,7 @@ import { LogoSpinner } from '@/components/ui/spinner'
 import { getHomeDashboardRedirectHref } from '@/lib/home-dashboard-redirect'
 import { useWorkspace } from '@/lib/workspace-context'
 import { agentsApi } from '@/lib/api'
-import { getLastSelectedAgentId, setLastSelectedAgentId } from '@/lib/agent-selection'
+import { chooseLandingAgent, getLastSelectedAgentId, setLastSelectedAgentId } from '@/lib/agent-selection'
 import { useWorkspaceOnboarding } from '@/lib/onboarding'
 
 export default function Home() {
@@ -54,9 +54,7 @@ export default function Home() {
           return
         }
 
-        const selectedAgent = rememberedAgentId
-          ? response.agents.find((agent) => agent.id === rememberedAgentId) ?? response.agents[0] ?? null
-          : response.agents[0] ?? null
+        const selectedAgent = chooseLandingAgent(response.agents, [rememberedAgentId])
 
         if (selectedAgent) {
           setLastSelectedAgentId(workspaceId, selectedAgent.id)

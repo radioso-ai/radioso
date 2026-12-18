@@ -1536,6 +1536,14 @@ export class InMemoryAgentRepository implements AgentRepositoryPort {
     return record;
   }
 
+  async createDefaultIfAbsent(workspaceId: string, input: AgentInput): Promise<{ agent: AgentRecord; created: boolean }> {
+    const existing = await this.findDefaultByWorkspaceId(workspaceId);
+    if (existing) {
+      return { agent: existing, created: false };
+    }
+    return { agent: await this.create(workspaceId, input), created: true };
+  }
+
   async findByIdAndWorkspaceId(agentId: string, workspaceId: string): Promise<AgentRecord | null> {
     const item = this.items.get(agentId);
     return item && item.workspaceId === workspaceId ? item : null;

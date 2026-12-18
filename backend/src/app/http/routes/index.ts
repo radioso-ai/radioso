@@ -63,6 +63,7 @@ import { createTestChatImageRoutes } from "./testChatImageRoutes.js";
 import { createTestExecutionRoutes } from "./testExecutionRoutes.js";
 import { createTestChatVoiceSessionRoutes } from "./testChatVoiceSessionRoute.js";
 import { createNotificationRecipientConfirmationRoutes } from "./notificationRecipientConfirmationRoutes.js";
+import { createNoticeReceiptRoutes } from "./noticeReceiptRoutes.js";
 import { createNotificationDeliveryWebhookRoutes } from "./notificationDeliveryWebhookRoutes.js";
 
 type ApiRouteMount = {
@@ -79,6 +80,7 @@ export const createApiRouteMounts = (_dependencies: AppDependencies): readonly A
   { path: "/.well-known", createRouter: createAgentDiscoveryRoutes },
   { path: "/api/v1/auth", createRouter: createAuthRoutes },
   { path: "/api/v1", createRouter: createNotificationRecipientConfirmationRoutes },
+  { path: "/api/v1", createRouter: createNoticeReceiptRoutes },
   { path: "/api/connectors/email", createRouter: createNotificationDeliveryWebhookRoutes },
   { path: "/api/v1/account", createRouter: createAccountRoutes },
   { path: "/api/v1/account", createRouter: createAccountUserRoutes },

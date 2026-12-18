@@ -49,6 +49,8 @@ const undocumentedRouteExclusions: Record<string, string> = {
   "GET /api/v1/notification-recipient-confirmations/revoke": "email link landing page (RFC 8058 one-click unsubscribe), renders HTML, authenticates via a signed single-use token in the query string",
   "POST /api/v1/notification-recipient-confirmations/revoke": "email link landing page (RFC 8058 one-click unsubscribe), renders HTML, authenticates via a signed single-use token in the query string",
   "POST /api/v1/notification-recipient-confirmations/resume": "email link landing page (resume after unsubscribe), renders HTML, authenticates via a signed single-use token in the query string",
+  "GET /api/v1/notice-receipts": "email link landing page for a test notice's copy, renders HTML with one button, authenticates via a signed token in the query string and writes nothing",
+  "POST /api/v1/notice-receipts": "email link landing page for a test notice's copy, renders HTML, authenticates via a signed token in the form body and records the receipt once",
 
   // --- OAuth protocol endpoints. RFC 8414 discovery metadata and the authorize/token/revoke
   // lifecycle are consumed by generic OAuth clients per the OAuth specs' own request/response

@@ -1,6 +1,6 @@
 // What happened to each address and to the webhook of each notice, as GET /notification-deliveries reports it.
 
-const notificationDeliveryKinds = ['contact_request', 'approval', 'handoff', 'completion'] as const
+const notificationDeliveryKinds = ['contact_request', 'approval', 'handoff', 'completion', 'test'] as const
 const notificationDeliveryOutcomes = [
   'sent',
   'skipped_unconfirmed',
@@ -21,6 +21,8 @@ interface NotificationDeliveryBase {
   conversationId: string | null
   kind: NotificationDeliveryKind
   outcome: NotificationDeliveryOutcome
+  /** When a person confirmed a test notice's copy through its link; null until then, and for every other row. */
+  receivedAt: string | null
   /** When the notice was first handled. */
   createdAt: string
   updatedAt: string
@@ -44,6 +46,7 @@ export const NOTIFICATION_DELIVERY_KIND_LABELS: Record<NotificationDeliveryKind,
   approval: 'Approval',
   handoff: 'Hand-off',
   completion: 'Completion',
+  test: 'Test notice',
 }
 
 export const NOTIFICATION_DELIVERY_OUTCOME_LABELS: Record<NotificationDeliveryOutcome, string> = {
@@ -66,18 +69,21 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 /** One row, or null when it is not a shape this dashboard can show truthfully. */
 const parseDelivery = (value: unknown): NotificationDelivery | null => {
   if (!isRecord(value)) return null
-  const { id, agentId, conversationId, kind, channel, recipientEmail, webhookHost, outcome, createdAt, updatedAt } = value
+  const { id, agentId, conversationId, kind, channel, recipientEmail, webhookHost, outcome, receivedAt, createdAt, updatedAt } = value
   if (typeof id !== 'string' || (conversationId !== null && typeof conversationId !== 'string')) return null
   if (agentId !== null && typeof agentId !== 'string') return null
   if (!notificationDeliveryKinds.includes(kind as NotificationDeliveryKind)) return null
   if (!notificationDeliveryOutcomes.includes(outcome as NotificationDeliveryOutcome)) return null
   if (typeof createdAt !== 'string' || typeof updatedAt !== 'string') return null
+  // A row from a backend that predates receipts has no receivedAt, which reads the same as not confirmed.
+  if (receivedAt !== undefined && receivedAt !== null && typeof receivedAt !== 'string') return null
   const base = {
     id,
     agentId,
     conversationId,
     kind: kind as NotificationDeliveryKind,
     outcome: outcome as NotificationDeliveryOutcome,
+    receivedAt: receivedAt ?? null,
     createdAt,
     updatedAt,
   }

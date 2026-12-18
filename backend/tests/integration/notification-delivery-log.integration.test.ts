@@ -7,6 +7,7 @@ import { AccountAccessService } from "../../src/modules/account/public.js";
 import { AccountMembershipRepository } from "../../src/db/repositories/accountMembershipRepository.js";
 import { WorkspaceGrantRepository } from "../../src/db/repositories/workspaceGrantRepository.js";
 import { NotificationDeliveryRepository } from "../../src/db/repositories/notificationDeliveryRepository.js";
+import { TestNoticeRepository } from "../../src/db/repositories/testNoticeRepository.js";
 import { NotificationRecipientIdentityRepository, NotificationRecipientStateRepository } from "../../src/db/repositories/notificationRecipientStateRepository.js";
 import { UndeliveredRecipientAlertRepository } from "../../src/db/repositories/undeliveredRecipientAlertRepository.js";
 import { NotificationAdministratorRepository } from "../../src/db/repositories/notificationAdministratorRepository.js";
@@ -19,6 +20,8 @@ import {
   NotificationDeliveryLog,
   NotificationDeliveryReader,
   NotificationRecipientPolicyService,
+  NoticeTestService,
+  TestNoticeAdmission,
   UNDELIVERED_ALERT_WINDOW_MS,
   UndeliveredRecipientAlerts,
 } from "../../src/modules/operatorNotifications/public.js";
@@ -328,6 +331,205 @@ describeIntegration("notification delivery log (Postgres)", () => {
       );
       await database.query("DELETE FROM workspaces WHERE id = $1", [goneWorkspace]);
       expect(await rows("workspace_id = $1", [goneWorkspace])).toEqual([]);
+    });
+  });
+
+  describe("test notices (no conversation)", () => {
+    const tests = () => new TestNoticeRepository(database.kysely);
+    const testSubject = (requestId: string, overrides: Partial<Parameters<NotificationDeliveryRepository["upsert"]>[0]> = {}) => ({
+      workspaceId,
+      agentId,
+      conversationId: null,
+      requestId,
+      kind: "test" as const,
+      ...overrides,
+    });
+    const received = (id: string) => database.query<{ received_at: Date | null }>("SELECT received_at FROM notification_deliveries WHERE id = $1", [id]);
+
+    it("writes an address row under the id its copy chose, with no conversation, and a webhook row with only its host", async () => {
+      const requestId = randomUUID();
+      const copyId = randomUUID();
+
+      await deliveries.upsert(testSubject(requestId), [{ id: copyId, email: "maya@stillwater.example", outcome: "sent" }]);
+      await deliveries.upsertWebhook(testSubject(requestId), { host: "hooks.example", outcome: "sent" });
+
+      const written = await database.query<{ id: string; conversation_id: string | null; agent_id: string; kind: string; channel: string; webhook_host: string | null; recipient_email: string | null }>(
+        "SELECT id, conversation_id, agent_id, kind, channel, webhook_host, recipient_email FROM notification_deliveries WHERE request_id = $1 ORDER BY channel",
+        [requestId],
+      );
+      expect(written).toEqual([
+        { id: copyId, conversation_id: null, agent_id: agentId, kind: "test", channel: "email", webhook_host: null, recipient_email: "maya@stillwater.example" },
+        { id: expect.any(String), conversation_id: null, agent_id: agentId, kind: "test", channel: "webhook", webhook_host: "hooks.example", recipient_email: null },
+      ]);
+    });
+
+    it("keeps a sent webhook row sent when a retry fails, on the partial index, and never leaves two rows", async () => {
+      const requestId = randomUUID();
+      await deliveries.upsertWebhook(testSubject(requestId), { host: "hooks.example", outcome: "failed" });
+      await deliveries.upsertWebhook(testSubject(requestId), { host: "hooks.example", outcome: "sent" });
+      await deliveries.upsertWebhook(testSubject(requestId), { host: "hooks.example", outcome: "failed" });
+
+      const written = await database.query<{ outcome: string }>("SELECT outcome FROM notification_deliveries WHERE request_id = $1", [requestId]);
+      expect(written).toEqual([{ outcome: "sent" }]);
+    });
+
+    it("records a test through the log without warning any administrator about an unconfirmed address", async () => {
+      const recorder = buildNotificationDeliveryRecorder({
+        database,
+        env: { APP_BASE_URL: "https://app.example" },
+        mailer: { send: async () => { throw new Error("no alert mail is sent for a test"); } },
+        logger: createLogger("silent"),
+        metrics: null,
+      });
+      const requestId = randomUUID();
+
+      await recorder.record(testSubject(requestId), [{ email: "waiting@stillwater.example", outcome: "skipped_unconfirmed" }]);
+
+      expect(await rows("request_id = $1", [requestId])).toMatchObject([{ outcome: "skipped_unconfirmed", kind: "test" }]);
+    });
+
+    it("records a receipt once: two concurrent confirmations record exactly one", async () => {
+      const requestId = randomUUID();
+      const copyId = randomUUID();
+      await deliveries.upsert(testSubject(requestId), [{ id: copyId, email: "maya@stillwater.example", outcome: "sent" }]);
+
+      const outcomes = await Promise.all(Array.from({ length: 8 }, () => tests().recordReceipt(copyId, new Date())));
+
+      expect(outcomes.filter(({ status }) => status === "recorded")).toHaveLength(1);
+      expect(outcomes.filter(({ status }) => status === "repeat")).toHaveLength(7);
+      const [{ received_at: first }] = await received(copyId);
+      expect(first).toBeInstanceOf(Date);
+      await tests().recordReceipt(copyId, new Date(Date.now() + 60_000));
+      expect((await received(copyId))[0].received_at?.getTime()).toBe(first?.getTime());
+    });
+
+    it("reports a recorded receipt's workspace, agent, request and send time for the audit", async () => {
+      const requestId = randomUUID();
+      const copyId = randomUUID();
+      await deliveries.upsert(testSubject(requestId), [{ id: copyId, email: "maya@stillwater.example", outcome: "sent" }]);
+
+      const result = await tests().recordReceipt(copyId, new Date());
+
+      expect(result).toMatchObject({ status: "recorded", workspaceId, agentId, requestId, sentAt: expect.any(Date) });
+    });
+
+    it("finds no row for an unknown or erased copy, and refuses a copy that was never sent or is not a test", async () => {
+      const requestId = randomUUID();
+      const skippedId = randomUUID();
+      const realId = randomUUID();
+      await deliveries.upsert(testSubject(requestId), [{ id: skippedId, email: "waiting@stillwater.example", outcome: "skipped_unconfirmed" }]);
+      await deliveries.upsert(subject(randomUUID()), [{ id: realId, email: "a@example.com", outcome: "sent" }]);
+
+      expect(await tests().recordReceipt(randomUUID(), new Date())).toEqual({ status: "missing" });
+      expect(await tests().recordReceipt(skippedId, new Date())).toEqual({ status: "unusable" });
+      expect(await tests().recordReceipt(realId, new Date())).toEqual({ status: "unusable" });
+      expect((await received(skippedId))[0].received_at).toBeNull();
+      expect((await received(realId))[0].received_at).toBeNull();
+    });
+
+    it("counts a workspace's tests since a time by request, not by row, and only once a copy was attempted", async () => {
+      const first = randomUUID();
+      await deliveries.upsert(testSubject(first), [{ email: "a@stillwater.example", outcome: "sent" }, { email: "b@stillwater.example", outcome: "sent" }]);
+      await deliveries.upsertWebhook(testSubject(first), { host: "hooks.example", outcome: "sent" });
+      await deliveries.upsert(testSubject(randomUUID()), [{ email: "a@stillwater.example", outcome: "failed" }]);
+      // Every copy skipped or only recorded as not dispatched: these use nothing.
+      await deliveries.upsert(testSubject(randomUUID()), [{ email: "a@stillwater.example", outcome: "skipped_unconfirmed" }, { email: "b@stillwater.example", outcome: "not_dispatched" }]);
+      await deliveries.upsert(testSubject(randomUUID(), { workspaceId: otherWorkspaceId, agentId: null }), [{ email: "a@stillwater.example", outcome: "sent" }]);
+      await deliveries.upsert(subject(randomUUID()), [{ email: "a@example.com", outcome: "sent" }]);
+      const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
+      const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+      expect(await tests().countSince({ workspaceId, since: hourAgo })).toBe(2);
+      expect(await tests().countSince({ workspaceId, since: tomorrow })).toBe(0);
+      expect(await tests().countSince({ workspaceId: otherWorkspaceId, since: hourAgo })).toBe(1);
+    });
+
+    it("records a receipt for a copy whose send was reported failed, since the click is proof it arrived", async () => {
+      const copyId = randomUUID();
+      await deliveries.upsert(testSubject(randomUUID()), [{ id: copyId, email: "maya@stillwater.example", outcome: "failed" }]);
+
+      expect(await tests().recordReceipt(copyId, new Date())).toMatchObject({ status: "recorded" });
+      expect(await tests().recordReceipt(copyId, new Date())).toEqual({ status: "repeat" });
+    });
+
+    describe("a real service over the real lock and log", () => {
+      const build = (mailDelayMs: number) => new NoticeTestService({
+        destinations: { resolveForAgent: async () => ({ emails: ["maya@stillwater.example"], webhook: null, via: "contact_human" as const }) },
+        labels: { read: async () => ({ agentName: "Mira", workspaceName: "Stillwater" }) },
+        recipientPolicy: {
+          prepareDelivery: async ({ emails }) => ({ eligibleEmails: [...emails], eligibleRecipients: emails.map((email) => ({ email, listUnsubscribeUrl: "" })), skippedRecipients: [] }),
+        },
+        admission: new TestNoticeAdmission(tests()),
+        lock: tests(),
+        recorder: new NotificationDeliveryLog({ store: deliveries }),
+        mailer: { send: async () => { await new Promise((resolve) => setTimeout(resolve, mailDelayMs)); return { dispatched: true }; } },
+        webhooks: { post: async () => undefined },
+        receiptUrl: (id) => `https://app.stillwater.example/r?t=${id}`,
+      });
+      const send = (service: NoticeTestService) => service.send({ workspaceId, agentId, skillName: null, actorUserId: null });
+
+      it("lets one of two concurrent sends proceed and refuses the other as in progress", async () => {
+        const service = build(150);
+
+        const results = await Promise.all([send(service), send(service)]);
+
+        expect(results.filter((result) => "deliveries" in result)).toHaveLength(1);
+        expect(results).toContainEqual({ refused: "test_in_progress" });
+        expect(await tests().countSince({ workspaceId, since: new Date(Date.now() - 60 * 60 * 1000) })).toBe(1);
+        // The lock is released once the send is recorded.
+        expect(await send(service)).toHaveProperty("deliveries");
+      });
+
+      it("allows three sequential tests and refuses the fourth as over the day's limit", async () => {
+        const service = build(0);
+
+        for (let sent = 0; sent < 3; sent += 1) expect(await send(service)).toHaveProperty("deliveries");
+
+        expect(await send(service)).toMatchObject({ refused: "test_notice_limit", resetsAt: expect.stringMatching(/T00:00:00\.000Z$/u) });
+      });
+    });
+
+    it("refuses the fourth test of the UTC day over the real log", async () => {
+      const admission = new TestNoticeAdmission(tests());
+      for (let sent = 0; sent < 3; sent += 1) {
+        expect(await admission.admit({ workspaceId })).toEqual({ allowed: true });
+        await deliveries.upsert(testSubject(randomUUID()), [{ email: "a@stillwater.example", outcome: "sent" }]);
+      }
+
+      const fourth = await admission.admit({ workspaceId });
+
+      expect(fourth.allowed).toBe(false);
+      expect(fourth.allowed === false && fourth.resetsAt.toISOString()).toMatch(/T00:00:00\.000Z$/u);
+    });
+
+    it("leaves a test row untouched when a conversation is erased, and removes it with its workspace", async () => {
+      const requestId = randomUUID();
+      const erasedConversation = randomUUID();
+      await database.query("INSERT INTO conversations (id, workspace_id, agent_id) VALUES ($1, $2, $3)", [erasedConversation, workspaceId, agentId]);
+      await deliveries.upsert(testSubject(requestId), [{ email: "maya@stillwater.example", outcome: "sent" }]);
+      await deliveries.upsert(subject(randomUUID(), { conversationId: erasedConversation }), [{ email: "a@example.com", outcome: "sent" }]);
+
+      await database.query("DELETE FROM conversations WHERE id = $1", [erasedConversation]);
+
+      expect(await rows("request_id = $1", [requestId])).toHaveLength(1);
+      expect(await rows("workspace_id = $1 AND recipient_email = 'a@example.com' AND conversation_id IS NOT NULL")).toEqual([]);
+
+      const goneWorkspace = randomUUID();
+      await database.query("INSERT INTO workspaces (id, account_id, name, public_route_key) VALUES ($1, $2, 'Gone', $3)", [goneWorkspace, accountId, `gone-${randomUUID()}`]);
+      await deliveries.upsert(testSubject(randomUUID(), { workspaceId: goneWorkspace, agentId: null }), [{ email: "maya@stillwater.example", outcome: "sent" }]);
+      await database.query("DELETE FROM workspaces WHERE id = $1", [goneWorkspace]);
+      expect(await rows("workspace_id = $1", [goneWorkspace])).toEqual([]);
+    });
+
+    it("lists a test row with its receivedAt once confirmed", async () => {
+      const reader = new NotificationDeliveryReader(deliveries);
+      const copyId = randomUUID();
+      await deliveries.upsert(testSubject(randomUUID()), [{ id: copyId, email: "maya@stillwater.example", outcome: "sent" }]);
+
+      expect((await reader.list(workspaceId, { limit: 5 })).items[0]).toMatchObject({ kind: "test", conversationId: null, receivedAt: null });
+      await tests().recordReceipt(copyId, new Date());
+
+      expect((await reader.list(workspaceId, { limit: 5 })).items[0].receivedAt).toBeInstanceOf(Date);
     });
   });
 

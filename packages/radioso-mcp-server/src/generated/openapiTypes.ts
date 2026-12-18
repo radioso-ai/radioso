@@ -3067,6 +3067,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agentId}/operator-notice-destinations/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a test notice to where hand-offs go
+         * @description Sends one test notice to the destination this agent's next hand-off would use, so a person can check that it arrives. Each address gets its own copy, which carries a link; opening the link and pressing its button records the copy as received. A test is recorded in the delivery log with kind `test`, posts to no Slack channel, never falls back to the workspace's administrators, and does not count against the plan's daily notice allowance. A workspace may send three tests per UTC day, and an agent five calls in ten minutes. The answer names recipient addresses, so this route accepts workspace sessions only.
+         */
+        post: operations["sendOperatorNoticeTest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agentId}/skills/{skillId}": {
         parameters: {
             query?: never;
@@ -12795,10 +12815,10 @@ export interface components {
              */
             conversationId: string | null;
             /**
-             * @description What raised the notice: a contact request, an approval, or a routine ending's hand-off or completion.
+             * @description What raised the notice: a contact request, an approval, a routine ending's hand-off or completion, or a test notice an operator sent.
              * @enum {string}
              */
-            kind: "contact_request" | "approval" | "handoff" | "completion";
+            kind: "contact_request" | "approval" | "handoff" | "completion" | "test";
             /**
              * @description `email`: one address of the notice. `webhook`: the notice's webhook, which reads `sent` when it answered and `failed` when the post errored.
              * @enum {string}
@@ -12813,6 +12833,11 @@ export interface components {
              * @enum {string}
              */
             outcome: "sent" | "skipped_unconfirmed" | "skipped_revoked" | "skipped_suppressed" | "skipped_cap" | "not_dispatched" | "failed";
+            /**
+             * Format: date-time
+             * @description When a person confirmed a test notice's copy through its link. Null until then, and always null for any other kind.
+             */
+            receivedAt: string | null;
             /**
              * Format: date-time
              * @description When the notice was first handled.
@@ -28674,6 +28699,100 @@ export interface operations {
             };
             /** @description Agent not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    sendOperatorNoticeTest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    skillName?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description The test notice was handled; each delivery says what happened to it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: uuid
+                         * @description This test's id; every row it leaves in the delivery log carries it.
+                         */
+                        requestId: string;
+                        deliveries: {
+                            /** @enum {string} */
+                            channel: "email" | "webhook";
+                            /** @description The address, normalized. Null on a webhook. */
+                            recipientEmail: string | null;
+                            /** @description The webhook URL's host, never the URL. Null on an email. */
+                            webhookHost: string | null;
+                            /**
+                             * @description What happened to this address or webhook. `not_dispatched`: the deployment records mail without sending it.
+                             * @enum {string}
+                             */
+                            outcome: "sent" | "skipped_unconfirmed" | "skipped_revoked" | "skipped_suppressed" | "skipped_cap" | "not_dispatched" | "failed";
+                        }[];
+                        /** @description At least one copy left through a real mail transport. */
+                        mailDispatched: boolean;
+                    };
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Agent manage permission required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Agent not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `no_destination` (the agent has nowhere to send a hand-off notice) or `test_in_progress` (another test for the workspace is being sent) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `test_notice_limit` (the workspace's three tests for today are used; `details.resetsAt` says when the next can go) or the route's rate limit */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -13,7 +13,7 @@ const record = (emailKind: string | null, status: { type: string; bounce?: { typ
 };
 
 describe("recordNotificationSuppression", () => {
-  it.each(["contact_notification", "operator_notice", "recipient_confirmation", "notification_alert"])(
+  it.each(["contact_notification", "operator_notice", "operator_notice_test", "recipient_confirmation", "notification_alert"])(
     "records a permanent bounce and a complaint about %s mail",
     async (kind) => {
       expect(await record(kind, { type: "bounced", bounce: { type: "Permanent" } })).toHaveBeenCalledWith(

@@ -1,6 +1,7 @@
 const SUPPRESSIBLE_EMAIL_KINDS = new Set([
   "contact_notification",
   "operator_notice",
+  "operator_notice_test",
   "recipient_confirmation",
   "notification_alert",
 ]);

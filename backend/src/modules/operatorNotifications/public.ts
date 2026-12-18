@@ -70,3 +70,15 @@ export {
 export { NotificationRecipientConfirmationMailer } from "./notificationRecipientConfirmationMailer.js";
 export { NotificationRecipientTokenSigner } from "./notificationRecipientToken.js";
 export { recordNotificationSuppression, type NotificationSuppressionStore } from "./providerSuppression.js";
+export { NoticeReceiptTokenSigner } from "./noticeReceiptToken.js";
+export {
+  NoticeTestService,
+  noticeTestRefusalError,
+  type NoticeTestDependencies,
+} from "./noticeTest.js";
+export { TestNoticeAdmission, type TestNoticeCounter, type TestNoticeLock } from "./noticeTestAdmission.js";
+export {
+  NoticeReceipts,
+  type NoticeReceiptRecording,
+  type NoticeReceiptStore,
+} from "./noticeReceipts.js";

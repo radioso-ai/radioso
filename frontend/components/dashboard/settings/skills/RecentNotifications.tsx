@@ -152,6 +152,7 @@ export function RecentNotifications({ agentId }: { agentId: string }) {
                   <Badge className={cn(outcomeTone(item.outcome))} variant="secondary">
                     {NOTIFICATION_DELIVERY_OUTCOME_LABELS[item.outcome]}
                   </Badge>
+                  {item.receivedAt ? <span className="text-xs text-muted-foreground">Received {formatTime(item.receivedAt)}</span> : null}
                   {canManageRecipients && canResendConfirmation(item) ? (
                     resendResults[item.id] ? (
                       <span className="text-xs text-muted-foreground">{resendResults[item.id]}</span>

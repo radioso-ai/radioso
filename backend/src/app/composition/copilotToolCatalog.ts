@@ -4,6 +4,7 @@ import {
   type CopilotAgentSkillsPort,
   type CopilotOperatorNoticeDestinationsPort,
   type CopilotNotificationDeliveriesPort,
+  type CopilotNoticeTestPort,
   type CopilotEventSubscriptionsPort,
   type CopilotConversationHistoryPort,
   type CopilotAgentTurnProbePort,
@@ -184,6 +185,7 @@ export const createCopilotToolCatalog = (deps: {
   readonly skillCapabilityRegistry: CopilotSkillCapabilityTargetsPort;
   readonly operatorNoticeDestinations: CopilotOperatorNoticeDestinationsPort;
   readonly notificationDeliveries: CopilotNotificationDeliveriesPort;
+  readonly noticeTests: CopilotNoticeTestPort;
   readonly eventSubscriptions: CopilotEventSubscriptionsPort;
   readonly contextVariables: CopilotContextVariablesPort;
   readonly contextVariableUsers: AgentContextVariableUsersReader;

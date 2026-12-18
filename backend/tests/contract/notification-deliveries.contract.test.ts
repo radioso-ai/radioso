@@ -44,6 +44,7 @@ const inMemoryStore = () => {
       webhookHost: null,
       outcome: "sent",
       createdAt: new Date(clock),
+      receivedAt: null,
       updatedAt: new Date(clock),
       ...overrides,
     };
@@ -80,6 +81,7 @@ describe("notification deliveries contract", () => {
         recipientEmail: "front-desk@example.com",
         webhookHost: null,
         outcome: "sent",
+        receivedAt: null,
         createdAt: newest.createdAt.toISOString(),
         updatedAt: newest.updatedAt.toISOString(),
       },
@@ -107,8 +109,20 @@ describe("notification deliveries contract", () => {
 
     expect(scoped.body.items.map((item: { id: string }) => item.id)).toEqual([theirs.id]);
     expect(Object.keys(scoped.body.items[0]).sort()).toEqual([
-      "agentId", "channel", "conversationId", "createdAt", "id", "kind", "outcome", "recipientEmail", "updatedAt", "webhookHost",
+      "agentId", "channel", "conversationId", "createdAt", "id", "kind", "outcome", "receivedAt", "recipientEmail", "updatedAt", "webhookHost",
     ]);
+  });
+
+  it("lists a test notice with no conversation and the time its copy was confirmed", async () => {
+    const h = await harness();
+    const receivedAt = new Date(Date.UTC(2026, 10, 7, 9, 5, 0));
+    const test = h.seed(h.owner.workspaceId, { kind: "test", conversationId: null, receivedAt });
+
+    const listed = await request(h.app).get("/api/v1/notification-deliveries").set(h.owner.headers).expect(200);
+
+    expect(listed.body.items).toEqual([expect.objectContaining({
+      id: test.id, kind: "test", conversationId: null, receivedAt: receivedAt.toISOString(),
+    })]);
   });
 
   it("lists a webhook row by its host beside the address rows, with no URL", async () => {

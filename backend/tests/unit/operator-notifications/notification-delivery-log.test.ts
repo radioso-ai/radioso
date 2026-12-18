@@ -69,6 +69,20 @@ describe("NotificationDeliveryLog", () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
+  it("records a test notice with no conversation, under the ids its copies chose, and warns no administrator", async () => {
+    const { log, upsert, upsertWebhook, notify } = setup();
+    const deliveries: RecipientDelivery[] = [
+      { id: "00000000-0000-4000-8000-0000000000d1", email: "a@example.com", outcome: "sent" },
+      { email: "b@example.com", outcome: "skipped_unconfirmed" },
+    ];
+
+    await log.record(subject({ conversationId: null, kind: "test" }), deliveries, { host: "hooks.example.com", outcome: "sent" });
+
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ conversationId: null, kind: "test", agentId: AGENT }), deliveries);
+    expect(upsertWebhook).toHaveBeenCalledWith(expect.objectContaining({ conversationId: null, kind: "test" }), { host: "hooks.example.com", outcome: "sent" });
+    expect(notify).not.toHaveBeenCalled();
+  });
+
   it("records a notice's webhook for a notice with no conversation as nothing", async () => {
     const { log, upsertWebhook } = setup();
 
@@ -357,6 +371,7 @@ const record = (n: number): NotificationDeliveryRecord => ({
   webhookHost: null,
   outcome: "sent",
   createdAt: new Date(Date.UTC(2026, 10, 7, 12, 0, 60 - n)),
+  receivedAt: null,
   updatedAt: new Date(Date.UTC(2026, 10, 7, 12, 0, 60 - n)),
 });
 

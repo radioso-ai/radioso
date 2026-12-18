@@ -13,7 +13,9 @@ import {
   recipientEmailChangeMetadata,
   recipientEmailsFromDeliveryConfig,
 } from "../../../shared/domain/recipientEmailAudit.js";
+import { noticeTestRefusalError } from "../../../modules/operatorNotifications/public.js";
 import { holdsWorkspacePermission, requireWorkspacePermission } from "../middleware/requirePermission.js";
+import { createRateLimitMiddleware } from "../middleware/rateLimit.js";
 import { requireWorkspaceSession } from "../middleware/requireWorkspaceSession.js";
 import { validateBody } from "../middleware/validate.js";
 
@@ -29,10 +31,15 @@ type AgentSkillRouteDependencies = Pick<
   | "skillCapabilityRegistry"
   | "retrievalDefaultsProvider"
   | "operatorNoticeDestinations"
+  | "noticeTests"
   | "notificationRecipientPolicy"
+  | "abuseControlService"
+  | "auditService"
 >;
 
 const uuidSchema = z.string().uuid();
+/** Which notify skill's destination to test; null (or none) tests where a hand-off without a named skill goes. */
+export const noticeTestBodySchema = z.object({ skillName: z.string().trim().min(1).max(120).nullable().optional() }).strict().optional();
 const recipientConfirmationResendSchema = z.object({ email: z.string().trim().email().max(320) }).strict();
 
 const parseUuid = (raw: unknown, field: string): string => {
@@ -155,6 +162,45 @@ export const createAgentSkillRoutes = (dependencies: AgentSkillRouteDependencies
       next(error);
     }
   });
+
+  // Five tests per agent in ten minutes; the workspace's own cap of three a day applies on top.
+  const noticeTestRateLimit = createRateLimitMiddleware({
+    service: dependencies.abuseControlService,
+    auditService: dependencies.auditService,
+    scope: "notice_test.send",
+    limit: 5,
+    windowMs: 10 * 60 * 1000,
+    resolveSubjectKey: (req, res) => `${String(res.locals.workspaceId ?? "unknown")}:${String(req.params.agentId)}`,
+    resolveAuditContext: (_req, res) => ({
+      accountId: res.locals.accountId as string | undefined,
+      workspaceId: res.locals.workspaceId as string | undefined,
+    }),
+  });
+
+  // Sends a test notice to where this agent's hand-offs go now. The answer names addresses, so workspace sessions only.
+  router.post(
+    "/:agentId/operator-notice-destinations/test",
+    workspaceSession,
+    agentManage,
+    noticeTestRateLimit,
+    validateBody(noticeTestBodySchema),
+    async (req, res, next) => {
+      try {
+        const { workspaceId, agentId } = await resolveAgent(req, res);
+        const result = await dependencies.noticeTests.send({
+          workspaceId,
+          agentId,
+          skillName: req.body?.skillName ?? null,
+          accountId: (res.locals as { accountId?: string }).accountId ?? null,
+          actorUserId: (res.locals as { userId?: string }).userId ?? null,
+        });
+        if ("refused" in result) throw noticeTestRefusalError(result);
+        res.status(200).json(result);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
 
   // Every notify skill delivers contact requests whatever its invocation mode, so its recipients
   // count as configured alongside the default destination's.

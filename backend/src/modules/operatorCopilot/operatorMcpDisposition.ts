@@ -78,6 +78,7 @@ export const operatorMcpDispositions: Readonly<Record<string, CopilotMcpDisposit
   operator_notice_destinations: eligibleRead,
   list_notification_deliveries: eligibleRead,
   list_event_subscriptions: eligibleRead,
+  send_test_notice: excluded("Sends real mail and a signed webhook post, so a retry after a lost response sends again; the act has no lost-response, reconciliation or multi-instance MCP contract. Ray on the dashboard runs it."),
   product_doc_page: deferredRead,
   product_docs: deferredRead,
   propose_agent: deferredProposal,

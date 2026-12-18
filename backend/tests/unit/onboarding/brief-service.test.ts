@@ -464,24 +464,31 @@ describe("sync and the first conversation", () => {
     const brief = await w.start();
     sign(w, brief.id);
     w.conversations.found = { conversationId: CONVERSATION };
+    const enqueue = vi.spyOn(w.jobs, "enqueue");
 
+    const first = await sync(w, brief.id);
     await sync(w, brief.id);
     await sync(w, brief.id);
+    expect(first).toBeDefined();
 
     expect(w.briefs.briefs.get(brief.id)?.firstConversationId).toBe(CONVERSATION);
     const [job, ...rest] = w.jobs.ofKind("onboarding.first_conversation");
     expect(rest).toEqual([]);
+    expect(enqueue.mock.calls.filter(([request]) => request.kind === "onboarding.first_conversation")).toHaveLength(1);
     expect(job?.payload).toEqual({ workspaceId: WORKSPACE, briefId: brief.id, conversationId: CONVERSATION });
     expect(w.conversations.lookups).toHaveLength(1);
   });
 
-  it("asks again for an announcement the first sync stored the conversation for but did not enqueue", async () => {
+  it("enqueues the announcement only when it newly stores the conversation, never on a later sync", async () => {
     const w = setup();
     const brief = await w.start();
     sign(w, brief.id);
     await w.briefs.recordFirstConversation({ briefId: brief.id, conversationId: CONVERSATION });
+
     await sync(w, brief.id);
-    expect(w.jobs.ofKind("onboarding.first_conversation")).toHaveLength(1);
+    await sync(w, brief.id);
+
+    expect(w.jobs.ofKind("onboarding.first_conversation")).toEqual([]);
     expect(w.conversations.lookups).toEqual([]);
   });
 
@@ -499,7 +506,7 @@ describe("sync and the first conversation", () => {
     expect(w.conversations.lookups).toEqual([]);
   });
 
-  it("keeps the conversation another sync stored first rather than announcing a second one", async () => {
+  it("keeps the conversation another sync stored first and leaves its announcement to that sync", async () => {
     const w = setup();
     const brief = await w.start();
     sign(w, brief.id);
@@ -512,7 +519,8 @@ describe("sync and the first conversation", () => {
 
     await sync(w, brief.id);
 
-    expect(w.jobs.ofKind("onboarding.first_conversation").map((job) => (job.payload as { conversationId: string }).conversationId)).toEqual([CONVERSATION]);
+    expect(w.jobs.ofKind("onboarding.first_conversation")).toEqual([]);
+    expect(w.briefs.briefs.get(brief.id)?.firstConversationId).toBe(CONVERSATION);
   });
 
   it("posts the first-conversation card again when the operator opens the thread and has not answered", async () => {

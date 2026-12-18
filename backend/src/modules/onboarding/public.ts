@@ -25,3 +25,4 @@ export * from "./contracts/firstConversation.js";
 export { LaunchCards } from "./launchCards.js";
 export { launchCardAnswerSchemas, launchCardTypes } from "./domain/launchCards.js";
 export { createFirstConversationJobHandler } from "./firstConversationJob.js";
+export { createGoLiveJobHandler } from "./goLiveJob.js";

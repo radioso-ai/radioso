@@ -110,6 +110,7 @@ const signInTransaction = (deps: JobDescriptionCompositionInput, input: JobDescr
       await new WorkspaceSetupStateRepository(trx).update(workspaceId, { purpose: writes.setupPurpose });
     }
     if (input.notesJob) await deps.queue.enqueueInTransaction(trx, input.notesJob);
+    await deps.queue.enqueueInTransaction(trx, input.goLiveJob);
     return { outcome: "signed", previous: agent.record, updated, pack };
   });
 

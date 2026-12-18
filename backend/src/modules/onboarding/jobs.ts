@@ -156,6 +156,20 @@ export const firstConversationJob = defineBackgroundJob({
   retryBaseDelaySeconds: 15,
 });
 
+/**
+ * Posts the go-live card into the operator's thread once the job description is signed, so the
+ * card does not wait for Ray's next turn. Enqueued by the signing's own transaction, once per brief.
+ */
+export const goLiveJob = defineBackgroundJob({
+  kind: "onboarding.go_live",
+  payload: briefPayload,
+  onDuplicateKey: "ignore",
+  maxAttempts: 3,
+  leaseSeconds: 90,
+  timeoutSeconds: 45,
+  retryBaseDelaySeconds: 15,
+});
+
 export const onboardingJobRequests = {
   firstRead: (payload: z.infer<typeof briefPayload>): BackgroundJobRequest =>
     backgroundJobRequest(firstReadJob, payload, { idempotencyKey: payload.briefId }),
@@ -177,6 +191,8 @@ export const onboardingJobRequests = {
     backgroundJobRequest(offerJobDescriptionJob, payload, { idempotencyKey: payload.briefId }),
   firstConversation: (payload: z.infer<typeof firstConversationJob.payload>): BackgroundJobRequest =>
     backgroundJobRequest(firstConversationJob, payload, { idempotencyKey: `${payload.briefId}:${payload.conversationId}` }),
+  goLive: (payload: z.infer<typeof briefPayload>): BackgroundJobRequest =>
+    backgroundJobRequest(goLiveJob, payload, { idempotencyKey: payload.briefId }),
   notesIngest: (payload: z.infer<typeof briefPayload>): BackgroundJobRequest =>
     backgroundJobRequest(notesIngestJob, payload, { idempotencyKey: payload.briefId }),
 };

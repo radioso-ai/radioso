@@ -67,6 +67,7 @@ export class JobDescriptionService implements OnboardingBundle {
       signedByUserId: input.operatorUserId,
       accountId: input.accountId,
       writes: plan.writes,
+      goLiveJob: onboardingJobRequests.goLive({ workspaceId: brief.workspaceId, briefId: brief.id }),
       notesJob: plan.notes ? onboardingJobRequests.notesIngest({ workspaceId: brief.workspaceId, briefId: brief.id }) : null,
       staleReason: (members) => jobDescriptionStaleReason(input.versionToken, jobDescriptionToken(members)),
     });

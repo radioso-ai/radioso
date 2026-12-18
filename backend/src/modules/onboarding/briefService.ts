@@ -200,25 +200,17 @@ export class OnboardingService {
 
   /**
    * The first visitor conversation since the brief began (spec 3.3): stored on the brief on the
-   * first match, which is when its announcement is asked for. The ask repeats on each sync until
-   * the operator answers, as the job is keyed by the conversation and a repeat adds nothing, so a
-   * sync that stored the conversation and stopped is finished by the next.
+   * first match, which is when its announcement is asked for, and only then. A conversation another
+   * sync stored first is that sync's to announce. An announcement lost between the two writes
+   * arrives when the operator next starts the brief, which posts the card again.
    */
   private async announceFirstConversation(brief: BriefRecord): Promise<boolean> {
     const { conversations } = this.deps;
     // Setup completes with the answer, so an unsigned brief finds nothing: the next sync after signing picks up what happened since the brief began.
-    if (!conversations || brief.signedAt === null || brief.firstConversationBy !== null) return false;
-    let conversationId = brief.firstConversationId;
-    if (conversationId === null) {
-      const found = await conversations.findFirst({ workspaceId: brief.workspaceId, agentId: brief.agentId, since: brief.createdAt });
-      if (!found) return false;
-      // Another sync may have stored one first; the brief keeps that one.
-      conversationId = await this.deps.briefs.recordFirstConversation({ briefId: brief.id, conversationId: found.conversationId })
-        ? found.conversationId
-        : (await this.deps.briefs.find({ workspaceId: brief.workspaceId, briefId: brief.id }))?.firstConversationId ?? null;
-      if (conversationId === null) return false;
-    }
-    const receipt = await this.deps.jobs.enqueue(onboardingJobRequests.firstConversation({ workspaceId: brief.workspaceId, briefId: brief.id, conversationId }));
+    if (!conversations || brief.signedAt === null || brief.firstConversationId !== null) return false;
+    const found = await conversations.findFirst({ workspaceId: brief.workspaceId, agentId: brief.agentId, since: brief.createdAt });
+    if (!found || !(await this.deps.briefs.recordFirstConversation({ briefId: brief.id, conversationId: found.conversationId }))) return false;
+    const receipt = await this.deps.jobs.enqueue(onboardingJobRequests.firstConversation({ workspaceId: brief.workspaceId, briefId: brief.id, conversationId: found.conversationId }));
     return receipt.inserted;
   }
 

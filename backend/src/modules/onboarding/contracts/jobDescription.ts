@@ -135,6 +135,8 @@ export interface JobDescriptionSigning {
   readonly writes: JobDescriptionWrites;
   /** Enqueued in the signing's transaction, so the notes are read only if the signing commits. */
   readonly notesJob: BackgroundJobRequest | null;
+  /** Enqueued in the same transaction: the go-live card is posted into the thread only if the signing commits. */
+  readonly goLiveJob: BackgroundJobRequest;
   /** The signed token compared with the members as the transaction reads them under the agent's lock. */
   readonly staleReason: (members: JobDescriptionMembers) => JobDescriptionStaleReason | null;
 }

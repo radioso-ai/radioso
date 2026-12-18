@@ -101,7 +101,7 @@ documented in `docs-portal/content/api/workspace-setup.mdx`.
 
 ## The jobs
 
-Eight kinds on the shared `background_jobs` table (`jobs.ts`), each payload ids and
+Nine kinds on the shared `background_jobs` table (`jobs.ts`), each payload ids and
 enums only. A job whose precondition is gone is skipped with a typed reason.
 
 - `onboarding.first_read` (rerun mode, one key per brief) reads each site's key pages
@@ -177,6 +177,10 @@ enums only. A job whose precondition is gone is skipped with a typed reason.
   records `failed`. The `tell_myself` source then reads `limited_by_plan` or
   `failed`.
 
+- `onboarding.go_live` (one key per brief) is enqueued inside the signing's transaction and
+  posts the go-live card with Ray's line (`onboarding.go_live_ready`), keyed by the brief, so
+  the card does not wait for Ray's next turn. It skips a brief that is unsigned, completed or
+  without a thread, and an agent already published.
 - `onboarding.first_conversation` (one key per conversation) posts the first-conversation
   card into the brief's thread (`threadPosts.ts`, `announceFirstConversation`). Its facts
   for Ray's line are enums: the channel, what the hand-off came to, and whether a routine
@@ -334,11 +338,12 @@ complete as `{ alreadyRecorded: true }`, so the activity reads as done.
 `domain/launchCards.ts` holds their references, answers and what guests get. Neither
 reads a visitor's words.
 
-- **`go_live`** is shown by Ray once the job description is signed and the agent is not
+- **`go_live`** is posted when the job description is signed, and Ray shows it again when asked, once the job description is signed and the agent is not
   published (`planInterview` asks for it, the published state read live). It presents the
   agent's id and name, whether it is published and has a public door, the link switch's
   default (on), and what guests get: the kept rules, the routine's name and whether the
-  greeting is kept. The operator publishes through the agent's own routes; the click is
+  greeting is kept; rules and the routine count while their slot is `proposed` or `settled`
+  (signing writes only what the operator unticked, as `declined` or `kept: false`). The operator publishes through the agent's own routes; the click is
   the card's answer `{published: true, linkEnabled}`, and it is taken only against the
   agent's real state: `go_live_not_published`, or `go_live_link_off` when the link is
   reported on with no door. The answer writes nothing on the brief.
@@ -347,8 +352,9 @@ reads a visitor's words.
   asks `FirstConversationSource.findFirst` for the earliest conversation since the brief
   began (spec 3.3 with a lower bound, so an older conversation is never announced as "just
   used"), stores it on the brief (`recordFirstConversation`, once), and enqueues
-  `onboarding.first_conversation`. Until the operator answers, each sync asks again; the
-  job's key makes that a no-op, and it finishes a sync that stopped between the two writes.
+  `onboarding.first_conversation`, only when that update newly sets the id, so later syncs
+  enqueue nothing. An announcement lost between the two writes arrives when the operator next
+  starts the brief, which posts the card again.
 - **`first_conversation`** is posted by the job and presents the conversation's time,
   channel, the routine that last ran (id and outcome) and the hand-off's result, read
   from the delivery rows each time the card is shown (`domain/handOffDelivery.ts`, the
@@ -364,7 +370,9 @@ reads a visitor's words.
   without a second audit event, another answer reads `already_answered`, and an answer
   about a conversation the brief does not hold, or on an unsigned brief, is `card_stale`. With `setup_completed_at`
   set, `OnboardingInterview.modeFor` answers null and the thread runs in Ray's default
-  mode. The audit event `onboarding.first_conversation_marked` (recorded only while the
+  mode. The turn that carries the answer decides its mode again once the answer settles, so
+  it runs in the default mode with the default prompt and tools and is told that setup is
+  complete; it stays priced as the onboarding turn it was admitted as. The audit event `onboarding.first_conversation_marked` (recorded only while the
   conversation exists) and the telemetry event of the same name carry ids and `by`.
 
 ## What the outcomes mean
@@ -403,14 +411,14 @@ offered job description counts `radioso_onboarding_job_description_offers_total{
 
 - `public.ts`: the contract types, `SetupOutcomesService`, `deriveSetupOutcomes`,
   `deriveSetupGuidance`, `OnboardingService`, `JobDescriptionService`,
-  `OnboardingInterview`, `LaunchCards` and the card answer schemas, the eight job handlers.
+  `OnboardingInterview`, `LaunchCards` and the card answer schemas, the nine job handlers.
 - `contracts/`: the outcome, brief, reading and job description ports.
 - HTTP: `app/http/routes/onboardingRoutes.ts` (`/api/v1/onboarding/briefs`,
   session-only).
 
 ## Tests
 
-- `cd backend && pnpm exec vitest run tests/unit/onboarding` (outcomes, the gate, the service, the eight jobs, the job description, the interview in Ray's thread, the launch cards and the hand-off reading)
+- `cd backend && pnpm exec vitest run tests/unit/onboarding` (outcomes, the gate, the service, the nine jobs, the job description, the interview in Ray's thread, the launch cards and the hand-off reading)
 - `cd backend && pnpm exec vitest run tests/unit/operatorCopilot/copilot-onboarding-tools.test.ts tests/unit/operatorCopilot/copilot-onboarding-bundle.test.ts` (Ray's onboarding tools, cards and job description proposal as composition wires them)
 - `cd backend && pnpm exec vitest run tests/contract/onboarding-briefs.contract.test.ts` (the routes)
 - `cd backend && pnpm exec vitest run tests/unit/workspace-summary-setup-signals.test.ts tests/unit/operatorCopilot/copilot-setup-context.test.ts`

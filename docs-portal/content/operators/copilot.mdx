@@ -175,12 +175,36 @@ Ray never writes that answer itself: until it arrives, Ray says the agent is
 still reading. An answer that finishes while the thread is gone, because you
 deleted it, arrives in the thread that opens when you start the setup again.
 
+After the first answer, the brief drafts three voices and a few names for the
+agent, from the way your material talks and the business's name. Ray shows the
+voice card first: each voice has a short label and line in your language, and
+its greeting and a sample reply in your visitors' language. Pick one, and add
+your own words on it if you like, such as "never use slang"; tell Ray later and
+it keeps those words on the voice you chose. Then the name card offers the
+names, or takes one you type. Skip either card and the job description takes
+the first voice and the business's name, or the first name suggested, marked as
+assumed so you can see the brief chose them. A card shown before the voices were drafted again refuses a
+click with `card_stale`.
+
+Once the procedure is answered and the voice and name are chosen, Ray proposes
+the agent's job description: one card that holds everything signing writes.
+It lists the name, which applies at once; the instruction, the exact greeting,
+the rules, and the hand-off routine, which ship as drafts when the agent goes
+live; and your notes, which become a document the agent reads. Untick anything you want to leave out, then sign; an
+unticked item stays on the brief as declined. If you ask for the job
+description before its drafts are written, Ray says what it is waiting for and
+posts the card in the thread once it is ready. The card goes **Stale** when an
+answer changes or someone edits the agent after Ray drafted it, and Ray drafts
+it again.
+
 In the onboarding thread Ray reaches the brief and a few reads: Radioso's
 documentation, your documents and how their processing stands, where hand-off
 notices go and what happened to them, and the Test Chat transcript behind the
-first answer. It drafts no proposals, publishes nothing, and changes no
-channel. Answering a card takes `workspace.agents.manage`, and the sources
-card also `workspace.documents.manage`. The brief's tools are not on the operator MCP
+first answer. The one proposal it drafts is the job description; it publishes
+nothing and changes no channel. Answering a card takes `workspace.agents.manage`,
+and the sources card also `workspace.documents.manage`. Signing the job
+description takes both, since it writes the agent's drafts and turns your notes
+into a document. The brief's tools are not on the operator MCP
 endpoint, because they work only in the thread the brief is bound to. Ray's
 turns in onboarding threads cost nothing on any plan, up to the workspace's
 [onboarding turn allowance](/operators/enterprise-usage-limits).
@@ -504,7 +528,9 @@ permission for all of them: `workspace.agents.manage` for an agent, directive, a
 setting, routine, skill, or context variable; `workspace.documents.manage` for a
 document or a crawl; `workspace.settings.manage` for ingestion settings,
 workspace settings, and the time zone; `workspace.settings.manage` and `workspace.history.delete`
-for privacy settings, since a retention window erases conversations. An
+for privacy settings, since a retention window erases conversations; and
+`workspace.agents.manage` and `workspace.documents.manage` for an agent's job
+description. An
 operator who manages knowledge but not agents sees Apply on the document cards
 and a read-only view of the rest. Ray sends the confirmed proposal through the same guarded
 management service used by the dashboard. Operators with read access can

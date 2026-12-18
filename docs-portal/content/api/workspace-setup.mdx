@@ -120,6 +120,21 @@ curl -sS -b cookies.txt -X POST \
 
 Each source reports a `state`. A site reads `limited_by_plan` when the plan's documents left its crawl no room, and `failed` when its crawl could not be started. A file that failed reports a `failure`: `empty_content` for a file with no text layer, such as a scanned PDF, `too_large`, `usage_limit`, or `unreadable`.
 
+### Sign the job description
+
+Once the procedure is answered and its drafts are written, Ray proposes the brief's job description in the thread as one `onboarding_bundle` proposal. Its `preview.proposed` holds the assistant's `name`, a `summary`, and `items`: the name and language, which apply at once; the instruction, the exact greeting, each rule, and the hand-off routine, which ship as drafts; the notes; and the product's fixed defaults. Each item has an `itemKey`, a `lifecycle` (`live`, `draft`, or `fixed`), and `excludable`, whether the operator may untick it. Signing is applying that proposal, with the keys of the items the operator unticked:
+
+```bash
+curl -sS -b cookies.txt -X POST \
+  -H 'Content-Type: application/json' \
+  -H 'X-Workspace-Id: <workspace-id>' \
+  -H 'X-Radioso-CSRF: 1' \
+  -d '{"excludedItemKeys":["rule:directive-2"]}' \
+  https://api.radioso.ai/api/v1/copilot/proposals/<proposal-id>/apply
+```
+
+An apply with no body, or an empty list, signs every item. Signing writes the instruction, the greeting, the rules, and the routine as drafts that ship when the agent goes live, applies the name and language at once, and queues the notes to become a "Notes from you" document. Each unticked item is marked `declined` on the brief and written nowhere. Applying it takes `workspace.agents.manage` and `workspace.documents.manage`. The proposal goes stale when a slot changes or the agent's name, draft, rules, or routines move after Ray drafted it, and Ray proposes it again.
+
 ## Save operator choices
 
 Owners and administrators can update `purpose`, `dismissed`, `skippedOutcomes`, and `skippedSteps` with `PATCH /api/v1/workspace/setup-state`. Outcome states are read-only.
@@ -143,6 +158,7 @@ curl -sS -b cookies.txt -X PATCH \
 - `403` on `POST /api/v1/onboarding/briefs/<brief-id>/sources` means the teammate may manage agents but not documents.
 - `400` on `POST /api/v1/onboarding/briefs/<brief-id>/answers` means the answer is empty, longer than its slot takes, or a 51st note.
 - `409` on a website source means the brief is signed, or the deployment reads no websites (`website_crawling_disabled`).
+- `400` `selection_invalid` on signing means an `excludedItemKeys` entry names an item the job description cannot leave out, such as the name; `selection_not_accepted` means the list went to a proposal that takes none.
 - `404` on a brief means it belongs to another workspace, or `agentId` names an agent the workspace does not have.
 - `429` on a website source means the brief already took three sites this hour, or the plan has no documents left beyond the ten held back for uploads; on sync, the teammate synced more than 40 times in a minute.
 

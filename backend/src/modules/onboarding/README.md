@@ -45,10 +45,11 @@ documented in `docs-portal/content/api/workspace-setup.mdx`.
   one transaction. `app/composition/onboardingBundleApply.ts` implements both, over
   the agent repository, the starter pack and `OnboardingBriefRepository.sign`.
 - **Ray's thread is a port too.** `OnboardingMessages` (`contracts/briefs.ts`) opens
-  a Ray conversation for the brief and posts a line about a brief event into it;
-  `app/composition/onboardingCopilot.ts` implements it over Ray's conversations and
-  proactive messages, and implements Ray's mode, context, tool and card ports over
-  `OnboardingInterview`.
+  a Ray conversation for the brief, posts a line about a brief event into it, and
+  offers the job description there as Ray's proposal;
+  `app/composition/onboardingCopilot.ts` implements it over Ray's conversations,
+  proposals and proactive messages, and implements Ray's mode, context, tool, card
+  and proposal ports over `OnboardingInterview` and `JobDescriptionService`.
 - **It imports only `shared/` and its own contracts.** Ray renders the outcomes
   through `deriveSetupGuidance`; the onboarding routes reach the brief through
   `OnboardingService`, and Ray reaches it through `OnboardingInterview`.
@@ -205,6 +206,16 @@ first, with no lock held. It then takes the agent's draft lock and its row lock
 - the setup purpose, for the workspace's default agent;
 - the notes job.
 
+Ray proposes the description as one `onboarding_bundle` proposal
+(`operatorCopilot/onboardingBundleProposalAdapter.ts`), whose token is read through
+`versionToken` on every card load, and signs it by applying that proposal with the
+item keys the operator unticked. When Ray asks for it while it still waits,
+`jobDescriptionOffer.ts` marks the wait on `observed.jobDescriptionAwaited`; the
+assemble and identity-options jobs, finishing or giving up, claim the mark and offer
+the description in the thread through `OnboardingMessages.postJobDescription`
+(`onboarding.job_description_ready`). A description still waiting, or an offer that
+fails, puts the mark back for the next job, and a failed offer never fails the job.
+
 A failure anywhere rolls all of it back. A name the agent took after the
 description was drafted refuses the signing with `name_taken`, and nothing is
 written. The agent's live-write side effects (`AgentService.completeExternalWrite`)
@@ -219,15 +230,18 @@ operator taking the turn; the mode carries every onboarding conversation of the
 workspace, which the onboarding turn cap counts across. Each turn reads
 `OnboardingRayContext`: the brief's outcomes, sources and their reading states,
 slot summaries (300 characters at most), the first-answer gate, the card the brief
-waits on (`openCard`) and the cards Ray may show next (`allowedCards`).
+waits on (`openCard`), the cards Ray may show next (`allowedCards`), the name the
+operator chose (`assistantName`), and whether the job description is ready
+(`jobDescription`, with what it waits for).
 
 `domain/interviewCards.ts` plans the interview as a pure function: material first,
 then the operator's own question, then the verdict on the first answer, then the
-procedure. Ray shows the question cards the plan allows and the sources card until
+voice and the name once `voice_options` holds them, then the procedure. Ray shows the question cards the plan allows and the sources card until
 the brief is signed, so files can follow a site; the first-answer card arrives with
 the event that reports it. Ray's tools record through the same service the routes
 call: `addSource` for a site, pasted text or `tell_myself`, and `recordAnswer` for
-`first_question`, `procedure` and `notes`. Ray records the operator's verdict on
+`first_question`, `procedure` and `notes`. `voice_adjustment` keeps the operator's
+own words on a voice they chose (300 characters at most), and a skip clears them. Ray records the operator's verdict on
 the first answer as `first_answer`, `right` or `not_quite` with an optional
 correction, which is also kept as a note once. `first_answer_verdict` holds the
 digest of the question its answer was to; a verdict on an earlier question's answer
@@ -235,10 +249,16 @@ is no verdict on the current one, so the plan asks again.
 
 A card's answer is the click on it: a site, files, text or `tellMyself` on the
 sources card, a guess by its place and its words or a skip on a question card, a
-verdict and an optional correction on the first-answer card. A card the brief no
-longer asks is refused with `card_stale` before anything is kept: a question
-answered since, a guess whose words at that place changed, a first answer to an
-earlier question, or any card on a signed or completed brief. Each card takes one
+verdict and an optional correction on the first-answer card, a voice by its place
+with an optional adjustment or a skip on the voice card, and a name picked or typed
+or a skip on the name card. A skipped voice or name leaves the choice to the job
+description, which takes the first voice and the brief's name, marked `assumed`.
+The voice and name cards carry the digest of the options they show. A card the
+brief no longer asks is refused with `card_stale` before anything is kept: a
+question answered since, a guess whose words at that place changed, a first answer
+to an earlier question, a voice or name card whose options were drafted again or
+whose choice is made, a picked name the card does not offer, or any card on a
+signed or completed brief. Each card takes one
 answer: `claimCardAnswer` stores the answer's digest under the card in
 `onboarding_briefs.observed.cardAnswers` in one update, a different answer reads
 `already_answered`, and a repeat of the same one is applied again, because the first
@@ -272,7 +292,10 @@ its answer is `radioso_onboarding_first_answer_seconds`. Telemetry events
 (`onboarding.brief_started`, `onboarding.source_added`, `onboarding.answer_recorded`,
 `onboarding.outcome_changed`, `onboarding.job_finished`, `onboarding.bundle_applied`,
 `onboarding.card_answered`) carry ids, counts and enums:
-never page or document text, a prompt, a completion, an answer or a slot value.
+never page or document text, a prompt, a completion, an answer or a slot value. An
+offered job description counts `radioso_onboarding_job_description_offers_total{outcome}`
+(`posted`, `not_ready`, `failed`), and a failed offer logs
+`onboarding_job_description_offer_failed` with the error's class.
 
 ## Public Surfaces
 
@@ -286,7 +309,7 @@ never page or document text, a prompt, a completion, an answer or a slot value.
 ## Tests
 
 - `cd backend && pnpm exec vitest run tests/unit/onboarding` (outcomes, the gate, the service, the seven jobs, the job description, the interview in Ray's thread)
-- `cd backend && pnpm exec vitest run tests/unit/operatorCopilot/copilot-onboarding-tools.test.ts` (Ray's onboarding tools and cards as composition wires them)
+- `cd backend && pnpm exec vitest run tests/unit/operatorCopilot/copilot-onboarding-tools.test.ts tests/unit/operatorCopilot/copilot-onboarding-bundle.test.ts` (Ray's onboarding tools, cards and job description proposal as composition wires them)
 - `cd backend && pnpm exec vitest run tests/contract/onboarding-briefs.contract.test.ts` (the routes)
 - `cd backend && pnpm exec vitest run tests/unit/workspace-summary-setup-signals.test.ts tests/unit/operatorCopilot/copilot-setup-context.test.ts`
 - `cd backend && pnpm exec vitest run tests/integration/setup-outcomes.integration.test.ts tests/integration/onboarding-briefs.integration.test.ts tests/integration/onboarding-bundle-apply.integration.test.ts tests/integration/onboarding-thread.integration.test.ts` (needs `INTEGRATION_DATABASE_URL`)

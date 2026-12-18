@@ -884,7 +884,7 @@ Public and tool surfaces:
 - `backend/src/modules/operatorCopilot/public.ts`
 - `backend/src/modules/operatorCopilot/contracts.ts`, `catalog.ts`, `service.ts`, and `routes.ts`
 - `backend/src/modules/operatorCopilot/turnRunner.ts` (one turn end to end: the lock, the turn's mode and the onboarding turn cap, the answer reservation, a card answer settled before the model runs, and what the turn persists) and `turnPrompt.ts` (the system prompt with the mode's section from `backend/prompts/copilot/`)
-- `backend/src/modules/operatorCopilot/contracts/onboardingAuthoring.ts` (the mode, onboarding-context and onboarding-tool ports composition implements over the onboarding brief), `context/onboarding.ts` (the `onboarding` context block) and `tools/onboarding.ts` (`add_brief_source`, `record_brief_answer`, `show_onboarding_card`, and the reused reads widened to the onboarding mode)
+- `backend/src/modules/operatorCopilot/contracts/onboardingAuthoring.ts` (the mode, onboarding-context, onboarding-tool and job-description ports composition implements over the onboarding brief), `context/onboarding.ts` (the `onboarding` context block), `tools/onboarding.ts` (`add_brief_source`, `record_brief_answer`, `show_onboarding_card`, `propose_job_description`, and the reused reads widened to the onboarding mode) and `onboardingBundleProposalAdapter.ts` (the `onboarding_bundle` proposal: its token read through the brief, the items an apply may untick, and signing)
 - `backend/src/modules/operatorCopilot/messageCards.ts` and `threadStore.ts` (contributed card types, the one card presenter the `card` event and the conversation read share, card answers, and the thread head), over `copilot_message_cards` in `backend/src/db/repositories/copilotThreadRepository.ts`
 - `backend/src/modules/operatorCopilot/proactiveMessages.ts` (`copilot.proactive_message`: a Ray line from typed facts, posted with its card or proposal once no turn runs on the thread; prompt `backend/prompts/copilot/proactive-message.md`)
 - `backend/src/modules/operatorCopilot/tools/index.ts` (catalog contributions)
@@ -2748,13 +2748,15 @@ onto the module's ports.
 A brief runs its interview in the Ray conversation it is bound to
 (`OnboardingInterview` in `interview.ts`): whether a turn there runs in the
 onboarding mode, the context block Ray reads, what Ray's onboarding tools record,
-and the `sources`, `question` and `first_answer` cards with what a click on each
-answers (`domain/interviewCards.ts`). `app/composition/onboardingCopilot.ts`
-builds Ray's onboarding mode over it as one `CopilotModeContribution` (its
-cards, which turns run in it, the brief block they read, and the ports its tools
-call) and posts the brief's `onboarding.opened` and first-answer lines into the
-thread through Ray's proactive messages, so onboarding reaches Ray only through
-the `OnboardingMessages` port.
+and the `sources`, `question`, `first_answer`, `voice` and `name` cards with what a
+click on each answers (`domain/interviewCards.ts`). `jobDescription.ts` drafts the
+job description the operator signs, and `jobDescriptionOffer.ts` offers it in the
+thread once a wait Ray met ends. `app/composition/onboardingCopilot.ts` builds Ray's
+onboarding mode over them as one `CopilotModeContribution` (its cards, which turns
+run in it, the brief block they read, the `onboarding_bundle` proposal adapter, and
+the ports its tools call) and posts the brief's `onboarding.opened`, first-answer
+and job-description lines into the thread through Ray's proactive messages, so
+onboarding reaches Ray only through the `OnboardingMessages` port.
 See the module brief in `backend/src/modules/onboarding/README.md`.
 
 Public surfaces and contracts:
@@ -2768,9 +2770,9 @@ Public surfaces and contracts:
 
 Focused tests:
 
-- `cd backend && pnpm exec vitest run tests/unit/onboarding tests/unit/workspace-summary-setup-signals.test.ts tests/unit/operatorCopilot/copilot-setup-context.test.ts tests/unit/operatorCopilot/copilot-onboarding-tools.test.ts`
+- `cd backend && pnpm exec vitest run tests/unit/onboarding tests/unit/workspace-summary-setup-signals.test.ts tests/unit/operatorCopilot/copilot-setup-context.test.ts tests/unit/operatorCopilot/copilot-onboarding-tools.test.ts tests/unit/operatorCopilot/copilot-onboarding-bundle.test.ts`
 - `cd backend && pnpm exec vitest run tests/contract/workspace-summary.contract.test.ts tests/contract/onboarding-briefs.contract.test.ts`
-- `cd backend && pnpm exec vitest run tests/integration/setup-outcomes.integration.test.ts tests/integration/onboarding-briefs.integration.test.ts tests/integration/onboarding-thread.integration.test.ts`
+- `cd backend && pnpm exec vitest run tests/integration/setup-outcomes.integration.test.ts tests/integration/onboarding-briefs.integration.test.ts tests/integration/onboarding-thread.integration.test.ts tests/integration/onboarding-bundle-apply.integration.test.ts`
 
 Related docs and specs:
 

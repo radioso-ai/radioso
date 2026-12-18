@@ -314,6 +314,8 @@ describe('radioso embed launcher', () => {
 
     const iframe = collectElements(body, (element) => element.tagName === 'IFRAME')[0]
     expect(iframe).toBeDefined()
+    // The frame localizes the fixed AI chip and disclaimer from this, not from the copy parameter.
+    expect(new URL(iframe.src).searchParams.get('locale')).toBe('fr-FR')
     expect(JSON.parse(new URL(iframe.src).searchParams.get('copy') ?? '{}')).toMatchObject({
       publicChatEmptyTitle: 'Commencer une conversation',
       // Keys the launcher whitelist used to strip before forwarding to the iframe.
@@ -391,6 +393,7 @@ describe('radioso embed launcher', () => {
     // No built-in pack is forwarded, so the iframe falls back to English defaults
     // rather than the lower-priority French pack.
     expect(new URL(iframe.src).searchParams.get('copy')).toBeNull()
+    expect(new URL(iframe.src).searchParams.get('locale')).toBe('en-US')
   })
 
   it('keeps an explicitly empty server launcher label icon-only', async () => {

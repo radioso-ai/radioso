@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { agentsApi, type AgentSettings } from '@/lib/api'
-import { getLastSelectedAgentId, setLastSelectedAgentId } from '@/lib/agent-selection'
+import { chooseLandingAgent, getLastSelectedAgentId, setLastSelectedAgentId } from '@/lib/agent-selection'
 
 /**
  * `loading` until the first read (or a read the caller waits for) lands, `ready` once there is a list
@@ -152,10 +152,7 @@ export function AgentsProvider({
 
   const rememberedAgentId = getLastSelectedAgentId(workspaceId)
   const selectedAgent = useMemo(
-    () => agents.find((agent) => agent.id === routeAgentId)
-      ?? agents.find((agent) => agent.id === rememberedAgentId)
-      ?? agents[0]
-      ?? null,
+    () => chooseLandingAgent(agents, [routeAgentId, rememberedAgentId]),
     [agents, rememberedAgentId, routeAgentId],
   )
   const selectedAgentId = selectedAgent?.id

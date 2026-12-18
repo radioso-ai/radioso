@@ -1,0 +1,281 @@
+import { describe, expect, it, vi } from "vitest";
+
+import type { BriefSlotRecord } from "../../../src/modules/onboarding/contracts/briefs.js";
+import type {
+  JobDescriptionAgentState,
+  JobDescriptionMembers,
+  JobDescriptionSigning,
+  JobDescriptionUnitOfWork,
+} from "../../../src/modules/onboarding/contracts/jobDescription.js";
+import {
+  composeInstruction,
+  jobDescriptionStaleReason,
+  jobDescriptionToken,
+  planSigning,
+  readJobDescription,
+} from "../../../src/modules/onboarding/domain/jobDescription.js";
+import { JobDescriptionService } from "../../../src/modules/onboarding/jobDescription.js";
+import { PURPOSE_MAX_LENGTH, VOICE_ADJUSTMENT_MAX_LENGTH, VOICE_LINE_MAX_LENGTH, VOICE_STYLE_MAX_LENGTH, type SlotKey } from "../../../src/modules/onboarding/contracts/slots.js";
+import { InMemoryBriefStore } from "../../support/inMemoryOnboarding.js";
+
+const WORKSPACE = "6f1c2a8e-0b7d-4c55-9a3e-1d2f3a4b5c6d";
+const AGENT = "0c9b8a7d-6e5f-4a3b-8c2d-1e0f9a8b7c6d";
+const OPERATOR = "3a2b1c0d-9e8f-4a7b-8c6d-5e4f3a2b1c0d";
+const ACCOUNT = "5c4b3a2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d";
+const PROPOSAL = "8e7d6c5b-4a3f-4e2d-9c1b-0a9f8e7d6c5b";
+const PAGE_DOC = "4e3d2c1b-0a9f-4e8d-8c7b-6a5f4e3d2c1b";
+
+const voice = (label: string) => ({
+  label,
+  line: `${label}: plain words, short sentences.`,
+  style: "Speaks like the front desk on a quiet morning: friendly, brief, and exact about times.",
+  greeting: "Hello, I'm Mira from Stillwater Retreat. What can I help you with?",
+  sample: "Yes, there is free parking behind the main house.",
+  sourceRef: { kind: "page" as const, documentId: PAGE_DOC, url: "https://stillwater.example/arrival" },
+});
+
+const routineDraft = {
+  name: "change-booking",
+  enabled: true,
+  activation: { triggerDescription: "A guest wants to change a booking", gateRef: null, priority: 0, reentryMode: "once_per_conversation" as const },
+  slots: [],
+  steps: [{ stableStepId: "ask", kind: "chat" as const, toolRef: null, instruction: "Ask for the booking reference.", ordinal: 0, metadata: {} }],
+  transitions: [],
+  terminals: [{ stableStepId: "end", kind: "complete" as const, instruction: null, ordinal: 0 }],
+};
+
+const signedSlots = (overrides: Partial<Record<SlotKey, Partial<BriefSlotRecord>>> = {}): BriefSlotRecord[] => {
+  const at = new Date("2026-12-16T10:00:00Z");
+  const slot = (key: SlotKey, value: unknown, origin: BriefSlotRecord["origin"], status: BriefSlotRecord["status"]): BriefSlotRecord =>
+    ({ key, value, origin, status, sourceRef: null, updatedAt: at, ...overrides[key] });
+  return [
+    slot("business_name", { text: "Stillwater Retreat", confidence: "high" }, "source", "proposed"),
+    slot("procedure", { text: "Ask for the booking reference and the new dates, then pass it to Maya." }, "operator", "settled"),
+    slot("purpose", { text: "The assistant answers guests' questions about stays at Stillwater Retreat and takes booking changes for the team." }, "generated", "proposed"),
+    slot("routine", { draft: routineDraft, origin: "drafted", validation: { ok: true, diagnostics: [] } }, "generated", "proposed"),
+    slot("never_list", {
+      items: [
+        { itemKey: "directive-1", directive: { name: "No price promises", condition: { kind: "always" }, action: "Never confirm a price; point to the booking page." }, origin: "generated", kept: true },
+        { itemKey: "directive-2", directive: { name: "No medical advice", condition: { kind: "always" }, action: "Never give medical advice." }, origin: "generated", kept: false },
+        { itemKey: "directive-3", directive: { name: "No refunds", condition: { kind: "always" }, action: "Never agree to a refund." }, origin: "generated", kept: true },
+      ],
+    }, "generated", "proposed"),
+    slot("voice_options", { voices: [voice("Warm"), voice("Brisk"), voice("Formal")], names: [{ text: "Mira", reason: "Short and easy to say." }], noVoiceInSource: false }, "generated", "proposed"),
+    slot("notes", { items: [{ text: "Check-in is from 3 pm.", origin: "operator" }] }, "operator", "settled"),
+  ];
+};
+
+const brief = { id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", version: 7, agentLanguage: "en", operatorLanguage: "en", signedAt: null };
+const agent = { name: "Assistant", assistantDefaultLocale: null, published: false };
+
+const ready = (slots = signedSlots()) => {
+  const draft = readJobDescription({ brief, slots, agent });
+  if (draft.state !== "ready") throw new Error(`expected a ready job description, got ${draft.state}`);
+  return draft;
+};
+
+describe("the job description's items", () => {
+  it("lists every item with its lifecycle, and only greeting, rules, routine and notes can be unticked", () => {
+    const { payload } = ready();
+
+    expect(payload).toMatchObject({ name: "Stillwater Retreat", briefId: brief.id, briefVersion: 7, presentation: { agentPublished: false } });
+    expect(payload.summary).toContain("Stillwater Retreat");
+    expect(payload.items.map(({ itemKey, kind, lifecycle, excludable }) => ({ itemKey, kind, lifecycle, excludable }))).toEqual([
+      { itemKey: "name", kind: "name", lifecycle: "live", excludable: false },
+      { itemKey: "ai_disclosure", kind: "ai_disclosure", lifecycle: "fixed", excludable: false },
+      { itemKey: "instruction", kind: "instruction", lifecycle: "draft", excludable: false },
+      { itemKey: "greeting", kind: "greeting", lifecycle: "draft", excludable: true },
+      { itemKey: "language", kind: "language", lifecycle: "live", excludable: false },
+      { itemKey: "rule:directive-1", kind: "rule", lifecycle: "draft", excludable: true },
+      { itemKey: "rule:directive-3", kind: "rule", lifecycle: "draft", excludable: true },
+      { itemKey: "routine", kind: "routine", lifecycle: "draft", excludable: true },
+      { itemKey: "notes", kind: "notes", lifecycle: "live", excludable: true },
+      { itemKey: "hand_off", kind: "hand_off", lifecycle: "fixed", excludable: false },
+    ]);
+  });
+
+  it("takes the first voice and the business name as assumed when the operator chose neither", () => {
+    const { payload } = ready();
+    expect(payload.items.find((item) => item.itemKey === "name")).toMatchObject({ line: "Stillwater Retreat", origin: "assumed" });
+    expect(payload.items.find((item) => item.itemKey === "greeting")).toMatchObject({ exactText: voice("Warm").greeting, origin: "assumed" });
+  });
+
+  it("uses the operator's chosen name and voice, with their adjustment in the instruction", () => {
+    const chosen = [
+      ...signedSlots(),
+      { key: "name", value: { text: "Mira" }, origin: "operator_choice", status: "settled", sourceRef: null, updatedAt: new Date() },
+      { key: "voice", value: { index: 1, ...voice("Brisk"), adjustment: "Always say good morning.", greetingKept: true }, origin: "operator_choice", status: "settled", sourceRef: null, updatedAt: new Date() },
+    ] satisfies BriefSlotRecord[];
+    const { payload } = ready(chosen);
+    expect(payload.name).toBe("Mira");
+    const instruction = payload.items.find((item) => item.itemKey === "instruction")?.exactText ?? "";
+    expect(instruction).toContain("Brisk: plain words");
+    expect(instruction.endsWith("Always say good morning.")).toBe(true);
+  });
+
+  it("waits for the procedure, then the drafting, then the voices", () => {
+    expect(readJobDescription({ brief, slots: signedSlots().filter((slot) => slot.key === "business_name"), agent })).toEqual({ state: "not_ready", waitingFor: ["procedure", "identity_options"] });
+    const drafting = signedSlots().filter((slot) => !["routine", "purpose"].includes(slot.key));
+    expect(readJobDescription({ brief, slots: drafting, agent })).toEqual({ state: "not_ready", waitingFor: ["assemble"] });
+    const gaveUp = signedSlots({ purpose: { value: {}, status: "skipped" } });
+    expect(readJobDescription({ brief, slots: gaveUp, agent })).toEqual({ state: "not_ready", waitingFor: ["purpose_missing"] });
+  });
+
+  it("answers signed once the brief is signed", () => {
+    expect(readJobDescription({ brief: { ...brief, signedAt: new Date() }, slots: signedSlots(), agent })).toEqual({ state: "signed" });
+  });
+});
+
+describe("the instruction's budget", () => {
+  it("joins purpose, voice and adjustment with blank lines and stays under the agent's 2,000 characters", () => {
+    const longest = composeInstruction({
+      purpose: "p".repeat(PURPOSE_MAX_LENGTH),
+      voice: { line: "l".repeat(VOICE_LINE_MAX_LENGTH), style: "s".repeat(VOICE_STYLE_MAX_LENGTH) },
+      adjustment: "a".repeat(VOICE_ADJUSTMENT_MAX_LENGTH),
+    });
+    expect(longest.split("\n\n").map((part) => part.length)).toEqual([600, 800, 300]);
+    expect(longest.length).toBeLessThanOrEqual(2000);
+    expect(composeInstruction({ purpose: "Answers guests.", voice: null, adjustment: null })).toBe("Answers guests.");
+  });
+});
+
+describe("the version token", () => {
+  const members = (overrides: { brief?: Partial<JobDescriptionMembers["brief"]>; agent?: Partial<JobDescriptionMembers["agent"]> } = {}): JobDescriptionMembers => ({
+    brief: { id: brief.id, version: 7, agentLanguage: "en", ...overrides.brief },
+    agent: { draftGeneration: 4, updatedAt: new Date("2026-12-16T10:00:00.123Z"), directiveNames: ["A"], routineNames: ["R"], ...overrides.agent },
+  });
+  const signed = jobDescriptionToken(members());
+
+  it("names the member that moved, never a value", () => {
+    expect(jobDescriptionStaleReason(signed, jobDescriptionToken(members()))).toBeNull();
+    expect(jobDescriptionStaleReason(signed, jobDescriptionToken(members({ brief: { version: 8 } })))).toBe("brief_changed");
+    expect(jobDescriptionStaleReason(signed, jobDescriptionToken(members({ agent: { draftGeneration: 5 } })))).toBe("agent_draft_changed");
+    expect(jobDescriptionStaleReason(signed, jobDescriptionToken(members({ agent: { directiveNames: ["A", "B"] } })))).toBe("agent_draft_changed");
+    expect(jobDescriptionStaleReason(signed, jobDescriptionToken(members({ agent: { updatedAt: new Date("2026-12-16T10:00:01Z") } })))).toBe("agent_changed");
+    expect(jobDescriptionStaleReason("not-a-token", signed)).toBe("brief_changed");
+  });
+
+  it("does not depend on the order the agent's names are read in", () => {
+    expect(jobDescriptionToken(members({ agent: { directiveNames: ["B", "A"] } }))).toBe(jobDescriptionToken(members({ agent: { directiveNames: ["A", "B"] } })));
+  });
+});
+
+describe("signing with unticked items", () => {
+  it("writes everything kept, settles the assumed choices, and leaves the unticked items declined", () => {
+    const draft = ready();
+    const plan = planSigning(draft.content, ["rule:directive-3", "routine", "greeting", "notes"]);
+    if (plan.outcome !== "planned") throw new Error(plan.reason);
+
+    expect(plan.writes).toMatchObject({ name: "Stillwater Retreat", assistantDefaultLocale: "en", greeting: null, routine: null, setupPurpose: expect.stringContaining("Stillwater") });
+    expect(plan.writes.directives.map((entry) => entry.itemKey)).toEqual(["directive-1"]);
+    expect(plan.notes).toBe(false);
+    const write = (key: string) => plan.writes.slotWrites.find((entry) => entry.key === key);
+    expect(write("routine")).toMatchObject({ status: "declined" });
+    expect(write("notes")).toMatchObject({ status: "declined" });
+    expect(write("never_list")).toMatchObject({ status: "settled", origin: "operator_kept" });
+    expect((write("never_list")?.value as { items: { itemKey: string; kept: boolean }[] }).items.map((item) => [item.itemKey, item.kept])).toEqual([["directive-1", true], ["directive-2", false], ["directive-3", false]]);
+    expect(write("voice")).toMatchObject({ origin: "assumed", status: "settled", value: { index: 0, greetingKept: false } });
+    expect(write("name")).toMatchObject({ origin: "assumed", status: "settled", value: { text: "Stillwater Retreat" } });
+  });
+
+  it("declines the never list when no rule is kept", () => {
+    const plan = planSigning(ready().content, ["rule:directive-1", "rule:directive-3"]);
+    if (plan.outcome !== "planned") throw new Error(plan.reason);
+    expect(plan.writes.slotWrites.find((entry) => entry.key === "never_list")).toMatchObject({ status: "declined" });
+  });
+
+  it("refuses an item it does not hold, and one that cannot be unticked", () => {
+    expect(planSigning(ready().content, ["rule:directive-9"])).toEqual({ outcome: "refused", reason: "unknown_item" });
+    expect(planSigning(ready().content, ["name"])).toEqual({ outcome: "refused", reason: "item_not_excludable" });
+    expect(planSigning(ready().content, ["ai_disclosure"])).toEqual({ outcome: "refused", reason: "item_not_excludable" });
+  });
+});
+
+describe("JobDescriptionService", () => {
+  const agentState = (overrides: Partial<JobDescriptionAgentState["members"]> = {}): JobDescriptionAgentState => ({
+    name: "Assistant",
+    assistantDefaultLocale: null,
+    published: false,
+    members: { draftGeneration: 3, updatedAt: new Date("2026-12-16T09:00:00Z"), directiveNames: [], routineNames: [], ...overrides },
+  });
+
+  const world = async () => {
+    const briefs = new InMemoryBriefStore();
+    const { brief: record } = await briefs.findOrCreate({ workspaceId: WORKSPACE, agentId: AGENT, operatorUserId: OPERATOR, operatorLanguage: "en" });
+    await briefs.setAgentLanguage({ briefId: record.id, tag: "en" });
+    for (const slot of signedSlots()) {
+      await briefs.writeSlot({ briefId: record.id, key: slot.key as SlotKey, value: slot.value, origin: slot.origin, status: slot.status, sourceRef: null });
+    }
+    let state = agentState();
+    const agents = { read: vi.fn(async () => state) };
+    const signings: JobDescriptionSigning[] = [];
+    const unitOfWork: JobDescriptionUnitOfWork = {
+      sign: vi.fn(async (input: JobDescriptionSigning) => {
+        signings.push(input);
+        const current = briefs.briefs.get(input.briefId);
+        const reason = input.staleReason({ brief: { id: input.briefId, version: current?.version ?? 0, agentLanguage: current?.agentLanguage ?? null }, agent: state.members });
+        return reason ? { outcome: "stale" as const, reason } : { outcome: "signed" as const, directiveIds: ["d1", "d3"], routineId: "r1" };
+      }),
+    };
+    const telemetry = { emit: vi.fn(async () => null) };
+    const service = new JobDescriptionService({ briefs, agents, unitOfWork, telemetry });
+    const setAgent = (overrides: Partial<JobDescriptionAgentState["members"]>) => { state = agentState(overrides); };
+    return { briefs, brief: record, service, unitOfWork, signings, telemetry, setAgent };
+  };
+
+  const apply = (w: Awaited<ReturnType<typeof world>>, versionToken: string, excludedItemKeys: string[] = []) =>
+    w.service.apply({ workspaceId: WORKSPACE, briefId: w.brief.id, versionToken, excludedItemKeys, proposalId: PROPOSAL, accountId: ACCOUNT, operatorUserId: OPERATOR });
+
+  it("drafts the payload with the token the brief and the agent stand at", async () => {
+    const w = await world();
+    const draft = await w.service.draft({ workspaceId: WORKSPACE, briefId: w.brief.id });
+    if (draft.state !== "ready") throw new Error(draft.state);
+    expect(draft.versionToken).toBe(await w.service.versionToken({ workspaceId: WORKSPACE, briefId: w.brief.id }));
+  });
+
+  it("goes stale when a slot is edited after the proposal", async () => {
+    const w = await world();
+    const draft = await w.service.draft({ workspaceId: WORKSPACE, briefId: w.brief.id });
+    if (draft.state !== "ready") throw new Error(draft.state);
+    await w.briefs.writeSlot({ briefId: w.brief.id, key: "procedure", value: { text: "Take the new dates and pass them on." }, origin: "operator", status: "settled", sourceRef: null });
+
+    expect(await w.service.versionToken({ workspaceId: WORKSPACE, briefId: w.brief.id })).not.toBe(draft.versionToken);
+    await expect(apply(w, draft.versionToken)).resolves.toEqual({ outcome: "stale", reason: "brief_changed" });
+    expect(w.unitOfWork.sign).not.toHaveBeenCalled();
+  });
+
+  it("goes stale with the agent member that moved", async () => {
+    const w = await world();
+    const draft = await w.service.draft({ workspaceId: WORKSPACE, briefId: w.brief.id });
+    if (draft.state !== "ready") throw new Error(draft.state);
+    w.setAgent({ draftGeneration: 4 });
+    await expect(apply(w, draft.versionToken)).resolves.toEqual({ outcome: "stale", reason: "agent_draft_changed" });
+  });
+
+  it("signs once, with the excluded keys on its ref, the notes job, and content-free telemetry", async () => {
+    const w = await world();
+    const draft = await w.service.draft({ workspaceId: WORKSPACE, briefId: w.brief.id });
+    if (draft.state !== "ready") throw new Error(draft.state);
+
+    await expect(apply(w, draft.versionToken, ["routine"])).resolves.toEqual({
+      outcome: "applied",
+      appliedRef: { briefId: w.brief.id, agentId: AGENT, directiveIds: ["d1", "d3"], routineId: "r1", excludedItemKeys: ["routine"], notesQueued: true },
+    });
+    const [signing] = w.signings;
+    expect(signing).toMatchObject({ workspaceId: WORKSPACE, agentId: AGENT, expectedBriefVersion: w.briefs.briefs.get(w.brief.id)?.version, proposalId: PROPOSAL, signedByUserId: OPERATOR, accountId: ACCOUNT });
+    expect(signing?.notesJob).toMatchObject({ kind: "onboarding.notes_ingest", payload: { workspaceId: WORKSPACE, briefId: w.brief.id } });
+    expect(w.telemetry.emit).toHaveBeenCalledWith(expect.objectContaining({
+      eventType: "onboarding.bundle_applied",
+      metadata: { briefId: w.brief.id, agentId: AGENT, itemsApplied: 7, itemsExcluded: 1, routineOrigin: null },
+    }));
+    expect(JSON.stringify(vi.mocked(w.telemetry.emit).mock.calls)).not.toContain("Stillwater");
+  });
+
+  it("refuses an item that cannot be unticked without signing", async () => {
+    const w = await world();
+    const draft = await w.service.draft({ workspaceId: WORKSPACE, briefId: w.brief.id });
+    if (draft.state !== "ready") throw new Error(draft.state);
+    await expect(apply(w, draft.versionToken, ["instruction"])).resolves.toEqual({ outcome: "refused", reason: "item_not_excludable" });
+    expect(w.unitOfWork.sign).not.toHaveBeenCalled();
+  });
+});

@@ -134,6 +134,19 @@ describe("parseModelResponse", () => {
       expect(parseModelResponse(fenced)).toEqual({ assistantMessage: meant.text, toolCalls: [meantCall] });
     });
 
+    it("is read through when the model wrote the inner object into the outer string without escaping its quotes", () => {
+      // What a live Ray turn stored: not valid JSON, because the inner object's quotes close the outer string.
+      const unescaped = '{"text":"{"text":"I can\u2019t send that for you; please open the link yourself.","tool_calls":[]}"}';
+      expect(parseModelResponse(unescaped)).toEqual({ assistantMessage: "I can\u2019t send that for you; please open the link yourself.", toolCalls: [] });
+      const withCall = `{"text":"${JSON.stringify(meant)}"}`;
+      expect(parseModelResponse(withCall)).toEqual({ assistantMessage: meant.text, toolCalls: [meantCall] });
+    });
+
+    it("leaves a malformed reply that wraps no protocol object as the reply", () => {
+      const broken = '{"text":"He said "hello" to me","tool_calls":[]}';
+      expect(parseModelResponse(broken)).toEqual({ assistantMessage: broken, toolCalls: [] });
+    });
+
     it("keeps the calls the reply itself makes", () => {
       const raw = JSON.stringify({ text: JSON.stringify(meant), tool_calls: [{ id: "c1", name: "semantic_search", arguments: { query: "q" } }] });
       expect(parseModelResponse(raw)).toEqual({ assistantMessage: meant.text, toolCalls: [{ callId: "c1", toolName: "semantic_search", rawArguments: '{"query":"q"}' }] });

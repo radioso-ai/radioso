@@ -357,6 +357,20 @@ const readThroughNestedReply = (response: ModelToolCallResponse): ModelToolCallR
   return current;
 };
 
+/**
+ * A reply that writes the protocol's object as the text of the protocol's object without escaping
+ * the inner quotes: `{"text":"{"text":"...","tool_calls":[]}"}`. It is not valid JSON, so it would
+ * reach the operator as raw JSON. When what sits between the wrapper's quotes is the protocol's own
+ * object, that object is the reply; anything else is left as the model wrote it.
+ */
+const UNESCAPED_WRAPPER = /^\{\s*"text"\s*:\s*"([\s\S]*)"\s*\}$/u;
+
+const readThroughUnescapedWrapper = (block: string): ModelToolCallResponse | null => {
+  const inner = block.match(UNESCAPED_WRAPPER)?.[1];
+  const nested = inner === undefined ? null : protocolObjectOf(inner);
+  return nested ? readThroughNestedReply({ assistantMessage: nested.text, toolCalls: parseToolCalls(nested.tool_calls) }) : null;
+};
+
 export const parseModelResponse = (raw: string): ModelToolCallResponse => {
   const block = extractJsonBlock(raw);
   if (!block) {
@@ -366,7 +380,7 @@ export const parseModelResponse = (raw: string): ModelToolCallResponse => {
   try {
     parsed = JSON.parse(block);
   } catch {
-    return { assistantMessage: raw.trim(), toolCalls: [] };
+    return readThroughUnescapedWrapper(block) ?? { assistantMessage: raw.trim(), toolCalls: [] };
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return { assistantMessage: raw.trim(), toolCalls: [] };

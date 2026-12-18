@@ -18,6 +18,7 @@ const delivery = (overrides: Partial<EmailNotificationDelivery> = {}): EmailNoti
   recipientEmail: 'front-desk@example.com',
   webhookHost: null,
   outcome: 'skipped_unconfirmed',
+  receivedAt: null,
   createdAt: '2026-11-07T10:00:00.000Z',
   updatedAt: '2026-11-07T10:00:05.000Z',
   ...overrides,
@@ -37,6 +38,21 @@ describe('parseNotificationDeliveryPage', () => {
     expect(parseNotificationDeliveryPage({ items: [delivery()], nextCursor: 'next' }))
       .toEqual({ items: [delivery()], nextCursor: 'next' })
     expect(parseNotificationDeliveryPage({ items: [], nextCursor: null })).toEqual({ items: [], nextCursor: null })
+  })
+
+  it('reads a test notice with no conversation and the time its copy was confirmed', () => {
+    const received = delivery({ kind: 'test', conversationId: null, outcome: 'sent', receivedAt: '2026-11-07T10:03:00.000Z' })
+    const waiting = delivery({ id: 'b', kind: 'test', conversationId: null, outcome: 'sent' })
+
+    expect(parseNotificationDeliveryPage({ items: [received, waiting], nextCursor: null }).items).toEqual([received, waiting])
+  })
+
+  it('reads a row from a backend that predates receipts as not confirmed, and drops one with a malformed time', () => {
+    const legacy: Record<string, unknown> = { ...delivery() }
+    delete legacy.receivedAt
+
+    expect(parseNotificationDeliveryPage({ items: [legacy, { ...delivery({ id: 'b' }), receivedAt: 5 }], nextCursor: null }).items)
+      .toEqual([delivery()])
   })
 
   it('reads a webhook row by its host', () => {

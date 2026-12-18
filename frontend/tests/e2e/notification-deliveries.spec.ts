@@ -21,6 +21,7 @@ const delivery = (index: number, overrides: Partial<EmailNotificationDelivery> =
   recipientEmail: `desk-${index}@example.com`,
   webhookHost: null,
   outcome: "sent",
+  receivedAt: null,
   createdAt: new Date(Date.UTC(2026, 10, 7, 12, 0, 60 - index)).toISOString(),
   updatedAt: new Date(Date.UTC(2026, 10, 7, 12, 0, 60 - index)).toISOString(),
   ...overrides,

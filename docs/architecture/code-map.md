@@ -2790,7 +2790,7 @@ Focused tests:
 - `cd backend && pnpm exec vitest run tests/contract/workspace-summary.contract.test.ts tests/contract/onboarding-briefs.contract.test.ts`
 - `cd backend && pnpm exec vitest run tests/integration/setup-outcomes.integration.test.ts tests/integration/onboarding-briefs.integration.test.ts tests/integration/onboarding-thread.integration.test.ts`
 - `cd frontend && pnpm exec vitest run tests/unit/onboarding-card-answers.test.ts tests/unit/poll-retry-policy.test.ts tests/unit/copilot-thread-state.test.ts`
-- `cd frontend && pnpm run test:e2e -- onboarding-colleague.spec.ts`
+- `cd frontend && pnpm run test:e2e -- onboarding-colleague.spec.ts onboarding-refusals.spec.ts`
 
 Related docs and specs:
 

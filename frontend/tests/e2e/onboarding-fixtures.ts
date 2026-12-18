@@ -29,12 +29,25 @@ export interface TurnBody {
   cardAnswer?: { cardId: string; answer: Json };
 }
 
+/** A response the fake server sends instead of running a turn or taking a file. */
+export interface Refusal {
+  status: number;
+  body: Json;
+}
+
 export interface OnboardingWorld {
   brief: Json & { sources: Json[]; slots: Json[]; outcomes: Json[]; waiting: Json[]; firstAnswer: Json };
   messages: Json[];
   turns: TurnBody[];
   startRequests: Json[];
   imports: Array<{ fileName: string; documentId: string }>;
+  /** Whether a turn runs on the thread, as the head and the conversation read report it. */
+  conversationStatus: "idle" | "running";
+  conversationReads: number;
+  /** Refuses a turn before its stream starts; the turn is still recorded in `turns`. */
+  refuseTurn?: (turn: TurnBody, world: OnboardingWorld) => Refusal | null;
+  /** Refuses a file the document import receives. */
+  refuseImport?: (fileName: string) => Refusal | null;
   /** Ray's reply to a turn and the cards it carries; it may change the brief. */
   onTurn: (turn: TurnBody, world: OnboardingWorld) => { reply: string; cards?: CardRow[] };
   /** Runs before every head read: where a spec posts a message Ray writes on its own. */
@@ -107,6 +120,8 @@ export const createWorld = (overrides: Partial<OnboardingWorld> = {}): Onboardin
   turns: [],
   startRequests: [],
   imports: [],
+  conversationStatus: "idle",
+  conversationReads: 0,
   onTurn: () => ({ reply: "Noted." }),
   ...overrides,
 });
@@ -186,16 +201,22 @@ export const installOnboardingMocks = async (page: Page, world: OnboardingWorld)
     }
     if (path === `/copilot/conversations/${rayConversationId}/head`) {
       world.onHead?.(world);
-      await json(route, { latestMessageId: (world.messages.at(-1)?.id as string | undefined) ?? null, status: "idle" });
+      await json(route, { latestMessageId: (world.messages.at(-1)?.id as string | undefined) ?? null, status: world.conversationStatus });
       return;
     }
     if (path === `/copilot/conversations/${rayConversationId}` && request.method() === "GET") {
-      await json(route, { id: rayConversationId, title: null, status: "idle", createdAt: nowIso, updatedAt: nowIso, messages: world.messages });
+      world.conversationReads += 1;
+      await json(route, { id: rayConversationId, title: null, status: world.conversationStatus, createdAt: nowIso, updatedAt: nowIso, messages: world.messages });
       return;
     }
     if (path === "/copilot/turns" && request.method() === "POST") {
       const turn = request.postDataJSON() as TurnBody;
       world.turns.push(turn);
+      const refusal = world.refuseTurn?.(turn, world);
+      if (refusal) {
+        await json(route, refusal.body, refusal.status);
+        return;
+      }
       const operatorId = nextId();
       if (turn.cardAnswer) settleCard(world, turn.cardAnswer.cardId, operatorId);
       const { reply, cards = [] } = world.onTurn(turn, world);
@@ -218,6 +239,11 @@ export const installOnboardingMocks = async (page: Page, world: OnboardingWorld)
 
   await page.route("**/backend/api/v1/document/import", async (route) => {
     const fileName = /filename="([^"]+)"/u.exec(route.request().postDataBuffer()?.toString("latin1") ?? "")?.[1] ?? "file";
+    const refusal = world.refuseImport?.(fileName);
+    if (refusal) {
+      await json(route, refusal.body, refusal.status);
+      return;
+    }
     const documentId = nextId();
     world.imports.push({ fileName, documentId });
     await json(route, { documentId, status: "processing" }, 202);

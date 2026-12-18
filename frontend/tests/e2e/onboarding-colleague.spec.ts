@@ -112,7 +112,7 @@ test("upload first: files become the first source, a scanned PDF shows its rail,
 
   await pollUntilVisible(page, '[data-card-type="first_answer"]');
   await expect(page.locator('[data-source-kind="file"][data-source-state="failed"]')).toHaveCount(1);
-  await expect(page.locator('[data-outcome="material_read"]')).toHaveAttribute("data-state", "done");
+  await expect(page.locator('[data-outcome="material_read"]')).toContainText("Done");
 
   const firstAnswer = page.locator('[data-card-type="first_answer"]');
   await firstAnswer.getByRole("button", { name: "That's right" }).click();
@@ -194,7 +194,7 @@ test.describe("in German", () => {
     world.onTurn = (turn, current) => {
       if (typeof turn.cardAnswer?.answer.text === "string") {
         current.brief.sources = [{ id: "source-text", kind: "text", submittedAt: nowIso, beforeFirstQuestion: true, state: "reading", website: null, document: { documentId: nextId(), title: "Hausordnung", status: "processing", failure: null } }];
-        return { reply: "Danke. Welche Frage beantwortest du am häufigsten?", cards: [questionCard("first_question", ["Wann ist der Check-in?"])] };
+        return { reply: "Danke. Welche Frage beantworten Sie am häufigsten?", cards: [questionCard("first_question", ["Wann ist der Check-in?"])] };
       }
       return { reply: "Gut, dann weiter." };
     };

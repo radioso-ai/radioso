@@ -8,6 +8,7 @@ import {
   goLiveCard,
   installOnboardingMocks,
   nameCard,
+  nextId,
   outcomes,
   pollNow,
   rayMessage,
@@ -185,6 +186,39 @@ test("the voice and the name are chosen on their cards, and a stale signing name
 
   await page.locator('[data-job-description="open"]').getByRole("button", { name: "Sign off" }).click();
   await expect(page.locator('[data-job-description="open"]').getByRole("alert")).toContainText("Your answers changed since it was drafted.");
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("the open plan panel scrolls to the last line of the reading strip", async ({ page }) => {
+    const world = createWorld();
+    world.brief.sources = [{
+      id: "source-site",
+      kind: "website",
+      submittedAt: nowIso,
+      beforeFirstQuestion: true,
+      state: "reading",
+      website: { url: "https://stillwater.example", crawlJobId: nextId(), pagesReady: 9, pagesKnown: 41, limitedByPlan: false, rankedUrls: ["https://stillwater.example/getting-here", "https://stillwater.example/parking", "https://stillwater.example/faq"] },
+      document: null,
+    }];
+    world.brief.outcomes = outcomes({ material_read: ["in_progress", { kind: "reading", pagesReady: 9, pagesKnown: 41 }] });
+    world.messages.push(rayMessage("Reading.", []));
+    await installOnboardingMocks(page, world);
+
+    await page.goto(`/w/${workspaceKey}/onboarding`);
+    await page.getByRole("button", { name: "Show setup" }).click();
+    const panel = page.locator("#onboarding-plan-panel");
+    await expect(panel).toBeVisible();
+    // More lies below the panel's edge, so the panel says so; scrolled to the end it does not.
+    await expect(panel).toHaveAttribute("data-more-below", "true");
+    await panel.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+    await expect(panel).toHaveAttribute("data-more-below", "false");
+    const lastPage = panel.getByText("/faq");
+    await expect(lastPage).toBeVisible();
+    const [panelBox, lineBox] = [await panel.boundingBox(), await lastPage.boundingBox()];
+    expect(lineBox!.y + lineBox!.height).toBeLessThanOrEqual(panelBox!.y + panelBox!.height);
+  });
 });
 
 test.describe("in German", () => {

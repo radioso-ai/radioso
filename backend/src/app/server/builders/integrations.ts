@@ -38,7 +38,7 @@ import type { SkillTargetUseReader } from "../../../shared/domain/skillTargetUse
 import { type AppLogger } from "../../../shared/observability/logger.js";
 import type { ManagedModelPolicy } from "../../../shared/domain/managedModelPolicy.js";
 import type { WorkspaceModelAvailability } from "../../../shared/domain/workspaceModelAvailability.js";
-import { connectorEncryptionKeys, type Env } from "../../config/env.js";
+import { allowsHttpLoopbackWebhooks, connectorEncryptionKeys, type Env } from "../../config/env.js";
 import { buildInfrastructure, buildRepositories } from "./infra.js";
 import { McpConnectionService } from "../../../modules/externalSkills/services/mcpConnectionService.js";
 import {
@@ -90,7 +90,7 @@ export const buildWebhookDestinationAdapter = (input: {
     auditService: input.auditService,
     encryption: { key: connectorEncryptionKeys(input.env) },
     assertPublicUrl: input.assertPublicUrl,
-    allowHttpLoopback: input.env.NODE_ENV !== "production" && input.env.WEBHOOK_DESTINATIONS_ALLOW_HTTP_LOOPBACK === true,
+    allowHttpLoopback: allowsHttpLoopbackWebhooks(input.env),
     routineReferences: input.repositories.routineDefinitionRepository,
     skillTargetUses: input.skillTargetUses,
   }));

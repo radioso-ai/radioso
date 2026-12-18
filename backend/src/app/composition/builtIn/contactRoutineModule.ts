@@ -7,7 +7,6 @@ import {
   CONTACT_INTENT_NAME,
   ContactSendActionHandler,
   EmailWebhookOperatorNotificationSink,
-  FetchContactWebhookHttpClient,
   RoutineEndingNotifyActionHandler,
   ModelRoutineEndingNoticeSummaryGenerator,
   RepositoryRoutineEndingNotificationSubjectResolver,
@@ -44,7 +43,7 @@ import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { Database } from "../../../shared/infra/database.js";
 import type { Env } from "../../config/env.js";
 import type { ApplicationModule, MailTransportPort } from "../applicationModule.js";
-import { fetchPublicUrl } from "../../../shared/infra/http/publicUrlFetch.js";
+import { buildContactWebhookClient } from "../contactWebhookClient.js";
 import { buildConversationLinkResolver } from "../conversationLinkResolver.js";
 import {
   buildContactDeliveryResolver,
@@ -108,7 +107,7 @@ const buildOperatorNotificationDispatcher = (input: {
       input.mailService,
       recipients,
       input.logger,
-      new FetchContactWebhookHttpClient(input.assertPublicWebsiteUrl, { fetchImpl: fetchPublicUrl }),
+      buildContactWebhookClient(input.env, input.assertPublicWebsiteUrl),
       conversationLinks,
       input.admission,
       input.recipientPolicy,
@@ -176,7 +175,7 @@ export const createContactRoutineApplicationModule = (): ApplicationModule => ({
           logger,
           // SSRF guard: every webhook hop is re-validated against the public-host
           // policy before the worker sends visitor data outbound.
-          new FetchContactWebhookHttpClient(assertPublicWebsiteUrl, { fetchImpl: fetchPublicUrl }),
+          buildContactWebhookClient(env, assertPublicWebsiteUrl),
           errorReporter,
           buildNotificationDeliveryAdmission({ database, usageLimitPolicy, auditService, logger }),
           recipientPolicy,

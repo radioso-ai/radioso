@@ -1,6 +1,6 @@
 import type { Kysely } from "kysely";
 
-import { connectorEncryptionKeys, type Env } from "../config/env.js";
+import { allowsHttpLoopbackWebhooks, connectorEncryptionKeys, type Env } from "../config/env.js";
 import { WorkspaceEventSubscriptionRepository } from "../../db/repositories/workspaceEventSubscriptionRepository.js";
 import {
   postgresDocumentEventEraser,
@@ -134,7 +134,7 @@ export const buildWorkspaceEventDelivery = (input: {
   const store = new WorkspaceEventSubscriptionRepository(db);
   const sealer = connectorKeySealer(connectorEncryptionKeys(input.env));
   const assertPublicUrl = input.assertPublicUrl ?? assertPublicWebsiteUrl;
-  const allowHttpLoopback = input.env.NODE_ENV !== "production" && input.env.WEBHOOK_DESTINATIONS_ALLOW_HTTP_LOOPBACK === true;
+  const allowHttpLoopback = allowsHttpLoopbackWebhooks(input.env);
   const audit = input.infrastructure.auditService;
   const drain = new WorkspaceEventDeliveryDrain({
     subscriptions: store,

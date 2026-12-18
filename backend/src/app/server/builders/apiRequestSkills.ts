@@ -14,19 +14,12 @@ import { sendPublicHttpRequest } from "../../../shared/infra/http/publicHttpRequ
 import { assertPublicHttpTarget } from "../../../shared/infra/http/publicUrlFetch.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
-import { connectorEncryptionKeys, type Env } from "../../config/env.js";
+import { allowsHttpLoopbackWebhooks, connectorEncryptionKeys, type Env } from "../../config/env.js";
 
 type ApiRequestEnv = Pick<
   Env,
   "CONNECTOR_ENCRYPTION_KEY" | "CONNECTOR_ENCRYPTION_PREVIOUS_KEYS" | "NODE_ENV" | "WEBHOOK_DESTINATIONS_ALLOW_HTTP_LOOPBACK"
 >;
-
-/**
- * Plain http to this machine follows the webhook destinations' rule: allowed outside production
- * where WEBHOOK_DESTINATIONS_ALLOW_HTTP_LOOPBACK is set (local development, e2e), never in production.
- */
-const allowsHttpLoopback = (env: ApiRequestEnv): boolean =>
-  env.NODE_ENV !== "production" && env.WEBHOOK_DESTINATIONS_ALLOW_HTTP_LOOPBACK === true;
 
 /**
  * Workspace API connections, sending through the public egress policy. A base URL is checked with
@@ -38,7 +31,7 @@ export const buildApiConnectionService = (input: {
   auditService: Pick<AuditPort, "record">;
   skillTargetUses: SkillTargetUseReader;
 }): ApiConnectionService => {
-  const allowHttpLoopback = allowsHttpLoopback(input.env);
+  const allowHttpLoopback = allowsHttpLoopbackWebhooks(input.env);
   const send: ApiRequestSender = (request, limits) => sendPublicHttpRequest(request, limits, { allowHttpLoopback });
   return new ApiConnectionService({
     repository: new ApiConnectionRepository(input.db),
@@ -67,7 +60,7 @@ export const registerApiRequestSkillExecutor = (
   },
 ): void => {
   if (registry.resolve({ kind: "internal", adapter: API_REQUEST_SKILLS_ADAPTER })) return;
-  const allowHttpLoopback = allowsHttpLoopback(input.env);
+  const allowHttpLoopback = allowsHttpLoopbackWebhooks(input.env);
   registry.register({
     kind: "internal",
     adapter: API_REQUEST_SKILLS_ADAPTER,

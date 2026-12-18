@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { jobDescriptionNextSteps, jobDescriptionWaits, PASTED_TEXT_MAX_CHARS, questionSlots, rayAnswerSlots, showableCardTypes } from "../../onboarding/public.js";
+import { jobDescriptionNextSteps, jobDescriptionWaits, PASTED_TEXT_MAX_CHARS, rayAnswerSlots, showableCardTypes } from "../../onboarding/public.js";
 import { AppError, isStructuredAppError } from "../../../shared/domain/errors.js";
 import { requireCurrentCopilotPermissions } from "../authorization.js";
 import type { CopilotMode, CopilotToolDescriptor, CopilotToolInvocationContext } from "../contracts.js";
@@ -85,7 +85,6 @@ const recordAnswerOutput = z.union([
 
 const showCardInput = z.object({
   card: z.enum(showableCardTypes).describe("The card to show; it must be one allowedCards lists."),
-  slot: z.enum(questionSlots).optional().describe("The question a question card asks; without it, the question the brief asks now."),
 }).strict();
 const showCardOutput = z.union([z.object({ cardId: z.string(), cardType: z.string(), slot: z.string().optional(), alreadyOpen: z.boolean() }).strict(), copilotToolRefusalSchema]);
 
@@ -103,8 +102,8 @@ const RECORD_ANSWER_DESCRIPTION = "Record the answer the operator gave to the br
   + "An answer the brief declines returns refused, with a code and the reason, and records nothing.";
 
 const SHOW_CARD_DESCRIPTION = "Show a card in this onboarding thread for the operator to answer with a click. "
-  + "Only a card the onboarding context's allowedCards lists is shown: the sources card takes a site, files or text; a question card names its slot and offers the brief's guesses as choices; the voice card offers the drafted voices, each with a sample reply; the name card offers the drafted names. "
-  + "Returns the card's id and, for a question card, the slot it asks; the card appears with your reply, so your reply introduces it in a sentence rather than repeating its choices. "
+  + "Only a card the onboarding context's allowedCards lists is shown: the sources card takes a site, files or text; the question card asks the brief's open question and offers its guesses as choices; the voice card offers the drafted voices, each with a sample reply; the name card offers the drafted names. "
+  + "Returns the card's id and, for the question card, the slot it asks; the card appears with your reply, so your reply introduces it in a sentence rather than repeating its choices. "
   + "Show a card once a turn: the same card again in that turn is refused. "
   + "alreadyOpen: the same card is still unanswered above, so your reply points the operator to it. "
   + "A card the brief does not ask now returns refused, with a code and a reason naming the cards it shows, and shows nothing. "
@@ -199,7 +198,7 @@ export const createOnboardingCopilotTools = (deps: OnboardingCopilotToolDependen
         name: "show_onboarding_card", description: SHOW_CARD_DESCRIPTION, inputSchema: showCardInput, outputSchema: showCardOutput,
         invoke: async (input: z.infer<typeof showCardInput>) => refusingAsResult(async () => {
           const thread = threadOf(context);
-          const { cardType, cardRef } = await deps.onboarding.cardFor(thread, input.slot ? { card: input.card, slot: input.slot } : { card: input.card });
+          const { cardType, cardRef } = await deps.onboarding.cardFor(thread, input.card);
           const scope = { workspaceId: thread.workspaceId, conversationId: thread.conversationId };
           // One open card per question: showing it again points at the one still unanswered.
           const open = (await deps.onboardingCards.listCards(scope)).find((card) => card.answeredAt === null && card.cardType === cardType && sameRef(card.cardRef, cardRef));

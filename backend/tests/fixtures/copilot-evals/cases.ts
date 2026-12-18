@@ -946,7 +946,7 @@ export const copilotEvalCases: CopilotEvalCase[] = [
     pageContext: page("other"),
     brief: "reading",
     message: "Not sure which question matters most. What do guests usually ask?",
-    plan: [{ tool: "show_onboarding_card", input: { card: "question", slot: "first_question" } }],
+    plan: [{ tool: "show_onboarding_card", input: { card: "question" } }],
     finalMessage: "Here are the questions your site suggests guests ask. Pick one, or tell me your own.",
     assertions: [
       { type: "card_shown", card: "question", slot: "first_question" },

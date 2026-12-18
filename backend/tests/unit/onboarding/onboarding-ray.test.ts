@@ -176,30 +176,22 @@ describe("the interview's cards", () => {
     const brief = await w.start();
     await w.service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "website", url: "https://stillwater.example" } });
 
-    await expect(w.interview.cardFor(w.scope(), { card: "sources" })).resolves.toEqual({ cardType: "sources", cardRef: { briefId: brief.id } });
+    await expect(w.interview.cardFor(w.scope(), "sources")).resolves.toEqual({ cardType: "sources", cardRef: { briefId: brief.id } });
     w.briefs.briefs.set(brief.id, { ...w.briefs.briefs.get(brief.id)!, signedAt: new Date() });
-    await expect(w.interview.cardFor(w.scope(), { card: "sources" })).rejects.toMatchObject({ statusCode: 409, code: "card_not_allowed", message: expect.stringContaining("It shows no card now.") });
+    await expect(w.interview.cardFor(w.scope(), "sources")).rejects.toMatchObject({ statusCode: 409, code: "card_not_allowed", message: expect.stringContaining("It shows no card now.") });
   });
 
-  it("creates a question card only for a slot the plan allows, on the operator's own thread", async () => {
+  it("shows the question the plan asks now as the question card, on the operator's own thread only", async () => {
     const w = world();
     const brief = await w.start();
 
-    await expect(w.interview.cardFor(w.scope(), { card: "question", slot: "first_question" })).resolves.toEqual({ cardType: "question", cardRef: { briefId: brief.id, slot: "first_question" } });
-    // The refusal names what the plan does show, so Ray picks again from the brief as it stands, not the list its turn began with.
-    await expect(w.interview.cardFor(w.scope(), { card: "question", slot: "procedure" })).rejects.toMatchObject({ statusCode: 409, code: "card_not_allowed", message: expect.stringContaining("It shows: question first_question, sources.") });
-    await expect(w.interview.cardFor(w.scope(THREAD, TEAMMATE), { card: "question", slot: "first_question" })).rejects.toMatchObject({ statusCode: 409, code: "not_onboarding_thread" });
-  });
-
-  it("shows the question the brief asks now for a question card that names no slot", async () => {
-    const w = world();
-    const brief = await w.start();
-
-    await expect(w.interview.cardFor(w.scope(), { card: "question" })).resolves.toEqual({ cardType: "question", cardRef: { briefId: brief.id, slot: "first_question" } });
+    await expect(w.interview.cardFor(w.scope(), "question")).resolves.toEqual({ cardType: "question", cardRef: { briefId: brief.id, slot: "first_question" } });
     await w.service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "first_question", text: "Is there parking?" } });
-    await expect(w.interview.cardFor(w.scope(), { card: "question" })).resolves.toEqual({ cardType: "question", cardRef: { briefId: brief.id, slot: "procedure" } });
+    await expect(w.interview.cardFor(w.scope(), "question")).resolves.toEqual({ cardType: "question", cardRef: { briefId: brief.id, slot: "procedure" } });
+    await expect(w.interview.cardFor(w.scope(THREAD, TEAMMATE), "question")).rejects.toMatchObject({ statusCode: 409, code: "not_onboarding_thread" });
     await w.service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "procedure", skip: true } });
-    await expect(w.interview.cardFor(w.scope(), { card: "question" })).rejects.toMatchObject({ statusCode: 409, code: "card_not_allowed" });
+    // The refusal names what the plan does show, so Ray picks again from the brief as it stands, not the list its turn began with.
+    await expect(w.interview.cardFor(w.scope(), "question")).rejects.toMatchObject({ statusCode: 409, code: "card_not_allowed", message: expect.stringContaining("It shows: ") });
   });
 
   it("offers the first read's guesses as chips, records the chip clicked, and keeps the first answer to the card", async () => {
@@ -456,7 +448,7 @@ describe("the voice and name cards", () => {
     const brief = await w.start();
     await w.answer(brief.id);
     await w.slot(brief.id, "voice_options", options, "generated", "settled");
-    const cardOf = async (card: "voice" | "name") => (await w.interview.cardFor(w.scope(), { card })).cardRef;
+    const cardOf = async (card: "voice" | "name") => (await w.interview.cardFor(w.scope(), card)).cardRef;
     const slotOf = (key: string) => w.briefs.slots.get(brief.id)?.find((slot) => slot.key === key);
     return { ...w, brief, cardOf, slotOf };
   };
@@ -466,9 +458,9 @@ describe("the voice and name cards", () => {
     const brief = await w.start();
     await w.answer(brief.id);
 
-    await expect(w.interview.cardFor(w.scope(), { card: "voice" })).rejects.toMatchObject({ code: "card_not_allowed" });
+    await expect(w.interview.cardFor(w.scope(), "voice")).rejects.toMatchObject({ code: "card_not_allowed" });
     await w.slot(brief.id, "voice_options", options, "generated", "settled");
-    await expect(w.interview.cardFor(w.scope(), { card: "voice" })).resolves.toEqual({ cardType: "voice", cardRef: { briefId: brief.id, optionsDigest: expect.stringMatching(/^[0-9a-f]{16}$/u) } });
+    await expect(w.interview.cardFor(w.scope(), "voice")).resolves.toEqual({ cardType: "voice", cardRef: { briefId: brief.id, optionsDigest: expect.stringMatching(/^[0-9a-f]{16}$/u) } });
     // Ray shows the card rather than retelling the options, so it never reads them.
     expect((await w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id }))?.slots.map((slot) => slot.key)).not.toContain("voice_options");
   });
@@ -525,7 +517,7 @@ describe("the voice and name cards", () => {
     await w.answer(brief.id);
     await w.slot(brief.id, "voice_options", { ...options, voices: [voiceOf("Calm")] }, "generated", "settled");
 
-    await expect(w.card("voice-card", "voice", (await w.interview.cardFor(w.scope(), { card: "voice" })).cardRef, { index: 2 })).rejects.toMatchObject({ statusCode: 400, code: "invalid_card_answer" });
+    await expect(w.card("voice-card", "voice", (await w.interview.cardFor(w.scope(), "voice")).cardRef, { index: 2 })).rejects.toMatchObject({ statusCode: 400, code: "invalid_card_answer" });
     expect(w.briefs.slots.get(brief.id)?.find((slot) => slot.key === "voice")).toBeUndefined();
   });
 

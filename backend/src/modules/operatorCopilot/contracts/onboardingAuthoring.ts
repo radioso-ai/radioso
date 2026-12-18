@@ -1,4 +1,4 @@
-import type { JobDescriptionNext, JobDescriptionPayload, JobDescriptionWait, OnboardingBundle, questionSlots, rayAnswerSlots, showableCardTypes } from "../../onboarding/public.js";
+import type { JobDescriptionNext, JobDescriptionPayload, JobDescriptionWait, OnboardingBundle, rayAnswerSlots, showableCardTypes } from "../../onboarding/public.js";
 import type { CopilotContextContributor } from "../context/contributor.js";
 import type { CopilotCardRegistry } from "../messageCards.js";
 import type { CopilotThreadStore } from "../threadStore.js";
@@ -55,8 +55,8 @@ export type CopilotBriefAnswer =
   | { readonly slot: Exclude<CopilotBriefAnswerSlot, "first_answer">; readonly skip: true }
   | { readonly slot: "first_answer"; readonly verdict: "right" | "not_quite"; readonly correction?: string };
 
-/** A card Ray asks the brief to show: the sources card, or a question card naming its question. */
-type CopilotOnboardingCardRequest = { readonly card: (typeof showableCardTypes)[number]; readonly slot?: (typeof questionSlots)[number] };
+/** A card Ray asks the brief to show; the brief decides what it holds, a question card's question included. */
+type CopilotOnboardingCard = (typeof showableCardTypes)[number];
 
 /** A card the brief's interview may show next. */
 interface CopilotOnboardingCardChoice {
@@ -91,7 +91,7 @@ export interface CopilotOnboardingPort {
     readonly jobDescription: { readonly next: JobDescriptionNext };
   }>;
   /** The type and reference of the card row to create, once the plan allows the card; a refusal otherwise. */
-  cardFor(thread: CopilotOnboardingThread, card: CopilotOnboardingCardRequest): Promise<{ readonly cardType: string; readonly cardRef: Readonly<Record<string, unknown>> }>;
+  cardFor(thread: CopilotOnboardingThread, card: CopilotOnboardingCard): Promise<{ readonly cardType: string; readonly cardRef: Readonly<Record<string, unknown>> }>;
   /** The job description to propose; a refusal once the brief is signed. */
   jobDescription(thread: CopilotOnboardingThread): Promise<CopilotJobDescriptionDraft>;
 }

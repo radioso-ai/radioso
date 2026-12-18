@@ -210,10 +210,10 @@ const composed = (runtimeReply = "Your assistant is reading your site.") => {
   const snapshot: { briefId: string | null } = { briefId: null };
   const outcomes = outcomesReader(snapshot);
   const websites = { crawlingEnabled: true, register: vi.fn(async ({ url }: { url: string }) => ({ documentSourceId: SESSION, url })) };
-  const threadMessages = createOnboardingThreadMessages(repository);
+  const jobDescription = draftingJobDescription(briefs);
+  const threadMessages = createOnboardingThreadMessages(repository, { draft: (scope) => jobDescription.draft(scope), proposals: { proposalRepository: repository, auditService: { record: async () => {} } }, accountOf: async () => ACCOUNT });
   const service = new OnboardingService({ briefs, progress, websites, documents: { createText: async () => ({ documentId: SESSION }) }, jobs, outcomes, messages: threadMessages.messages });
   const answers = { readAnswer: vi.fn(async (): Promise<string | null> => "Yes: twelve spaces behind the barn.") };
-  const jobDescription = draftingJobDescription(briefs);
   const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers, websites, jobDescription });
   const copilot = buildOnboardingCopilot({ interview, jobDescription, threads: repository, queue: jobs, messages: threadMessages });
   const proactive = createCopilotProactiveMessageHandler({

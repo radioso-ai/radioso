@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import type { OnboardingMessages } from "../../../src/modules/onboarding/contracts/briefs.js";
 import type { PackDrafter } from "../../../src/modules/onboarding/contracts/reading.js";
 import { createAssembleJobHandler } from "../../../src/modules/onboarding/assembleJob.js";
 import { onboardingJobRequests, procedureDigest } from "../../../src/modules/onboarding/jobs.js";
@@ -19,7 +20,9 @@ const draftedRoutine = {
   validation: { ok: true, diagnostics: [] },
 };
 
-const world = async (options: { drafter?: PackDrafter["draft"]; purpose?: string; agentLanguage?: string | null } = {}) => {
+const THREAD = "8e7d6c5b-4a3f-4e2d-9c1b-0a9f8e7d6c5b";
+
+const world = async (options: { drafter?: PackDrafter["draft"]; purpose?: string; agentLanguage?: string | null; offered?: OnboardingMessages["postJobDescription"] } = {}) => {
   const briefs = new InMemoryBriefStore();
   const { brief } = await briefs.findOrCreate({ workspaceId: WORKSPACE, agentId: AGENT, operatorUserId: OPERATOR, operatorLanguage: "de" });
   if (options.agentLanguage !== null) await briefs.setAgentLanguage({ briefId: brief.id, tag: options.agentLanguage ?? "el" });
@@ -31,9 +34,16 @@ const world = async (options: { drafter?: PackDrafter["draft"]; purpose?: string
   const models = { complete: vi.fn(async () => JSON.stringify({ text: options.purpose ?? "Der Assistent beantwortet Fragen zu Stillwater Retreat und nimmt Buchungsänderungen auf." })) };
   const metrics = { incrementCounter: vi.fn(), observeHistogram: vi.fn() };
   const logger = { warn: vi.fn() };
-  const handler = createAssembleJobHandler({ briefs, packs: drafter, models, metrics, telemetry: { emit: vi.fn(async () => null) }, logger });
+  const messages = { openThread: vi.fn(), post: vi.fn(), postJobDescription: vi.fn<OnboardingMessages["postJobDescription"]>(options.offered ?? (async () => "posted")) };
+  const handler = createAssembleJobHandler({ briefs, packs: drafter, models, metrics, telemetry: { emit: vi.fn(async () => null) }, logger, messages });
   const payload = { workspaceId: WORKSPACE, briefId: brief.id, procedureDigest: procedureDigest(PROCEDURE) };
-  return { briefs, brief, drafter, models, metrics, logger, handler, payload };
+  const awaitJobDescription = async () => {
+    await briefs.bindConversation({ briefId: brief.id, conversationId: THREAD });
+    const bound = briefs.briefs.get(brief.id)!;
+    await briefs.replaceObserved({ briefId: brief.id, expected: bound.observed, next: { ...bound.observed, jobDescriptionAwaited: true } });
+  };
+  const awaited = () => briefs.briefs.get(brief.id)?.observed.jobDescriptionAwaited === true;
+  return { briefs, brief, drafter, models, metrics, logger, handler, payload, messages, awaitJobDescription, awaited };
 };
 
 describe("onboarding.assemble", () => {
@@ -176,5 +186,50 @@ describe("onboarding.assemble", () => {
     expect(request.kind).toBe("onboarding.assemble");
     expect(again.idempotencyKey).toBe(request.idempotencyKey);
     expect(onboardingJobRequests.assemble({ workspaceId: WORKSPACE, briefId: AGENT, procedureDigest: procedureDigest("other") }).idempotencyKey).not.toBe(request.idempotencyKey);
+  });
+});
+
+describe("offering the job description Ray waited for", () => {
+  it("offers it in the thread once the drafts land, and only once", async () => {
+    const w = await world();
+    await w.awaitJobDescription();
+
+    await w.handler.run(w.payload, context());
+    await w.handler.run(w.payload, context());
+
+    expect(w.messages.postJobDescription).toHaveBeenCalledTimes(1);
+    expect(w.messages.postJobDescription).toHaveBeenCalledWith({ workspaceId: WORKSPACE, conversationId: THREAD, operatorUserId: OPERATOR, briefId: w.brief.id, language: "de" });
+    expect(w.awaited()).toBe(false);
+    expect(w.metrics.incrementCounter).toHaveBeenCalledWith("onboarding_job_description_offers_total", expect.objectContaining({ labels: { outcome: "posted" } }));
+  });
+
+  it("offers nothing when Ray never waited for it", async () => {
+    const w = await world();
+
+    await w.handler.run(w.payload, context());
+
+    expect(w.messages.postJobDescription).not.toHaveBeenCalled();
+  });
+
+  it("keeps waiting when the description still waits, or the offer fails, and the job still completes", async () => {
+    const waiting = await world({ offered: async () => "not_ready" });
+    await waiting.awaitJobDescription();
+    await expect(waiting.handler.run(waiting.payload, context())).resolves.toBeUndefined();
+    expect(waiting.awaited()).toBe(true);
+
+    const failing = await world({ offered: async () => { throw new TypeError("thread gone"); } });
+    await failing.awaitJobDescription();
+    await expect(failing.handler.run(failing.payload, context())).resolves.toBeUndefined();
+    expect(failing.awaited()).toBe(true);
+    expect(failing.logger.warn).toHaveBeenCalledWith({ workspaceId: WORKSPACE, briefId: failing.brief.id, errorClass: "TypeError" }, "onboarding_job_description_offer_failed");
+  });
+
+  it("offers it once the job gives up, since the skipped drafts end the wait", async () => {
+    const w = await world();
+    await w.awaitJobDescription();
+
+    await w.handler.onDeadLetter?.(w.payload, { jobId: "job", attempt: 3, error: new Error("x") } as never);
+
+    expect(w.messages.postJobDescription).toHaveBeenCalledTimes(1);
   });
 });

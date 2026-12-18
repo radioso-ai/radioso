@@ -6,7 +6,7 @@ import { readBriefFacts, slotOf, type BriefFacts } from "./briefFacts.js";
 import type { AddSourceInput, BriefAnswerInput as BriefAnswer, OnboardingService } from "./briefService.js";
 import { waitingItems, type OnboardingWaitingItem } from "./briefView.js";
 import { FILES_PER_SOURCE, PASTED_TEXT_MAX_CHARS, type BriefRecord, type BriefSourceKind, type BriefStore } from "./contracts/briefs.js";
-import type { JobDescriptionPayload, JobDescriptionWait, OnboardingBundle } from "./contracts/jobDescription.js";
+import type { JobDescriptionDraft, JobDescriptionPayload, JobDescriptionWait, OnboardingBundle } from "./contracts/jobDescription.js";
 import type { DraftAnswerProbe, SourceProgress, WebsiteSources } from "./contracts/reading.js";
 import type { SetupOutcomeId, SetupOutcomeState, SetupOutcomesReader } from "./contracts/setupOutcomes.js";
 import { answerableSlotKeys, answerTextMaxLength, VOICE_ADJUSTMENT_MAX_LENGTH, type AnswerableSlotKey, type SlotOrigin, type SlotStatus, type SlotValue } from "./contracts/slots.js";
@@ -24,6 +24,7 @@ import {
   type QuestionSlot,
   type ShowableCard,
 } from "./domain/interviewCards.js";
+import { markJobDescriptionAwaited } from "./jobDescriptionOffer.js";
 import { questionDigest } from "./jobs.js";
 
 /** A Ray turn's thread: the conversation, and the operator taking the turn. */
@@ -63,6 +64,10 @@ interface OnboardingRayContext {
   readonly openCard: InterviewCard | null;
   readonly allowedCards: readonly ShowableCard[];
   readonly waiting: readonly OnboardingWaitingItem[];
+  /** The name the operator gave the assistant; null until they choose one. */
+  readonly assistantName: string | null;
+  /** Whether the job description can be proposed now, and what it still waits for. */
+  readonly jobDescription: { readonly state: JobDescriptionDraft["state"]; readonly waitingFor: readonly JobDescriptionWait[] };
 }
 
 /** The longest summary of one slot's value Ray reads. */
@@ -122,6 +127,8 @@ export class OnboardingInterview {
     if (!brief) return null;
     const facts = await readBriefFacts(this.deps, brief);
     const snapshot = await this.deps.outcomes.read({ workspaceId: brief.workspaceId, dismissed: false });
+    const draft = await this.deps.jobDescription.draft({ workspaceId: brief.workspaceId, briefId: brief.id });
+    const name = slotOf(facts.slots, "name");
     const plan = this.plan(facts);
     return {
       briefId: brief.id,
@@ -145,6 +152,8 @@ export class OnboardingInterview {
       openCard: plan.openCard,
       allowedCards: plan.allowedCards,
       waiting: waitingItems(facts),
+      assistantName: name?.record.status === "settled" ? name.value?.text ?? null : null,
+      jobDescription: { state: draft.state, waitingFor: draft.state === "not_ready" ? draft.waitingFor : [] },
     };
   }
 
@@ -193,7 +202,7 @@ export class OnboardingInterview {
     return { cardType: allowed.card, cardRef: { briefId: brief.id } };
   }
 
-  /** The thread brief's job description to propose, or what it still waits for. */
+  /** The thread brief's job description to propose, or what it still waits for; a wait is offered in the thread once it ends. */
   async jobDescription(scope: OnboardingThreadScope): Promise<
     | { state: "ready"; briefId: string; payload: JobDescriptionPayload; versionToken: string }
     | { state: "not_ready"; waitingFor: readonly JobDescriptionWait[] }
@@ -201,6 +210,8 @@ export class OnboardingInterview {
     const brief = await this.requireThreadBrief(scope);
     const draft = await this.deps.jobDescription.draft({ workspaceId: brief.workspaceId, briefId: brief.id });
     if (draft.state === "signed") throw jobDescriptionSigned();
+    // A description Ray waits for is offered in the thread by the job that ends the wait.
+    await markJobDescriptionAwaited(this.deps.briefs, brief, draft.state === "not_ready");
     return draft.state === "ready" ? { ...draft, briefId: brief.id } : draft;
   }
 

@@ -114,7 +114,7 @@ const guesses = (texts: readonly string[]) => ({ items: texts.map((text) => ({ t
  */
 const openEvalBrief = async (
   state: CopilotEvalBriefState,
-  scope: { readonly workspaceId: string; readonly operatorUserId: string; readonly conversations: Pick<CopilotRepositoryPort, "createConversation"> },
+  scope: { readonly workspaceId: string; readonly operatorUserId: string; readonly conversations: Pick<CopilotRepositoryPort, "createConversation" | "createProposal"> },
 ): Promise<{ readonly mode: CopilotModeContribution; readonly conversationId: string }> => {
   const briefs = new InMemoryBriefStore();
   briefs.agentsByWorkspace.set(scope.workspaceId, { defaultAgentId: COPILOT_EVAL_AGENT_ID, agentIds: [COPILOT_EVAL_AGENT_ID] });
@@ -131,9 +131,10 @@ const openEvalBrief = async (
     }),
   };
   const websites = { crawlingEnabled: true, register: async ({ url }: { url: string }) => ({ documentSourceId: COPILOT_EVAL_SITE_SOURCE_ID, url }) };
-  const thread = createOnboardingThreadMessages(scope.conversations);
-  const service = new OnboardingService({ briefs, progress, websites, documents: { createText: async () => ({ documentId: randomUUID() }) }, jobs, outcomes, messages: thread.messages });
   const jobDescription = draftingJobDescription(briefs);
+  // No job runs in a case, so the thread is never offered a job description it waited for.
+  const thread = createOnboardingThreadMessages(scope.conversations, { draft: (target) => jobDescription.draft(target), proposals: { proposalRepository: scope.conversations, auditService: { record: async () => {} } }, accountOf: async () => null });
+  const service = new OnboardingService({ briefs, progress, websites, documents: { createText: async () => ({ documentId: randomUUID() }) }, jobs, outcomes, messages: thread.messages });
   const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers: { readAnswer: async () => null }, websites, jobDescription });
   const mode = buildOnboardingCopilot({ interview, jobDescription, threads: new InMemoryCopilotRepository(), queue: jobs, messages: thread });
 

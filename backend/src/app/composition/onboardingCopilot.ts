@@ -11,6 +11,7 @@ import {
   OnboardingContext,
   createCopilotCardRegistry,
   createCopilotProactiveMessages,
+  createOnboardingBundleProposal,
   createOnboardingBundleProposalAdapter,
   type CopilotCardType,
   type CopilotModeContribution,
@@ -20,20 +21,51 @@ import type { BackgroundJobQueue } from "../../shared/background-jobs/index.js";
 type ProactiveMessages = ReturnType<typeof createCopilotProactiveMessages>;
 
 /**
- * The brief's thread on Ray's side: a new Ray conversation for the operator, and Ray's line about
- * a brief event posted into it. The poster is bound once Ray's card registry exists, because the
- * registry holds the onboarding cards, whose owner is the service these messages are handed to.
+ * The brief's thread on Ray's side: a new Ray conversation for the operator, Ray's line about a
+ * brief event posted into it, and the job description offered there as Ray's proposal. The poster
+ * is bound once Ray's card registry exists, because the registry holds the onboarding cards, whose
+ * owner is the service these messages are handed to.
  */
-export const createOnboardingThreadMessages = (conversations: {
-  createConversation(input: { workspaceId: string; operatorUserId: string; title: string | null }): Promise<{ readonly id: string }>;
-}): { readonly messages: OnboardingMessages; bind(poster: ProactiveMessages): void } => {
+export const createOnboardingThreadMessages = (
+  conversations: { createConversation(input: { workspaceId: string; operatorUserId: string; title: string | null }): Promise<{ readonly id: string }> },
+  jobDescriptions: {
+    readonly draft: OnboardingBundle["draft"];
+    readonly proposals: Parameters<typeof createOnboardingBundleProposal>[0];
+    readonly accountOf: (workspaceId: string) => Promise<string | null>;
+  },
+): { readonly messages: OnboardingMessages; bind(poster: ProactiveMessages): void } => {
   let poster: ProactiveMessages | null = null;
+  const bound = (): ProactiveMessages => {
+    if (!poster) throw new Error("Onboarding messages are not bound to Ray's proactive messages");
+    return poster;
+  };
   return {
     messages: {
       openThread: async ({ workspaceId, operatorUserId }) => ({ conversationId: (await conversations.createConversation({ workspaceId, operatorUserId, title: null })).id }),
       post: async ({ card, ...message }) => {
-        if (!poster) throw new Error("Onboarding messages are not bound to Ray's proactive messages");
-        await poster.post({ ...message, attach: { card } });
+        await bound().post({ ...message, attach: { card } });
+      },
+      postJobDescription: async ({ briefId, ...target }) => {
+        const posting = bound();
+        const draft = await jobDescriptions.draft({ workspaceId: target.workspaceId, briefId });
+        if (draft.state !== "ready") return "not_ready";
+        const accountId = await jobDescriptions.accountOf(target.workspaceId);
+        if (!accountId) throw new Error("The brief's workspace no longer exists");
+        const { proposalId } = await createOnboardingBundleProposal(
+          jobDescriptions.proposals,
+          { workspaceId: target.workspaceId, accountId, operatorUserId: target.operatorUserId, conversationId: target.conversationId, surface: "dashboard" },
+          { state: "ready", briefId, payload: draft.payload, versionToken: draft.versionToken },
+        );
+        await posting.post({
+          ...target,
+          eventId: `onboarding.job_description_ready:${proposalId}`,
+          event: {
+            kind: "onboarding.job_description_ready",
+            facts: { items: draft.payload.items.length, excludable: draft.payload.items.filter((item) => item.excludable).length, agentPublished: draft.payload.presentation.agentPublished },
+          },
+          attach: { proposal: { proposalId } },
+        });
+        return "posted";
       },
     },
     bind: (bound) => {

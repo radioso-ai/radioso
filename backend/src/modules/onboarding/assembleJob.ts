@@ -3,7 +3,8 @@ import { z } from "zod";
 import { backgroundJobHandler, type BackgroundJobHandlerRegistration } from "../../shared/background-jobs/index.js";
 import { renderPromptTemplate } from "../../shared/infra/prompts/promptLoader.js";
 import { slotOf } from "./briefFacts.js";
-import type { BriefRecord, BriefStore } from "./contracts/briefs.js";
+import type { BriefRecord, BriefStore, OnboardingMessages } from "./contracts/briefs.js";
+import { offerAwaitedJobDescription } from "./jobDescriptionOffer.js";
 import type { OnboardingModelCalls, PackDraft, PackDrafter } from "./contracts/reading.js";
 import { OPERATOR_ORIGINS, PURPOSE_MAX_LENGTH, slotOrigins, type SlotKey, type SlotValue } from "./contracts/slots.js";
 import { assembleJob, procedureDigest } from "./jobs.js";
@@ -16,6 +17,8 @@ interface AssembleJobDependencies extends OnboardingObservability {
   readonly briefs: BriefStore;
   readonly packs: PackDrafter;
   readonly models: OnboardingModelCalls;
+  /** The brief's thread, where a job description Ray waited for is offered once the drafts land. */
+  readonly messages?: OnboardingMessages | null;
 }
 
 const purposeOutputSchema = z.object({ text: z.string().trim().min(1) });
@@ -167,6 +170,15 @@ const giveUp = async (deps: AssembleJobDependencies, payload: { workspaceId: str
 export const createAssembleJobHandler = (deps: AssembleJobDependencies): BackgroundJobHandlerRegistration =>
   backgroundJobHandler(
     assembleJob,
-    (payload, context) => runOnboardingJob(deps, { kind: assembleJob.kind, ...payload }, context, () => assemble(deps, payload, context.signal)),
-    { onDeadLetter: (payload) => giveUp(deps, payload) },
+    (payload, context) => runOnboardingJob(deps, { kind: assembleJob.kind, ...payload }, context, async () => {
+      const result = await assemble(deps, payload, context.signal);
+      await offerAwaitedJobDescription(deps, payload);
+      return result;
+    }),
+    {
+      onDeadLetter: async (payload) => {
+        await giveUp(deps, payload);
+        if (payload) await offerAwaitedJobDescription(deps, payload);
+      },
+    },
   );

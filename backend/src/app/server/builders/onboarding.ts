@@ -2,6 +2,7 @@ import { CopilotThreadRepository } from "../../../db/repositories/copilotThreadR
 import { buildContactDeliveryResolver } from "../../composition/contactDelivery.js";
 import { buildOnboardingComposition, type OnboardingCompositionInput } from "../../composition/onboarding.js";
 import { buildJobDescriptionService, type JobDescriptionCompositionInput } from "../../composition/onboardingBundleApply.js";
+import { createCopilotWorkspaceAccountResolver } from "../../composition/copilotToolCatalog.js";
 import { buildOnboardingCopilot, createOnboardingThreadMessages } from "../../composition/onboardingCopilot.js";
 import { buildSetupOutcomesReader } from "../../composition/setupOutcomes.js";
 import type { CrawlerPort } from "../../../modules/agentWizard/public.js";
@@ -47,7 +48,12 @@ export const buildOnboardingServices = (input: {
     telemetry: infrastructure.telemetryService,
     logger: input.logger,
   });
-  const threadMessages = createOnboardingThreadMessages(repositories.copilotRepository);
+  const accounts = createCopilotWorkspaceAccountResolver({ workspaceRepository: repositories.workspaceRepository });
+  const threadMessages = createOnboardingThreadMessages(repositories.copilotRepository, {
+    draft: (scope) => jobDescription.draft(scope),
+    proposals: { proposalRepository: repositories.copilotRepository, auditService: infrastructure.auditService },
+    accountOf: (workspaceId) => accounts.resolveAccountId(workspaceId),
+  });
   const onboarding = buildOnboardingComposition({
     db: infrastructure.database.kysely,
     queue: input.queue,

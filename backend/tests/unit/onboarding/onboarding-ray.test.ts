@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { OnboardingService } from "../../../src/modules/onboarding/briefService.js";
 import type { OnboardingMessages } from "../../../src/modules/onboarding/contracts/briefs.js";
+import type { JobDescriptionDraft, OnboardingBundle } from "../../../src/modules/onboarding/contracts/jobDescription.js";
 import type { SetupOutcome, SetupOutcomesReader } from "../../../src/modules/onboarding/contracts/setupOutcomes.js";
 import { cardAnswerKind, planInterview, type InterviewCardType } from "../../../src/modules/onboarding/domain/interviewCards.js";
 import { OnboardingInterview } from "../../../src/modules/onboarding/interview.js";
@@ -27,7 +28,7 @@ const outcomes: SetupOutcome[] = [
   { id: "material_read", state: "in_progress", detail: { kind: "reading", pagesReady: 2, pagesKnown: 41 } },
 ];
 
-const world = () => {
+const world = (drafts?: Pick<OnboardingBundle, "draft">) => {
   const briefs = new InMemoryBriefStore();
   briefs.agentsByWorkspace.set(WORKSPACE, { defaultAgentId: AGENT, agentIds: [AGENT, SECOND_AGENT] });
   const progress = new FakeSourceProgress();
@@ -36,6 +37,7 @@ const world = () => {
   const messages = {
     openThread: vi.fn(async () => ({ conversationId: threads.shift() ?? "no-more-threads" })),
     post: vi.fn<OnboardingMessages["post"]>(async () => undefined),
+    postJobDescription: vi.fn<OnboardingMessages["postJobDescription"]>(async () => "posted"),
   };
   const snapshot: { briefId: string | null } = { briefId: null };
   const setupOutcomes: SetupOutcomesReader = {
@@ -45,7 +47,7 @@ const world = () => {
   const telemetry = { emit: vi.fn(async () => null) };
   const service = new OnboardingService({ briefs, progress, websites, documents: { createText: vi.fn(async () => ({ documentId: SESSION })) }, jobs, outcomes: setupOutcomes, telemetry, messages });
   const answers = { readAnswer: vi.fn(async (): Promise<string | null> => "Yes: twelve spaces behind the barn, and a shuttle meets the 10:40 train.") };
-  const interview = new OnboardingInterview({ briefs, progress, outcomes: setupOutcomes, service, answers, websites, jobDescription: draftingJobDescription(briefs), telemetry });
+  const interview = new OnboardingInterview({ briefs, progress, outcomes: setupOutcomes, service, answers, websites, jobDescription: drafts ?? draftingJobDescription(briefs), telemetry });
   const start = async (operatorUserId = OPERATOR, agentId: string | null = null) => {
     const { brief } = await service.startBrief({ workspaceId: WORKSPACE, operatorUserId, agentId, operatorLanguage: "de" });
     snapshot.briefId ??= brief.id;
@@ -389,9 +391,19 @@ describe("the brief Ray reads", () => {
       openCard: { card: "question", slot: "first_question" },
       allowedCards: [{ card: "question", slot: "first_question" }, { card: "sources" }],
       waiting: [{ kind: "source", sourceId: expect.any(String) }],
+      assistantName: null,
+      jobDescription: { state: "not_ready", waitingFor: ["procedure", "identity_options"] },
     });
     expect(context?.slots.find((row) => row.key === "business_name")).toEqual({ key: "business_name", status: "proposed", origin: "source", value: JSON.stringify({ text: "Stillwater Retreat", confidence: "high" }) });
     expect(context?.slots.find((row) => row.key === "voice_samples")?.value).toHaveLength(300);
+  });
+
+  it("names the assistant once the operator chose its name, and says when the job description is ready", async () => {
+    const w = world({ draft: async () => ({ state: "ready", payload: { name: "Mira", summary: "Answers guests.", presentation: { agentPublished: false }, briefId: "brief", briefVersion: 4, items: [] }, versionToken: "jd1.a.b.c" }) });
+    const brief = await w.start();
+    await w.slot(brief.id, "name", { text: "Mira" }, "operator", "settled");
+
+    await expect(w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id })).resolves.toMatchObject({ assistantName: "Mira", jobDescription: { state: "ready", waitingFor: [] } });
   });
 
   it("is null for a brief that is gone", async () => {
@@ -488,5 +500,30 @@ describe("the voice and name cards", () => {
     await expect(w.interview.recordAnswer(w.scope(), { slot: "voice_adjustment", text: "x".repeat(301) })).rejects.toMatchObject({ statusCode: 400 });
     await w.interview.recordAnswer(w.scope(), { slot: "voice_adjustment", skip: true });
     expect(w.slotOf("voice")).toMatchObject({ value: { adjustment: null } });
+  });
+});
+
+describe("the job description Ray proposes", () => {
+  const payload = { name: "Mira", summary: "Answers guests.", presentation: { agentPublished: false }, briefId: "brief", briefVersion: 4, items: [] };
+
+  it("hands Ray the thread brief's job description, and marks a wait so the job that ends it offers the description", async () => {
+    let draft: JobDescriptionDraft = { state: "not_ready", waitingFor: ["assemble"] };
+    const w = world({ draft: vi.fn(async () => draft) });
+    const brief = await w.start();
+
+    await expect(w.interview.jobDescription(w.scope())).resolves.toEqual({ state: "not_ready", waitingFor: ["assemble"] });
+    expect(w.briefs.briefs.get(brief.id)?.observed.jobDescriptionAwaited).toBe(true);
+
+    draft = { state: "ready", payload, versionToken: "jd1.a.b.c" };
+    await expect(w.interview.jobDescription(w.scope())).resolves.toEqual({ state: "ready", briefId: brief.id, payload, versionToken: "jd1.a.b.c" });
+    expect(w.briefs.briefs.get(brief.id)?.observed.jobDescriptionAwaited).toBeUndefined();
+  });
+
+  it("refuses a signed brief, and a thread that is not the operator's onboarding thread", async () => {
+    const w = world({ draft: async () => ({ state: "signed" }) });
+    await w.start();
+
+    await expect(w.interview.jobDescription(w.scope())).rejects.toMatchObject({ statusCode: 409, code: "job_description_signed" });
+    await expect(w.interview.jobDescription(w.scope(THREAD, TEAMMATE))).rejects.toMatchObject({ code: "not_onboarding_thread" });
   });
 });

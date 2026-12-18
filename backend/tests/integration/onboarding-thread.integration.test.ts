@@ -63,9 +63,9 @@ describeIntegration("the onboarding brief's Ray thread (Postgres)", () => {
     const snapshot: { briefId: string | null } = { briefId: null };
     const outcomes: SetupOutcomesReader = { read: async () => ({ agentId, briefId: snapshot.briefId, onboardingState: "open", hasProductionConversation: false, outcomes: [] }) };
     const websites = { crawlingEnabled: false, register: async () => { throw new Error("no site in this test"); } };
-    const threadMessages = createOnboardingThreadMessages(conversations);
-    const service = new OnboardingService({ briefs, progress: material, websites, documents: { createText: async () => ({ documentId }) }, jobs, outcomes, messages: threadMessages.messages });
     const jobDescription = draftingJobDescription(briefs);
+    const threadMessages = createOnboardingThreadMessages(conversations, { draft: (scope) => jobDescription.draft(scope), proposals: { proposalRepository: conversations, auditService: { record: async () => {} } }, accountOf: async () => accountId });
+    const service = new OnboardingService({ briefs, progress: material, websites, documents: { createText: async () => ({ documentId }) }, jobs, outcomes, messages: threadMessages.messages });
     const interview = new OnboardingInterview({ briefs, progress: material, outcomes, service, answers: { readAnswer: async () => ANSWER }, websites, jobDescription });
     const copilot = buildOnboardingCopilot({ interview, jobDescription, threads, queue: jobs, messages: threadMessages });
     const probe = { ask: async () => ({ outcome: "answered" as const, testSessionId: randomUUID(), turnId: randomUUID(), attemptId: randomUUID(), citations: [] }) };

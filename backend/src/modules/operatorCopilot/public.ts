@@ -18,7 +18,7 @@ export { WorkspaceSetupContext } from "./context/workspaceSetup.js";
 export { OnboardingContext } from "./context/onboarding.js";
 export { createCopilotProactiveMessageHandler, createCopilotProactiveMessages } from "./proactiveMessages.js";
 export type { CopilotModeContribution } from "./contracts/onboardingAuthoring.js";
-export { createOnboardingBundleProposalAdapter } from "./onboardingBundleProposalAdapter.js";
+export { createOnboardingBundleProposal, createOnboardingBundleProposalAdapter } from "./onboardingBundleProposalAdapter.js";
 export type { CopilotPostState, CopilotPostedMessage, CopilotStoredCard, CopilotThreadHead, CopilotThreadStore } from "./threadStore.js";
 export { createCopilotCardRegistry, type CopilotCardType } from "./messageCards.js";
 export { CopilotEmptyStateService, copilotOpenEndedIntents } from "./services/emptyStateService.js";

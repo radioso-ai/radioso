@@ -3,7 +3,8 @@ import { z } from "zod";
 import { backgroundJobHandler, type BackgroundJobHandlerRegistration } from "../../shared/background-jobs/index.js";
 import { renderPromptTemplate } from "../../shared/infra/prompts/promptLoader.js";
 import { slotOf } from "./briefFacts.js";
-import type { BriefRecord, BriefSlotRecord, BriefStore } from "./contracts/briefs.js";
+import type { BriefRecord, BriefSlotRecord, BriefStore, OnboardingMessages } from "./contracts/briefs.js";
+import { offerAwaitedJobDescription } from "./jobDescriptionOffer.js";
 import type { DraftAnswerProbe, OnboardingModelCalls } from "./contracts/reading.js";
 import { NAME_MAX_LENGTH, VOICE_LINE_MAX_LENGTH, VOICE_STYLE_MAX_LENGTH, type SlotSkipReason, type SlotValue } from "./contracts/slots.js";
 import { identityOptionsJob, questionDigest } from "./jobs.js";
@@ -33,6 +34,8 @@ interface IdentityOptionsJobDependencies extends OnboardingObservability {
   readonly briefs: BriefStore;
   readonly answers: Pick<DraftAnswerProbe, "readAnswer">;
   readonly models: OnboardingModelCalls;
+  /** The brief's thread, where a job description Ray waited for is offered once the options land. */
+  readonly messages?: OnboardingMessages | null;
 }
 
 type Payload = { workspaceId: string; briefId: string; questionDigest: string | null };
@@ -159,15 +162,21 @@ const identityOptions = async (deps: IdentityOptionsJobDependencies, payload: Pa
 export const createIdentityOptionsJobHandler = (deps: IdentityOptionsJobDependencies): BackgroundJobHandlerRegistration =>
   backgroundJobHandler(
     identityOptionsJob,
-    (payload, context) => runOnboardingJob(deps, { kind: identityOptionsJob.kind, ...payload }, context, () => identityOptions(deps, payload, context.signal)),
+    (payload, context) => runOnboardingJob(deps, { kind: identityOptionsJob.kind, ...payload }, context, async () => {
+      const result = await identityOptions(deps, payload, context.signal);
+      await offerAwaitedJobDescription(deps, payload);
+      return result;
+    }),
     {
       // Options that never came are skipped, so the job description stops waiting for them. A skip
       // for want of material becomes a failure, so sync stops asking again.
       onDeadLetter: async (payload) => {
         if (!payload || !(await deps.briefs.find(payload))) return;
         const current = slotOf(await deps.briefs.listSlots(payload.briefId), "voice_options");
-        if (current && current.record.status !== "skipped") return;
-        await deps.briefs.writeSlot({ briefId: payload.briefId, key: "voice_options", value: { skipReason: "options_failed" }, origin: "generated", status: "skipped", sourceRef: null });
+        if (!current || current.record.status === "skipped") {
+          await deps.briefs.writeSlot({ briefId: payload.briefId, key: "voice_options", value: { skipReason: "options_failed" }, origin: "generated", status: "skipped", sourceRef: null });
+        }
+        await offerAwaitedJobDescription(deps, payload);
       },
     },
   );

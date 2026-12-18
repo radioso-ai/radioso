@@ -246,9 +246,9 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
       createRankPagesJobHandler({ ...observability, briefs, progress: material, discovery, languages, models, jobs: input.queue }),
       createStartCrawlJobHandler({ ...observability, briefs, progress: material, websites, discovery, jobs: input.queue }),
       createFirstAnswerJobHandler({ ...observability, briefs, progress: material, probe: answers, excerpts: material, jobs: input.queue, messages: input.messages ?? null }),
-      createIdentityOptionsJobHandler({ ...observability, briefs, answers, models }),
+      createIdentityOptionsJobHandler({ ...observability, briefs, answers, models, messages: input.messages ?? null }),
       createNotesIngestJobHandler({ ...observability, briefs, documents }),
-      createAssembleJobHandler({ ...observability, briefs, packs: packDrafter(input.starterPackDraftService), models }),
+      createAssembleJobHandler({ ...observability, briefs, packs: packDrafter(input.starterPackDraftService), models, messages: input.messages ?? null }),
     ],
   };
 };

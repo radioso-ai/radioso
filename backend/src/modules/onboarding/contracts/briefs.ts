@@ -44,6 +44,8 @@ export interface BriefObserved {
   readonly notesIngestEnded?: { readonly reason: NotesIngestEndReason };
   /** The cards answered on the brief's thread, each with its answer's digest, so a card keeps its first answer. */
   readonly cardAnswers?: Readonly<Record<string, string>>;
+  /** Ray asked for the job description while it still waited, so the job that ends the wait offers it in the thread. */
+  readonly jobDescriptionAwaited?: true;
 }
 
 export interface BriefRecord {
@@ -105,6 +107,8 @@ export interface OnboardingMessages {
     language: string | null;
     card: { cardType: string; cardRef: Readonly<Record<string, string>> };
   }): Promise<void>;
+  /** Offers the brief's job description in its thread as Ray's proposal; `not_ready` when it still waits, and nothing is posted. */
+  postJobDescription(input: { workspaceId: string; conversationId: string; operatorUserId: string; briefId: string; language: string | null }): Promise<"posted" | "not_ready">;
 }
 
 /** What a card answer met on the brief: the first answer to the card, the same answer again, or another one. */

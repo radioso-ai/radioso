@@ -373,7 +373,7 @@ describe("onboarding.first_answer", () => {
     w.progress.positions.set(PAGE_DOC, { position: 2, of: 41 });
     const probe = { ask: vi.fn(async () => answer) };
     const excerpts = { firstExcerpts: vi.fn(), chunkPages: vi.fn(async () => new Map<string, number | null>([["chunk-page", null], ["chunk-page-2", 7], ["chunk-brochure", 12]])) };
-    const messages = { openThread: vi.fn(), post: vi.fn(async () => undefined) };
+    const messages = { openThread: vi.fn(), post: vi.fn(async () => undefined), postJobDescription: vi.fn() };
     await w.briefs.bindConversation({ briefId: w.brief.id, conversationId: THREAD });
     const handler = createFirstAnswerJobHandler({ ...w.observability, briefs: w.briefs, progress: w.progress, probe, excerpts, jobs: w.jobs, messages });
     const payload = { workspaceId: WORKSPACE, briefId: w.brief.id, questionDigest: questionDigest(QUESTION) };

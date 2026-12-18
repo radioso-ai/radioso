@@ -15,6 +15,7 @@ import type {
 import { defaultAnswerDirectives } from "../directives/public.js";
 import {
   parseStarterPackDraftModelOutput,
+  starterPackDraftIssues,
   starterPackPurposeSchema,
   type StarterPackDraft,
   type StarterPackFacts,
@@ -58,6 +59,8 @@ interface StarterPackDraftGenerationInput {
   /** The operator's own procedure and facts; the pack is drafted to fit them. */
   procedure?: string;
   facts?: StarterPackFacts;
+  /** The agent's routine is fixed elsewhere: the pack carries rules only, with no routine procedure. */
+  routineFixed?: boolean;
   /** A language label that replaces detection. */
   outputLanguage?: string;
   signal?: AbortSignal;
@@ -100,6 +103,15 @@ const serializePromptData = (value: unknown): string => JSON.stringify(value, (_
 const cleanJsonCompletion = (raw: string): string =>
   raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
 
+/** Why a completion did not parse: where it misses the schema, as paths and codes. */
+const draftTextIssues = (text: string): Array<{ path: string; code: string }> => {
+  try {
+    return starterPackDraftIssues(JSON.parse(cleanJsonCompletion(text)));
+  } catch {
+    return [{ path: "$", code: "invalid_json" }];
+  }
+};
+
 type StarterPackDraftParse = ReturnType<typeof parseStarterPackDraftModelOutput>;
 
 export const parseStarterPackDraft = (raw: string): StarterPackDraftParse => {
@@ -120,6 +132,7 @@ export const buildStarterPackDraftPrompt = (input: {
   existingRoutineNames?: readonly string[];
   procedure?: string;
   facts?: StarterPackFacts;
+  routineFixed?: boolean;
 }): string =>
   renderPromptTemplate(STARTER_PACK_DRAFT_PROMPT_PATH, {
     output_language_instruction: input.outputLanguageInstruction,
@@ -138,6 +151,7 @@ export const buildStarterPackDraftPrompt = (input: {
     brief_context: serializePromptData({
       procedureGiven: input.procedure !== undefined,
       procedure: input.procedure !== undefined && input.procedure !== input.purpose ? input.procedure : null,
+      routineFixed: input.routineFixed === true,
       facts: input.facts ?? null,
     }),
   });
@@ -173,6 +187,7 @@ export class StarterPackDraftGenerator {
       existingRoutineNames: input.existingRoutineNames,
       procedure: input.procedure,
       facts: input.facts,
+      routineFixed: input.routineFixed,
     });
 
     const attempts = [
@@ -180,7 +195,7 @@ export class StarterPackDraftGenerator {
       { attemptKey: "json_retry", prompt: `${prompt}\n\nReturn valid JSON only. Do not wrap it in markdown. Include exactly one routine object.` },
     ];
     for (const attempt of attempts) {
-      const parsed = await this.callLlm({
+      const { parsed, text } = await this.callLlm({
         workspaceId: input.workspaceId,
         agentId: input.agent.id,
         requestId,
@@ -189,8 +204,8 @@ export class StarterPackDraftGenerator {
         outputLanguage,
         signal: input.signal,
       });
-      // Without the operator's own procedure, the pack must carry the routine's procedure itself.
-      if (parsed && (input.procedure !== undefined || parsed.draft.routine.procedure)) {
+      // Without the operator's own procedure, and a routine fixed elsewhere, the pack must carry the routine's procedure itself.
+      if (parsed && (input.procedure !== undefined || input.routineFixed === true || parsed.draft.routine.procedure)) {
         return { ...parsed.draft, outputLanguage };
       }
       this.options.logger.warn({
@@ -199,6 +214,7 @@ export class StarterPackDraftGenerator {
         requestId,
         attemptKey: attempt.attemptKey,
         failureMode: "schema_mismatch",
+        issues: parsed === null ? draftTextIssues(text) : [{ path: "routine.procedure", code: "missing" }],
       }, "starter_pack_draft_schema_mismatch");
     }
     throw invalidStarterPackDraftError();
@@ -259,7 +275,7 @@ export class StarterPackDraftGenerator {
     prompt: string;
     outputLanguage: string | null;
     signal?: AbortSignal;
-  }): Promise<StarterPackDraftParse> {
+  }): Promise<{ parsed: StarterPackDraftParse; text: string }> {
     const startedAt = Date.now();
     // Never log or trace the prompt, purpose, or suggestion text: it is operator-authored content.
     const baseFields = {
@@ -318,7 +334,7 @@ export class StarterPackDraftGenerator {
         ...outcome,
         completionLength: text.length,
       }, "starter_pack_draft_llm_call_completed");
-      return parsed;
+      return { parsed, text };
     } catch (error) {
       const durationMs = Date.now() - startedAt;
       if (input.signal?.aborted) {

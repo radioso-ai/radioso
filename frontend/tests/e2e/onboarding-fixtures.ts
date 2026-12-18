@@ -164,7 +164,7 @@ export const firstConversationCard = (result: Json, extra: Json = {}): CardRow =
 const bundlePayload = (agentPublished = false): Json => ({
   name: "Mira",
   summary: "Answers guests of Stillwater Retreat and takes booking requests.",
-  presentation: { agentPublished },
+  presentation: { agentPublished, routineDrafted: true },
   briefId,
   briefVersion: 4,
   items: [

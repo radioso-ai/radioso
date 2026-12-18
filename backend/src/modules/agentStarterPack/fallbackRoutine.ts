@@ -124,7 +124,7 @@ const cleanJson = (raw: string): string => raw.trim().replace(/^```(?:json)?\s*/
 
 /** Writes the fallback's words with one constrained call; sends no temperature. */
 export class ModelFallbackRoutineTextWriter implements FallbackRoutineTextWriter {
-  constructor(private readonly options: { textGenerationClient: TextGenerationPort }) {}
+  constructor(private readonly options: { textGenerationClient: TextGenerationPort; logger?: { warn(bindings: Record<string, unknown>, message: string): void } }) {}
 
   async write(input: Parameters<FallbackRoutineTextWriter["write"]>[0]): Promise<FallbackRoutineText | null> {
     const prompt = renderPromptTemplate(FALLBACK_ROUTINE_TEXT_PROMPT_PATH, {
@@ -145,8 +145,16 @@ export class ModelFallbackRoutineTextWriter implements FallbackRoutineTextWriter
     });
     try {
       const parsed = fallbackRoutineTextSchema.safeParse(JSON.parse(cleanJson(completion)));
-      return parsed.success ? parsed.data : null;
+      if (parsed.success) return parsed.data;
+      // Field paths and issue codes only: the words are the model's and the operator's.
+      this.options.logger?.warn({
+        workspaceId: input.workspaceId,
+        agentId: input.agentId,
+        issues: parsed.error.issues.map((issue) => ({ path: issue.path.join("."), code: issue.code })),
+      }, "starter_pack_fallback_text_schema_mismatch");
+      return null;
     } catch {
+      this.options.logger?.warn({ workspaceId: input.workspaceId, agentId: input.agentId, issues: [{ path: "$", code: "invalid_json" }] }, "starter_pack_fallback_text_schema_mismatch");
       return null;
     }
   }

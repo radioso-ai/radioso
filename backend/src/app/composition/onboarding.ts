@@ -177,7 +177,13 @@ const packDrafter = (service: Pick<StarterPackDraftService, "draft">): PackDraft
     const outputLanguage = language ? languageLabel(language) : undefined;
     const pack = await service.draft(workspaceId, agentId, purpose, {
       signal,
-      brief: { procedure, facts, routineOptional: true, requiresHandOff, ...(outputLanguage ? { outputLanguage } : {}) },
+      brief: {
+        facts,
+        routineOptional: true,
+        requiresHandOff,
+        ...(procedure === undefined ? { messageTakingRoutine: true } : { procedure }),
+        ...(outputLanguage ? { outputLanguage } : {}),
+      },
     });
     const routine = pack.items.find((item) => item.kind === "routine");
     return {

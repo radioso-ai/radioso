@@ -86,10 +86,13 @@ export const questionDigest = textDigest;
 /** The procedure's version: the job description's routine, rules and purpose are drafted once per distinct procedure. */
 export const procedureDigest = textDigest;
 
+/** The version of a skipped procedure: one assembly per brief drafts the message-taking routine. */
+export const SKIPPED_PROCEDURE = "skipped";
+
 /** Drafts the routine, the never list and the purpose from the operator's procedure, once per procedure. */
 export const assembleJob = defineBackgroundJob({
   kind: "onboarding.assemble",
-  payload: briefPayload.extend({ procedureDigest: z.string().regex(/^[0-9a-f]{16}$/) }),
+  payload: briefPayload.extend({ procedureDigest: z.union([z.string().regex(/^[0-9a-f]{16}$/), z.literal(SKIPPED_PROCEDURE)]) }),
   onDuplicateKey: "ignore",
   maxAttempts: 3,
   // The worst case is six sequential model calls (language, two for the pack, two for the routine, the

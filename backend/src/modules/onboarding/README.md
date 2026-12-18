@@ -54,6 +54,8 @@ documented in `docs-portal/content/api/workspace-setup.mdx`.
   `app/composition/onboardingCopilot.ts` implements it over Ray's conversations,
   proposals and proactive messages, and implements Ray's mode, context, tool, card
   and proposal ports over `OnboardingInterview` and `JobDescriptionService`.
+  Ray's context lists each slot with `answered`, true for a settled or a skipped
+  slot; a skipped slot carries no value, so Ray never asks for it again.
 - **The first conversation has three ports** (`contracts/firstConversation.ts`).
   `FirstConversationSource` finds the earliest visitor conversation since the brief
   began and reads the facts of one (`src/db/repositories/firstConversationRepository.ts`,
@@ -142,20 +144,24 @@ enums only. A job whose precondition is gone is skipped with a typed reason.
   `usage_limit` or `answer_failed` until the operator records the question again,
   the same words included, or adds a source.
 
-- `onboarding.assemble` (one key per procedure) runs after the operator records a
-  procedure. It writes the `purpose` slot (at most 600 characters, in the operator's
+- `onboarding.assemble` (one key per procedure, and `skipped` for a skipped one) runs
+  after the operator records or skips the procedure. It writes the `purpose` slot (at most 600 characters, in the operator's
   language, from `prompts/onboarding/purpose.md`), then asks `PackDrafter`
   (`contracts/reading.ts`, over `agentStarterPack`) to draft from the procedure and
   the brief's facts in the visitors' language. The procedure answers what should
   happen when a visitor needs a person, so the job requires the routine to hand off
   (`requiresHandOff`): a draft that ends without one is repaired, or replaced by the
-  message-taking routine. The `routine` slot holds the draft,
+  message-taking routine. A skipped procedure counts as answered: the job drafts with
+  no procedure (`PackDrafter.procedure` is absent, and `purpose` carries the business
+  facts as text), the purpose prompt is told there is none, and the routine is the
+  message-taking one (`messageTakingRoutine` on the starter pack's brief input), which
+  hands off. The job is stale if the operator types a procedure meanwhile. The `routine` slot holds the draft,
   its validation and `routineOrigin` (`drafted`, `repaired` or `fallback`, see
   `../agentStarterPack/README.md`); it is `skipped` when not even the fallback
   routine could be written. The `never_list` slot holds the drafted rules, each kept
   by default. A job never replaces a slot the operator shaped, and it writes nothing
   when the procedure changed while it ran. It counts
-  `radioso_onboarding_routine_origin_total{origin}`.
+  `radioso_onboarding_routine_origin_total{origin}`, with `message_taking` for the routine a skipped procedure gets.
 
 - `onboarding.identity_options` (one key per question, or one for a brief with no
   answer) writes `voice_options`: three voices and three names from
@@ -206,8 +212,9 @@ scanned PDF, fails as `empty_content`.
 
 `jobDescription.ts` (`JobDescriptionService`, the `OnboardingBundle` port) reads the
 brief as the job description Ray proposes and the operator signs. `draft` answers
-`ready` with the payload and its version token, `not_ready` with what it waits for
-(`procedure`, `assemble`, `purpose_missing`, `identity_options`, `name`), or
+`ready` with the payload (`presentation.routineDrafted` is false when no routine was written, so the card says none takes a message) and its version token, `not_ready` with what it waits for
+(`procedure`, `assemble`, `purpose_missing`, `identity_options`, `name`; a
+skipped procedure is answered, so it waits on `assemble`), or
 `signed`. `domain/jobDescription.ts` holds the rules, pure:
 
 - Every item has a lifecycle. `draft` items ship with Go live: the instruction
@@ -256,7 +263,7 @@ version is handed back rather than drafted twice; the store finds or creates it
 under an advisory lock on the brief, so a turn and an offer make one. A proposal
 stays on the first message that carries it: the propose tool answers
 `already_proposed` for one already in the thread, and the offer posts nothing for
-it. Recording the procedure, or Ray
+it. Recording or skipping the procedure, or Ray
 asking while the description still waits, marks the wait on
 `observed.jobDescriptionAwaited` (`jobDescriptionOffer.ts`). The assemble and
 identity-options jobs, finishing or giving up, and the offer job an answer asks

@@ -37,7 +37,8 @@ export interface JobDescriptionPayload {
   /** What the assistant is for, in the operator's language. */
   readonly summary: string;
   /** Whether the agent is published: the card then lists the live items under "applies now". */
-  readonly presentation: { readonly agentPublished: boolean };
+  /** `routineDrafted` is false when no routine was written, so the card says there is none for taking a message. */
+  readonly presentation: { readonly agentPublished: boolean; readonly routineDrafted: boolean };
   readonly briefId: string;
   readonly briefVersion: number;
   readonly items: readonly JobDescriptionItem[];

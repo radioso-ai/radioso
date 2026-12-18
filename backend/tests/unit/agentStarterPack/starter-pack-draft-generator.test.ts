@@ -193,6 +193,31 @@ describe("StarterPackDraftGenerator", () => {
     );
   });
 
+  it("logs which fields failed the schema, as paths and codes and never the model's text", async () => {
+    const secret = "secret-text-from-the-model";
+    const { generator, logger } = generatorWith({
+      detectorAnswer: '{"responseLanguage":"English"}',
+      draftAnswers: [JSON.stringify({ directives: [], routine: { name: 7, procedure: secret } }), JSON.stringify(englishModelOutput)],
+    });
+
+    await generator.generate({ workspaceId: "ws-1", agent, purpose: "Help visitors book appointments." }).catch(() => undefined);
+
+    const entry = logger.warn.mock.calls.find((call) => call[1] === "starter_pack_draft_schema_mismatch");
+    expect(entry?.[0]).toMatchObject({ failureMode: "schema_mismatch", issues: expect.arrayContaining([{ path: "routine.name", code: "invalid_type" }]) });
+    expect(JSON.stringify(logger.warn.mock.calls)).not.toContain(secret);
+  });
+
+  it("names the routine procedure when the pack carries none and the routine is not fixed", async () => {
+    const { generator, logger } = generatorWith({
+      detectorAnswer: '{"responseLanguage":"English"}',
+      draftAnswers: [JSON.stringify({ ...englishModelOutput, routine: { name: "book" } }), JSON.stringify({ ...englishModelOutput, routine: { name: "book" } })],
+    });
+
+    await expect(generator.generate({ workspaceId: "ws-1", agent, purpose: "Help visitors." })).rejects.toMatchObject({ code: "invalid_starter_pack_draft" });
+
+    expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ issues: [{ path: "routine.procedure", code: "missing" }] }), "starter_pack_draft_schema_mismatch");
+  });
+
   it("passes the request's abort signal to language detection and to the draft call", async () => {
     const { generator, textGenerationClient, detectorModel } = generatorWith({
       detectorAnswer: '{"responseLanguage":"English"}',

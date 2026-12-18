@@ -104,6 +104,13 @@ export const parseStarterPackDraftModelOutput = (
   };
 };
 
+/** Where a model's pack misses the schema: the field paths and issue codes only, never the values or the text. */
+export const starterPackDraftIssues = (value: unknown): Array<{ path: string; code: string }> => {
+  const output = starterPackDraftModelOutputSchema.safeParse(value);
+  if (output.success) return parseStarterPackDraftModelOutput(value) === null ? [{ path: "directives", code: "none_valid" }] : [];
+  return output.error.issues.map((issue) => ({ path: issue.path.join("."), code: issue.code }));
+};
+
 /** How the pack's routine came to be: drafted as written, redrafted once after validation, or the fixed message-taking routine. */
 export const starterPackRoutineOrigins = routineOrigins;
 export type StarterPackRoutineOrigin = RoutineOrigin;
@@ -131,6 +138,8 @@ export interface StarterPackBriefInput {
   outputLanguage?: string;
   routineOptional?: boolean;
   requiresHandOff?: boolean;
+  /** No procedure to draft from: the routine is the message-taking one, written in the visitors' language. */
+  messageTakingRoutine?: boolean;
 }
 
 export interface StarterPackDraft extends StarterPackDraftModelOutput {

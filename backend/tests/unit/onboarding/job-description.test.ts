@@ -128,6 +128,23 @@ describe("the job description's items", () => {
     expect(readJobDescription({ brief, slots: gaveUp, agent })).toEqual({ state: "not_ready", waitingFor: ["purpose_missing"] });
   });
 
+  it("treats a skipped procedure as answered, and waits for the drafting that follows it", () => {
+    const skippedProcedure = { procedure: { value: {}, origin: "operator", status: "skipped" } } satisfies Partial<Record<SlotKey, Partial<BriefSlotRecord>>>;
+    const drafting = signedSlots(skippedProcedure).filter((slot) => !["routine", "never_list", "purpose"].includes(slot.key));
+    expect(readJobDescription({ brief, slots: drafting, agent })).toEqual({ state: "not_ready", waitingFor: ["assemble"] });
+
+    const drafted = ready(signedSlots(skippedProcedure));
+    expect(drafted.payload.items.map((entry) => entry.itemKey)).toContain("routine");
+  });
+
+  it("says whether a routine for taking a message was drafted, so the card can say when none was", () => {
+    expect(ready().payload.presentation.routineDrafted).toBe(true);
+    const noRoutine = signedSlots({ routine: { value: {}, origin: "generated", status: "skipped" } });
+    const { payload } = ready(noRoutine);
+    expect(payload.presentation.routineDrafted).toBe(false);
+    expect(payload.items.map((entry) => entry.itemKey)).not.toContain("routine");
+  });
+
   it("goes on without voices once the options were skipped, with no greeting and the business's name", () => {
     const skipped = signedSlots({ voice_options: { value: { skipReason: "nothing_to_suggest_from" }, status: "skipped" } });
     const { payload } = ready(skipped);

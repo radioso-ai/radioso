@@ -329,7 +329,7 @@ describe("the onboarding thread as composition wires it", () => {
     const world = composed();
     const brief = await world.start();
     const tool = createOnboardingCopilotTools(world.copilot.tools).find((descriptor) => descriptor.name === "add_brief_source")!;
-    const add = () => tool.createTool(invocation(brief.copilotConversationId!)).invoke(tool.inputSchema.parse({ kind: "text", text: "Breakfast runs from seven to ten." }), { signal: new AbortController().signal } as never);
+    const add = () => tool.createTool(invocation(brief.copilotConversationId)).invoke(tool.inputSchema.parse({ kind: "text", text: "Breakfast runs from seven to ten." }), { signal: new AbortController().signal } as never);
 
     const first = await add();
     const again = await add();

@@ -430,10 +430,12 @@ describe("sync", () => {
 describe("sync and the first conversation", () => {
   const CONVERSATION = "5c4d3e2f-1a0b-4c9d-8e7f-6a5b4c3d2e1f";
   const sync = (w: ReturnType<typeof setup>, briefId: string) => w.service.sync({ workspaceId: WORKSPACE, briefId });
+  const sign = (w: ReturnType<typeof setup>, briefId: string) => w.briefs.briefs.set(briefId, { ...w.briefs.briefs.get(briefId)!, signedAt: new Date("2026-12-18T11:00:00.000Z") });
 
   it("looks for a conversation since the brief began, and does nothing while there is none", async () => {
     const w = setup();
     const brief = await w.start();
+    sign(w, brief.id);
     await sync(w, brief.id);
 
     expect(w.conversations.lookups).toEqual([{ workspaceId: WORKSPACE, agentId: AGENT, since: new Date("2026-12-18T10:00:00.000Z") }]);
@@ -441,9 +443,26 @@ describe("sync and the first conversation", () => {
     expect(w.briefs.briefs.get(brief.id)?.firstConversationId).toBeNull();
   });
 
+  it("looks for nothing before the job description is signed, then finds the conversation on the sync after signing", async () => {
+    const w = setup();
+    const brief = await w.start();
+    w.conversations.found = { conversationId: CONVERSATION };
+
+    await sync(w, brief.id);
+    expect(w.conversations.lookups).toEqual([]);
+    expect(w.briefs.briefs.get(brief.id)).toMatchObject({ firstConversationId: null, setupCompletedAt: null });
+    expect(w.jobs.ofKind("onboarding.first_conversation")).toEqual([]);
+
+    sign(w, brief.id);
+    await sync(w, brief.id);
+    expect(w.conversations.lookups).toEqual([{ workspaceId: WORKSPACE, agentId: AGENT, since: new Date("2026-12-18T10:00:00.000Z") }]);
+    expect(w.briefs.briefs.get(brief.id)?.firstConversationId).toBe(CONVERSATION);
+  });
+
   it("stores the first conversation it finds and asks for its announcement once, however often it syncs", async () => {
     const w = setup();
     const brief = await w.start();
+    sign(w, brief.id);
     w.conversations.found = { conversationId: CONVERSATION };
 
     await sync(w, brief.id);
@@ -459,6 +478,7 @@ describe("sync and the first conversation", () => {
   it("asks again for an announcement the first sync stored the conversation for but did not enqueue", async () => {
     const w = setup();
     const brief = await w.start();
+    sign(w, brief.id);
     await w.briefs.recordFirstConversation({ briefId: brief.id, conversationId: CONVERSATION });
     await sync(w, brief.id);
     expect(w.jobs.ofKind("onboarding.first_conversation")).toHaveLength(1);
@@ -468,6 +488,7 @@ describe("sync and the first conversation", () => {
   it("leaves a brief alone once the operator answered whose the conversation was", async () => {
     const w = setup();
     const brief = await w.start();
+    sign(w, brief.id);
     await w.briefs.recordFirstConversation({ briefId: brief.id, conversationId: CONVERSATION });
     await w.briefs.markFirstConversation({ briefId: brief.id, conversationId: CONVERSATION, by: "visitor" });
     w.conversations.found = { conversationId: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d" };
@@ -481,6 +502,7 @@ describe("sync and the first conversation", () => {
   it("keeps the conversation another sync stored first rather than announcing a second one", async () => {
     const w = setup();
     const brief = await w.start();
+    sign(w, brief.id);
     w.conversations.found = { conversationId: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d" };
     const store = w.briefs.recordFirstConversation.bind(w.briefs);
     vi.spyOn(w.briefs, "recordFirstConversation").mockImplementationOnce(async (input) => {

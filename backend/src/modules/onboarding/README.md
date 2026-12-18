@@ -58,8 +58,9 @@ documented in `docs-portal/content/api/workspace-setup.mdx`.
   `FirstConversationSource` finds the earliest visitor conversation since the brief
   began and reads the facts of one (`src/db/repositories/firstConversationRepository.ts`,
   over the one definition of a counted conversation in `visitorConversations.ts`, which
-  the setup outcome reads too). `AgentLiveSurface` says whether an agent is published
-  with a public door (`app/composition/setupOutcomes.ts`). `FirstConversationAudit`
+  the setup outcome reads too, without the brief's lower bound). `AgentLiveSurface` (`contracts/setupOutcomes.ts`, one `LiveSurface` type shared with the
+  `live` outcome) says whether an agent is published with a public door
+  (`src/db/repositories/agentLiveSurfaceRepository.ts`); the interview and `LaunchCards` both read it. `FirstConversationAudit`
   records the operator's answer, content-free, in the audit log.
 - **It imports only `shared/` and its own contracts.** Ray renders the outcomes
   through `deriveSetupGuidance`; the onboarding routes reach the brief through
@@ -341,7 +342,8 @@ reads a visitor's words.
   the card's answer `{published: true, linkEnabled}`, and it is taken only against the
   agent's real state: `go_live_not_published`, or `go_live_link_off` when the link is
   reported on with no door. The answer writes nothing on the brief.
-- **Detection** runs in `sync`. While the brief holds no first conversation, reconcile
+- **Detection** runs in `sync`, once the job description is signed (setup cannot complete
+  before it). While the brief holds no first conversation, reconcile
   asks `FirstConversationSource.findFirst` for the earliest conversation since the brief
   began (spec 3.3 with a lower bound, so an older conversation is never announced as "just
   used"), stores it on the brief (`recordFirstConversation`, once), and enqueues
@@ -352,12 +354,15 @@ reads a visitor's words.
   from the delivery rows each time the card is shown (`domain/handOffDelivery.ts`, the
   one reading the setup plan uses too): `handoff_sent`, `mail_not_sent` (the `log` or `noop`
   driver recorded the notice), `notice_refused` with its reason, `notice_queued` (a
-  routine handed off and dispatch has recorded nothing yet) or `answered`.
+  routine handed off and dispatch has recorded nothing yet), `routine_running` (a run is
+  still open) or `answered` (no hand-off so far). Both repositories return the delivery's
+  stored outcome, and `domain/handOffDelivery.ts` maps it. Ray's line gets the same state
+  so far, worded as such, and never a final outcome.
 - **"Was that you?"** takes `{by: "operator" | "visitor"}`. `markFirstConversation`
   writes `first_conversation_by`, `first_conversation_answered_at` and
   `setup_completed_at` in one statement, once; the same answer again is recorded again
   without a second audit event, another answer reads `already_answered`, and an answer
-  about a conversation the brief does not hold is `card_stale`. With `setup_completed_at`
+  about a conversation the brief does not hold, or on an unsigned brief, is `card_stale`. With `setup_completed_at`
   set, `OnboardingInterview.modeFor` answers null and the thread runs in Ray's default
   mode. The audit event `onboarding.first_conversation_marked` (recorded only while the
   conversation exists) and the telemetry event of the same name carry ids and `by`.

@@ -39,11 +39,6 @@ export interface FirstConversationSource {
   facts(input: { workspaceId: string; agentId: string; conversationId: string }): Promise<FirstConversationFacts | null>;
 }
 
-/** Whether an agent is published and has a public door: the hosted link or the website embed switched on. */
-export interface AgentLiveSurface {
-  read(input: { workspaceId: string; agentId: string }): Promise<{ readonly published: boolean; readonly hasPublicDoor: boolean }>;
-}
-
 /** Who said whose conversation the first one was, kept content-free. */
 export interface FirstConversationAudit {
   record(input: {

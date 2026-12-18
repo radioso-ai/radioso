@@ -5,10 +5,9 @@ import {
   type RoutineRunOutcome,
   type VisitorSourceChannel,
 } from "../../modules/onboarding/contracts/firstConversation.js";
+import { HAND_OFF_DELIVERY_KINDS } from "../../modules/onboarding/contracts/setupOutcomes.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
 import { visitorConversationsOf } from "./visitorConversations.js";
-
-const HAND_OFF_DELIVERY_KINDS = ["handoff", "contact_request"];
 
 const channelOf = (value: string | null): VisitorSourceChannel | null => (value === "anonymous" || value === "website_embed" ? value : null);
 const routineOutcomeOf = (value: string | null): RoutineRunOutcome | null => routineRunOutcomes.find((outcome) => outcome === value) ?? null;

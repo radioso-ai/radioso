@@ -262,7 +262,7 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
     answers,
     websites,
     jobDescription: input.jobDescription,
-    launch,
+    live: input.liveSurface,
     proposals: input.jobDescriptionProposals,
     telemetry: input.telemetry ?? null,
   });

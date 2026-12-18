@@ -8,7 +8,7 @@ import { waitingItems, type OnboardingWaitingItem } from "./briefView.js";
 import { FILES_PER_SOURCE, PASTED_TEXT_MAX_CHARS, type BriefRecord, type BriefSourceKind, type BriefStore } from "./contracts/briefs.js";
 import type { JobDescriptionDraft, JobDescriptionNext, JobDescriptionPayload, JobDescriptionProposals, JobDescriptionWait, OnboardingBundle } from "./contracts/jobDescription.js";
 import type { DraftAnswerProbe, SourceProgress, WebsiteSources } from "./contracts/reading.js";
-import type { SetupOutcomeId, SetupOutcomeState, SetupOutcomesReader } from "./contracts/setupOutcomes.js";
+import type { AgentLiveSurface, SetupOutcomeId, SetupOutcomeState, SetupOutcomesReader } from "./contracts/setupOutcomes.js";
 import { answerableSlotKeys, answerTextMaxLength, VOICE_ADJUSTMENT_MAX_LENGTH, type AnswerableSlotKey, type SlotOrigin, type SlotStatus, type SlotValue } from "./contracts/slots.js";
 import type { FirstAnswerGate, SourceReadingState } from "./domain/firstAnswerGate.js";
 import {
@@ -25,7 +25,6 @@ import {
   type ShowableCard,
 } from "./domain/interviewCards.js";
 import type { LaunchCardType } from "./domain/launchCards.js";
-import type { LaunchCards } from "./launchCards.js";
 import { markJobDescriptionAwaited } from "./jobDescriptionOffer.js";
 import { questionDigest } from "./jobs.js";
 
@@ -138,7 +137,7 @@ interface OnboardingInterviewDependencies {
   readonly websites: Pick<WebsiteSources, "crawlingEnabled">;
   readonly jobDescription: Pick<OnboardingBundle, "draft">;
   /** Whether the brief's agent is published, which decides whether a signed brief asks to go live. */
-  readonly launch: Pick<LaunchCards, "published">;
+  readonly live: AgentLiveSurface;
   readonly proposals: JobDescriptionProposals;
   readonly telemetry?: Pick<TelemetryService, "emit"> | null;
 }
@@ -490,7 +489,7 @@ export class OnboardingInterview {
       firstAnswerJudged: facts.verdict !== null,
       identityOptionsReady: slotOf(facts.slots, "voice_options")?.value != null,
       // Whether a signed brief is published is read live; an unsigned one never asks.
-      published: signed && await this.deps.launch.published(facts.brief),
+      published: signed && (await this.deps.live.read({ workspaceId: facts.brief.workspaceId, agentId: facts.brief.agentId })).published,
       firstConversationPending: facts.brief.firstConversationId !== null && facts.brief.firstConversationBy === null,
     });
   }

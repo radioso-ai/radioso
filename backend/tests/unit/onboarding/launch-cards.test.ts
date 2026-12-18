@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { AgentLiveSurface } from "../../../src/modules/onboarding/contracts/firstConversation.js";
+import type { AgentLiveSurface } from "../../../src/modules/onboarding/contracts/setupOutcomes.js";
 import { planInterview } from "../../../src/modules/onboarding/domain/interviewCards.js";
 import { launchCardAnswerSchemas, launchCardRefSchemas } from "../../../src/modules/onboarding/domain/launchCards.js";
 import { LaunchCards } from "../../../src/modules/onboarding/launchCards.js";
@@ -226,6 +226,22 @@ describe("the first-conversation card", () => {
     expect(await give("operator")).toBe("already_answered");
     expect(w.audit.record).toHaveBeenCalledTimes(1);
     expect(w.briefs.briefs.get(briefId)?.firstConversationBy).toBe("visitor");
+  });
+
+  it("refuses the answer on a brief whose job description is not signed, and completes nothing", async () => {
+    const w = world();
+    const briefId = await w.open({ signed: false, firstConversation: true });
+    await expect(w.launch.answerFirstConversation({ workspaceId: WORKSPACE, operatorUserId: OPERATOR, cardRef: { briefId, conversationId: CONVERSATION }, answer: { by: "operator" } }))
+      .rejects.toMatchObject({ statusCode: 409, code: "card_stale" });
+    expect(w.briefs.briefs.get(briefId)?.setupCompletedAt).toBeNull();
+    expect(w.audit.record).not.toHaveBeenCalled();
+  });
+
+  it("reads a run still open as a routine that is running", async () => {
+    const w = world();
+    const briefId = await w.open({ firstConversation: true });
+    w.conversations.byId.set(CONVERSATION, facts({ routine: { routineId: "change-a-booking", outcome: null }, routineHandedOff: false, latestDelivery: null }));
+    expect(await w.launch.presentFirstConversation({ workspaceId: WORKSPACE, cardRef: { briefId, conversationId: CONVERSATION } })).toMatchObject({ result: { kind: "routine_running" } });
   });
 
   it("refuses an answer about a conversation the brief does not hold as its first", async () => {

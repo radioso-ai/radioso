@@ -48,8 +48,7 @@ const world = (drafts?: Pick<OnboardingBundle, "draft">, proposals: JobDescripti
   const service = new OnboardingService({ briefs, progress, websites, documents: { createText: vi.fn(async () => ({ documentId: SESSION })) }, jobs, outcomes: setupOutcomes, telemetry, messages });
   const answers = { readAnswer: vi.fn(async (): Promise<string | null> => "Yes: twelve spaces behind the barn, and a shuttle meets the 10:40 train.") };
   const live = { published: true, hasPublicDoor: true };
-  const launch = { published: async () => live.published };
-  const interview = new OnboardingInterview({ briefs, progress, outcomes: setupOutcomes, service, answers, websites, jobDescription: drafts ?? draftingJobDescription(briefs), launch, proposals, telemetry });
+  const interview = new OnboardingInterview({ briefs, progress, outcomes: setupOutcomes, service, answers, websites, jobDescription: drafts ?? draftingJobDescription(briefs), live: { read: async () => live }, proposals, telemetry });
   const start = async (operatorUserId = OPERATOR, agentId: string | null = null) => {
     const { brief } = await service.startBrief({ workspaceId: WORKSPACE, operatorUserId, agentId, operatorLanguage: "de" });
     snapshot.briefId ??= brief.id;

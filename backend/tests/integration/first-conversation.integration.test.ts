@@ -226,6 +226,7 @@ describeIntegration("the first conversation (Postgres)", () => {
       await database.query("INSERT INTO copilot_conversations (id, workspace_id, operator_user_id) VALUES ($1,$2,$3)", [thread, workspaceId, operator]);
       const { brief } = await briefs.findOrCreate({ workspaceId, agentId: flowAgentId, operatorUserId: operator, operatorLanguage: "en" });
       await briefs.bindConversation({ briefId: brief.id, conversationId: thread });
+      await database.query("UPDATE onboarding_briefs SET signed_at = now() WHERE id = $1", [brief.id]);
       await database.query("UPDATE workspaces SET default_agent_id = $1 WHERE id = $2", [flowAgentId, workspaceId]);
       // The setup agent is the oldest open brief's agent, so the other tests' briefs are closed first.
       await database.query("UPDATE onboarding_briefs SET setup_completed_at = now() WHERE workspace_id = $1 AND id <> $2", [workspaceId, brief.id]);
@@ -277,6 +278,62 @@ describeIntegration("the first conversation (Postgres)", () => {
       expect(stored?.setupCompletedAt).toBeInstanceOf(Date);
       expect(await launch.answerFirstConversation({ workspaceId, operatorUserId: operator, cardRef, answer: { by: "operator" } })).toBe("recorded");
       expect(audit.record).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("a routine still running when the conversation is found, and a brief not yet signed", () => {
+    const operator2 = randomUUID();
+    const buildWorld = async (signed: boolean) => {
+      const agent = randomUUID();
+      await database.query("INSERT INTO agents (id, workspace_id, name) VALUES ($1,$2,'Mira')", [agent, workspaceId]);
+      await database.query("INSERT INTO users (id, email, password_hash) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING", [operator2, `first-conversation-operator-${operator2}@example.com`, "hash"]);
+      const thread = randomUUID();
+      await database.query("INSERT INTO copilot_conversations (id, workspace_id, operator_user_id) VALUES ($1,$2,$3)", [thread, workspaceId, operator2]);
+      const { brief } = await briefs.findOrCreate({ workspaceId, agentId: agent, operatorUserId: operator2, operatorLanguage: "en" });
+      await briefs.bindConversation({ briefId: brief.id, conversationId: thread });
+      if (signed) await database.query("UPDATE onboarding_briefs SET signed_at = now() WHERE id = $1", [brief.id]);
+      const jobs = new RecordingJobQueue();
+      const service = new OnboardingService({
+        briefs, progress: new FakeSourceProgress(), websites: { crawlingEnabled: false, register: async () => { throw new Error("no site here"); } },
+        documents: { createText: async () => ({ documentId: randomUUID() }) }, jobs,
+        outcomes: { read: async () => ({ agentId: agent, briefId: brief.id, onboardingState: "open" as const, hasProductionConversation: false, outcomes: [] }) }, conversations,
+      });
+      const posted: Array<Parameters<OnboardingMessages["post"]>[0]> = [];
+      const messages = { openThread: vi.fn(), post: vi.fn(async (input: Parameters<OnboardingMessages["post"]>[0]) => { posted.push(input); }), offerJobDescription: vi.fn() };
+      const audit = { record: vi.fn(async () => undefined) };
+      const launch = new LaunchCards({ briefs, live: { read: async () => ({ published: true, hasPublicDoor: true }) }, conversations, audit });
+      return { agent, brief, jobs, service, messages, posted, audit, launch };
+    };
+
+    it("tells Ray the routine is still running, then the card reads the hand-off that comes two turns later", async () => {
+      const w = await buildWorld(true);
+      const conversationId = await insertConversation({ agent: w.agent, channel: "anonymous", messages: replied });
+      await insertRun(conversationId, "take-a-message", null, new Date().toISOString());
+      await w.service.sync({ workspaceId, briefId: w.brief.id });
+      const handler = createFirstConversationJobHandler({ briefs, conversations, messages: w.messages });
+      await handler.run({ workspaceId, briefId: w.brief.id, conversationId }, { jobId: "job", attempt: 1, signal: new AbortController().signal });
+      expect(w.posted[0]?.event.facts).toEqual({ channel: "anonymous", handOff: "routine_running", routineRan: true });
+      const cardRef = w.posted[0].card.cardRef;
+      expect(await w.launch.presentFirstConversation({ workspaceId, cardRef })).toMatchObject({ result: { kind: "routine_running" }, routine: { routineId: "take-a-message", outcome: null } });
+
+      await database.query("UPDATE routine_runs SET outcome = 'handoff', ended_at = now() WHERE conversation_id = $1", [conversationId]);
+      await insertDelivery(conversationId, "not_dispatched", new Date().toISOString(), "handoff", w.agent);
+      expect(await w.launch.presentFirstConversation({ workspaceId, cardRef })).toMatchObject({ result: { kind: "mail_not_sent" }, routine: { outcome: "handoff" } });
+    });
+
+    it("announces nothing and completes nothing for an agent published mid-interview that a visitor chatted with", async () => {
+      const w = await buildWorld(false);
+      const conversationId = await insertConversation({ agent: w.agent, channel: "anonymous", messages: replied });
+      await w.service.sync({ workspaceId, briefId: w.brief.id });
+      expect(w.jobs.ofKind("onboarding.first_conversation")).toEqual([]);
+      expect(await briefs.find({ workspaceId, briefId: w.brief.id })).toMatchObject({ firstConversationId: null, setupCompletedAt: null });
+      await expect(w.launch.answerFirstConversation({ workspaceId, operatorUserId: operator2, cardRef: { briefId: w.brief.id, conversationId }, answer: { by: "operator" } }))
+        .rejects.toMatchObject({ code: "card_stale" });
+      expect((await briefs.find({ workspaceId, briefId: w.brief.id }))?.setupCompletedAt).toBeNull();
+
+      await database.query("UPDATE onboarding_briefs SET signed_at = now() WHERE id = $1", [w.brief.id]);
+      await w.service.sync({ workspaceId, briefId: w.brief.id });
+      expect(w.jobs.ofKind("onboarding.first_conversation")).toHaveLength(1);
     });
   });
 });

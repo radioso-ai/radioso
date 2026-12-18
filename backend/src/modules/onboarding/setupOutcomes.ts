@@ -10,6 +10,7 @@ import {
   type SetupOutcomesReader,
   type SetupOutcomesSnapshot,
 } from "./contracts/setupOutcomes.js";
+import { handOffDeliveryOutcomeOf } from "./domain/handOffDelivery.js";
 
 const jobDescriptionSigned = (facts: SetupOutcomeFacts): SetupOutcome => {
   const { brief } = facts;
@@ -42,11 +43,11 @@ const materialRead = ({ material }: SetupOutcomeFacts): SetupOutcome => {
  */
 const handOffTested = (facts: SetupOutcomeFacts, hasDestination: boolean): SetupOutcome => {
   if (!hasDestination) return { id: "hand_off_tested", state: "todo", detail: { kind: "no_hand_off" } };
-  switch (facts.latestHandOffDelivery) {
+  if (facts.latestHandOffDelivery === null) return { id: "hand_off_tested", state: "in_progress", detail: { kind: "destination_only" } };
+  switch (handOffDeliveryOutcomeOf(facts.latestHandOffDelivery)) {
     case "sent": return { id: "hand_off_tested", state: "in_progress", detail: { kind: "notice_sent" } };
     case "not_dispatched": return { id: "hand_off_tested", state: "in_progress", detail: { kind: "mail_not_sent" } };
     case "refused": return { id: "hand_off_tested", state: "in_progress", detail: { kind: "notice_refused" } };
-    case null: return { id: "hand_off_tested", state: "in_progress", detail: { kind: "destination_only" } };
   }
 };
 

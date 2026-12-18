@@ -1,5 +1,6 @@
 import type { ConfiguredContactDeliveryResolver } from "../../modules/chat/composition.js";
 import { SetupOutcomesService, type AgentLiveSurface, type HandOffDestinationPort, type SetupOutcomesReader } from "../../modules/onboarding/public.js";
+import { AgentLiveSurfaceRepository } from "../../db/repositories/agentLiveSurfaceRepository.js";
 import { SetupOutcomeFactsRepository } from "../../db/repositories/setupOutcomeFactsRepository.js";
 import type { AgentRepositoryPort } from "../../db/repositories/agentRepository.js";
 import type { Database } from "../../shared/infra/database.js";
@@ -31,7 +32,4 @@ export const buildSetupOutcomesReader = (input: {
 export const buildAgentLiveSurface = (input: {
   readonly database: Database;
   readonly agentRepository: Pick<AgentRepositoryPort, "findByIdAndWorkspaceId">;
-}): AgentLiveSurface => {
-  const facts = new SetupOutcomeFactsRepository(input.database.kysely, input.agentRepository);
-  return { read: ({ workspaceId, agentId }) => facts.liveSurface(workspaceId, agentId) };
-};
+}): AgentLiveSurface => new AgentLiveSurfaceRepository(input.database.kysely, input.agentRepository);

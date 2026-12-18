@@ -20,6 +20,7 @@ import type {
   WebsiteProgress,
 } from "../../src/modules/onboarding/contracts/reading.js";
 import { OnboardingService, type OnboardingServiceDependencies } from "../../src/modules/onboarding/briefService.js";
+import type { AgentLiveSurface } from "../../src/modules/onboarding/contracts/setupOutcomes.js";
 import { LaunchCards } from "../../src/modules/onboarding/launchCards.js";
 import { FakeFirstConversations } from "./inMemoryFirstConversation.js";
 import { JobDescriptionService } from "../../src/modules/onboarding/jobDescription.js";
@@ -322,10 +323,12 @@ export const draftingJobDescription = (briefs: Pick<BriefStore, "find" | "listSl
  * The launch cards for a test that does not exercise going live: the agent reads as published
  * with its link on, so a signed brief asks for no go-live card, and no conversation is ever found.
  */
+export const publishedSurface: AgentLiveSurface = { read: async () => ({ published: true, hasPublicDoor: true }) };
+
 export const publishedLaunchCards = (briefs: ConstructorParameters<typeof LaunchCards>[0]["briefs"]): LaunchCards =>
   new LaunchCards({
     briefs,
-    live: { read: async () => ({ published: true, hasPublicDoor: true }) },
+    live: publishedSurface,
     conversations: new FakeFirstConversations(),
     audit: { record: async () => undefined },
   });

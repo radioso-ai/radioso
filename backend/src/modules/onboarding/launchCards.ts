@@ -1,9 +1,10 @@
 import { AppError, notFound } from "../../shared/domain/errors.js";
 import type { TelemetryService } from "../../shared/observability/telemetry/telemetryService.js";
 import type { BriefRecord, BriefStore } from "./contracts/briefs.js";
-import type { AgentLiveSurface, FirstConversationAudit, FirstConversationSource } from "./contracts/firstConversation.js";
+import type { FirstConversationAudit, FirstConversationSource } from "./contracts/firstConversation.js";
+import type { AgentLiveSurface } from "./contracts/setupOutcomes.js";
 import { assistantNameOf, guestsGetOf, launchCardRefSchemas, type LaunchCardAnswer } from "./domain/launchCards.js";
-import { handOffResultOf } from "./domain/handOffDelivery.js";
+import { handOffResultOfConversation } from "./domain/handOffDelivery.js";
 
 interface LaunchCardsDependencies {
   readonly briefs: Pick<BriefStore, "find" | "listSlots" | "markFirstConversation">;
@@ -26,11 +27,6 @@ const goLiveLinkOff = (): AppError => new AppError(409, "go_live_link_off", "The
  */
 export class LaunchCards {
   constructor(private readonly deps: LaunchCardsDependencies) {}
-
-  /** Whether the brief's agent is published: the plan asks for going live until it is. */
-  async published(brief: Pick<BriefRecord, "workspaceId" | "agentId">): Promise<boolean> {
-    return (await this.deps.live.read({ workspaceId: brief.workspaceId, agentId: brief.agentId })).published;
-  }
 
   async presentGoLive(input: { workspaceId: string; cardRef: unknown }): Promise<Readonly<Record<string, unknown>> | null> {
     const ref = launchCardRefSchemas.go_live.safeParse(input.cardRef);
@@ -74,7 +70,7 @@ export class LaunchCards {
       channel: facts.channel,
       routine: facts.routine,
       // Read from the delivery row on every presentation, so a queued notice shows as sent once dispatch records it.
-      result: handOffResultOf({ delivery: facts.latestDelivery, routineHandedOff: facts.routineHandedOff }),
+      result: handOffResultOfConversation(facts),
       answeredBy: brief.firstConversationId === facts.conversationId ? brief.firstConversationBy : null,
     };
   }
@@ -90,6 +86,7 @@ export class LaunchCards {
     const brief = await this.requireBrief(parsed, input.workspaceId);
     if (!parsed.success) throw notFound("Onboarding brief not found");
     const { conversationId } = parsed.data;
+    if (brief.signedAt === null) throw cardStale("This brief's job description is not signed, so setup cannot complete.");
     const marked = await this.deps.briefs.markFirstConversation({ briefId: brief.id, conversationId, by: input.answer.by });
     if (marked === "stale") throw cardStale("This is not the conversation the brief holds as its first.");
     if (marked === "different") return "already_answered";

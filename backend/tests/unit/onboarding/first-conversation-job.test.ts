@@ -71,6 +71,13 @@ describe("onboarding.first_conversation", () => {
     expect(w.messages.post.mock.calls[0]?.[0].event.facts).toEqual({ channel: "anonymous", handOff: "answered", routineRan: false });
   });
 
+  it("says so far that a routine is still running when its run is open, never that nobody was handed off", async () => {
+    const w = await world();
+    w.conversations.byId.set(CONVERSATION, facts({ routine: { routineId: "change-a-booking", outcome: null }, routineHandedOff: false, latestDelivery: null }));
+    await w.run();
+    expect(w.messages.post.mock.calls[0]?.[0].event.facts).toEqual({ channel: "anonymous", handOff: "routine_running", routineRan: true });
+  });
+
   it("posts nothing for a brief that is gone, a conversation the brief no longer holds, or one that is erased", async () => {
     const w = await world();
     await expect(w.run("9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d")).resolves.toEqual({ skipped: "stale_conversation" });

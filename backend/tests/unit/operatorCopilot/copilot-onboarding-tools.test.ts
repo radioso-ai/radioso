@@ -252,7 +252,7 @@ const composed = (runtimeReply = "Your assistant is reading your site.") => {
   const conversations = new FakeFirstConversations();
   const launchAudit = { record: vi.fn(async () => undefined) };
   const launch = new LaunchCards({ briefs, live: { read: async () => live }, conversations, audit: launchAudit });
-  const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers, websites, jobDescription, launch, proposals: onboardingBundleProposals(repository) });
+  const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers, websites, jobDescription, live: { read: async () => live }, proposals: onboardingBundleProposals(repository) });
   const copilot = buildOnboardingCopilot({ interview, launch, threads: repository, queue: jobs, messages: threadMessages });
   const proactive = createCopilotProactiveMessageHandler({
     threads: repository,

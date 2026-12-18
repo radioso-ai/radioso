@@ -1,3 +1,4 @@
+import type { FirstConversationFacts } from "../contracts/firstConversation.js";
 import type { HandOffDeliveryOutcome } from "../contracts/setupOutcomes.js";
 
 /**
@@ -34,13 +35,26 @@ export type HandOffResult =
   | { readonly kind: "notice_refused"; readonly reason: NoticeRefusalReason }
   /** A routine handed off and dispatch has not recorded its notice yet. */
   | { readonly kind: "notice_queued" }
+  /** A routine run is still open, so what comes of the hand-off is not known yet. */
+  | { readonly kind: "routine_running" }
+  /** No hand-off so far: the routine, if one ran, ended without one. */
   | { readonly kind: "answered" };
 
-/** The conversation's latest delivery row, if any, and whether one of its routine runs ended in a hand-off. */
-export const handOffResultOf = (input: { readonly delivery: string | null; readonly routineHandedOff: boolean }): HandOffResult => {
-  if (input.delivery === null) return input.routineHandedOff ? { kind: "notice_queued" } : { kind: "answered" };
+/**
+ * The state so far, never a final outcome: the conversation's latest delivery row, if any,
+ * whether one of its routine runs ended in a hand-off, and whether a run is still open.
+ */
+export const handOffResultOf = (input: { readonly delivery: string | null; readonly routineHandedOff: boolean; readonly routineRunning: boolean }): HandOffResult => {
+  if (input.delivery === null) {
+    if (input.routineHandedOff) return { kind: "notice_queued" };
+    return input.routineRunning ? { kind: "routine_running" } : { kind: "answered" };
+  }
   const delivery = handOffDeliveryOf(input.delivery);
   if (delivery.outcome === "sent") return { kind: "handoff_sent" };
   if (delivery.outcome === "not_dispatched") return { kind: "mail_not_sent" };
   return { kind: "notice_refused", reason: delivery.reason };
 };
+
+/** The result for a conversation as the repository read it; a run with no outcome is still open. */
+export const handOffResultOfConversation = (facts: Pick<FirstConversationFacts, "latestDelivery" | "routineHandedOff" | "routine">): HandOffResult =>
+  handOffResultOf({ delivery: facts.latestDelivery, routineHandedOff: facts.routineHandedOff, routineRunning: facts.routine !== null && facts.routine.outcome === null });

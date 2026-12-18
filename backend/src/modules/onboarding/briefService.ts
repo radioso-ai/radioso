@@ -206,7 +206,8 @@ export class OnboardingService {
    */
   private async announceFirstConversation(brief: BriefRecord): Promise<boolean> {
     const { conversations } = this.deps;
-    if (!conversations || brief.firstConversationBy !== null) return false;
+    // Setup completes with the answer, so an unsigned brief finds nothing: the next sync after signing picks up what happened since the brief began.
+    if (!conversations || brief.signedAt === null || brief.firstConversationBy !== null) return false;
     let conversationId = brief.firstConversationId;
     if (conversationId === null) {
       const found = await conversations.findFirst({ workspaceId: brief.workspaceId, agentId: brief.agentId, since: brief.createdAt });

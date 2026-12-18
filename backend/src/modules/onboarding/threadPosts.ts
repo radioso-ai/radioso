@@ -1,6 +1,6 @@
 import type { BriefRecord, OnboardingMessages } from "./contracts/briefs.js";
 import type { FirstConversationSource } from "./contracts/firstConversation.js";
-import { handOffResultOf } from "./domain/handOffDelivery.js";
+import { handOffResultOfConversation } from "./domain/handOffDelivery.js";
 import type { SlotValue } from "./contracts/slots.js";
 import { questionDigest } from "./jobs.js";
 
@@ -53,7 +53,7 @@ export const announceFirstConversation = async (
   if (copilotConversationId === null) return "no_thread";
   const facts = await deps.conversations.facts({ workspaceId: brief.workspaceId, agentId: brief.agentId, conversationId });
   if (!facts) return "conversation_gone";
-  const result = handOffResultOf({ delivery: facts.latestDelivery, routineHandedOff: facts.routineHandedOff });
+  const result = handOffResultOfConversation(facts);
   await deps.messages.post({
     ...postTarget({ ...brief, copilotConversationId }),
     eventId: `onboarding.first_conversation:${conversationId}`,

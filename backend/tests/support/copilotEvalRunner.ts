@@ -53,7 +53,7 @@ import type {
 } from "../../src/modules/operatorCopilot/contracts.js";
 import { createCopilotToolDescriptors } from "../../src/modules/operatorCopilot/tools/index.js";
 import { InMemoryCopilotRepository } from "./inMemoryCopilotRepository.js";
-import { draftingJobDescription, FakeSourceProgress, InMemoryBriefStore, RecordingJobQueue, publishedLaunchCards } from "./inMemoryOnboarding.js";
+import { draftingJobDescription, FakeSourceProgress, InMemoryBriefStore, RecordingJobQueue, publishedLaunchCards, publishedSurface } from "./inMemoryOnboarding.js";
 import type { CopilotVersionedProposals, CopilotRepositoryPort } from "../../src/modules/operatorCopilot/public.js";
 import type {
   CopilotEvalBriefState,
@@ -156,7 +156,7 @@ const openEvalBrief = async (
   const thread = createOnboardingThreadMessages(scope.conversations, { proposals: { proposalRepository: scope.conversations, auditService: { record: async () => {} } }, accountOf: async () => null });
   const service = new OnboardingService({ briefs, progress, websites, documents: { createText: async () => ({ documentId: randomUUID() }) }, jobs, outcomes, messages: thread.messages });
   const launch = publishedLaunchCards(briefs);
-  const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers: { readAnswer: async () => null }, websites, jobDescription, launch, proposals: onboardingBundleProposals(scope.conversations) });
+  const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers: { readAnswer: async () => null }, websites, jobDescription, live: publishedSurface, proposals: onboardingBundleProposals(scope.conversations) });
   const mode = buildOnboardingCopilot({ interview, launch, threads: new InMemoryCopilotRepository(), queue: jobs, messages: thread });
 
   const german = state === "awaiting_procedure" || state === "choosing_voice";

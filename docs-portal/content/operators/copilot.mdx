@@ -216,9 +216,10 @@ When a visitor uses the link or the embed and the agent answers, Ray posts a lin
 | Notice recorded, not sent | The mail driver is `log` or `noop`, so the server has no mail set up; the card links to [mail setup](/operators/mail-setup). |
 | The notice was refused, with the reason | The delivery was skipped (`skipped_cap`, `skipped_unconfirmed`, `skipped_revoked`, `skipped_suppressed`) or failed. |
 | Notice queued | A routine handed off and dispatch has not recorded the notice yet; the card updates when you open it again. |
-| Answered | The agent answered and nobody was handed off. |
+| Routine still running | A routine is open and has handed off nothing so far; the card updates when you open it again. |
+| Answered | The agent answered and nobody has been handed off so far. |
 
-Ray never reads the conversation, so it cannot tell you what the visitor asked. Only a conversation that began after you started the setup counts. Answer the card with "That was me" or "No, a guest". The answer is recorded once with your account in the audit log, completes the setup, and ends the onboarding thread's mode: the next turn in that conversation is Ray's ordinary one, and the workspace's setup state reads `done`.
+Ray never reads the conversation, so it cannot tell you what the visitor asked. Only a conversation that began after you started the setup counts, and the card appears once the job description is signed. Answer the card with "That was me" or "No, a guest". The answer is recorded once with your account in the audit log, completes the setup, and ends the onboarding thread's mode: the next turn in that conversation is Ray's ordinary one, and the workspace's setup state reads `done`.
 
 In the onboarding thread Ray reaches the brief and a few reads: Radioso's
 documentation, your documents and how their processing stands, where hand-off

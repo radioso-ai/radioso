@@ -470,7 +470,7 @@ const trackActivity = (trace: AgentTraceEvent, labels: ReadonlyMap<string, strin
 const answeredCardTurn = (cardType: string, next: CopilotCardAfterAnswer | null, setupComplete: boolean): CopilotAnsweredCardTurn => ({
   cardType,
   setupComplete,
-  next: next ? { cardType: next.placement === "shown" ? next.view.cardType : next.cardType, placement: next.placement } : null,
+  next: next ? { cardType: next.placement === "shown" ? next.view.cardType : next.cardType, ...(next.slot ? { slot: next.slot } : {}), placement: next.placement } : null,
 });
 
 const titleFor = (message: string): string => message.slice(0, TITLE_MAX_LENGTH);

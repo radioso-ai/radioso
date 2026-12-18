@@ -63,7 +63,10 @@ interface OnboardingRayContext {
   readonly slots: ReadonlyArray<{ readonly key: string; readonly status: SlotStatus; readonly origin: SlotOrigin; readonly value: string }>;
   readonly firstAnswer: FirstAnswerGate;
   readonly openCard: InterviewCard | null;
+  /** The cards Ray may show that ask something now; the sources card is listed only while the brief holds no material. */
   readonly allowedCards: readonly ShowableCard[];
+  /** Material can still be added until signing: Ray offers the sources card when asked, and it is never an open question. */
+  readonly moreMaterial: boolean;
   readonly waiting: readonly OnboardingWaitingItem[];
   /** The name the operator gave the assistant; null until they choose one. */
   readonly assistantName: string | null;
@@ -80,6 +83,10 @@ interface RecordedAnswer {
   readonly openCard: InterviewCard | null;
   readonly jobDescription: { readonly next: JobDescriptionNext };
 }
+
+/** The cards that ask something now: the sources card is not one once the brief holds material. */
+const cardsThatAsk = (cards: readonly ShowableCard[], sourceCount: number): readonly ShowableCard[] =>
+  cards.filter((choice) => !(choice.card === "sources" && sourceCount > 0));
 
 /** The longest summary of one slot's value Ray reads. */
 const SLOT_SUMMARY_CHARS = 300;
@@ -185,7 +192,8 @@ export class OnboardingInterview {
       slots: facts.slots.filter((slot) => !SLOTS_OUTSIDE_SUMMARY.has(slot.key)).map((slot) => ({ key: slot.key, status: slot.status, origin: slot.origin, value: summarize(slot.value) })),
       firstAnswer: facts.gate,
       openCard: plan.openCard,
-      allowedCards: plan.allowedCards,
+      allowedCards: cardsThatAsk(plan.allowedCards, facts.sources.length),
+      moreMaterial: !brief.signedAt && facts.sources.length > 0 && plan.allowedCards.some((choice) => choice.card === "sources"),
       waiting: waitingItems(facts),
       assistantName: name?.record.status === "settled" ? name.value?.text ?? null : null,
       jobDescription: { state: draft.state, waitingFor: draft.state === "not_ready" ? draft.waitingFor : [], next: await this.jobDescriptionNext(brief, plan.openCard, draft) },
@@ -233,7 +241,7 @@ export class OnboardingInterview {
       slot: answer.slot,
       status: recorded.status,
       origin: recorded.origin,
-      nextCards: plan.allowedCards,
+      nextCards: cardsThatAsk(plan.allowedCards, facts.sources.length),
       openCard: plan.openCard,
       jobDescription: { next: await this.jobDescriptionNext(brief, plan.openCard, draft) },
     };

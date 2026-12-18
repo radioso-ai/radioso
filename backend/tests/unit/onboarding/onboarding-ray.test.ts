@@ -394,7 +394,9 @@ describe("the brief Ray reads", () => {
       sources: { given: 1, read: 0, items: [{ kind: "website", state: "waiting_to_start", title: null, pagesReady: null, pagesKnown: null }] },
       firstAnswer: { state: "waiting" },
       openCard: { card: "question", slot: "first_question" },
-      allowedCards: [{ card: "question", slot: "first_question" }, { card: "sources" }],
+      // The sources card is not a question: once material is given it is offered on request, never listed as a card to show.
+      allowedCards: [{ card: "question", slot: "first_question" }],
+      moreMaterial: true,
       waiting: [{ kind: "source", sourceId: expect.any(String) }],
       assistantName: null,
       jobDescription: { state: "not_ready", waitingFor: ["procedure", "identity_options"], next: "wait" },
@@ -585,6 +587,33 @@ describe("the job description Ray proposes", () => {
 
     await expect(w.interview.jobDescription(w.scope())).rejects.toMatchObject({ statusCode: 409, code: "job_description_signed" });
     await expect(w.interview.jobDescription(w.scope(THREAD, TEAMMATE))).rejects.toMatchObject({ code: "not_onboarding_thread" });
+  });
+});
+
+describe("what the context says is open", () => {
+  it("lists the sources card as a card to show only while the brief holds no material", async () => {
+    const w = world();
+    const brief = await w.start();
+    const before = await w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id });
+    expect(before).toMatchObject({ openCard: { card: "sources" }, moreMaterial: false });
+    expect(before.allowedCards).toContainEqual({ card: "sources" });
+
+    await w.service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "text", text: "Check-in is at 15:00." } });
+    const after = await w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id });
+    expect(after.allowedCards).not.toContainEqual({ card: "sources" });
+    expect(after.moreMaterial).toBe(true);
+  });
+
+  it("after the procedure is answered nothing in the context asks for a card, and the sources card is not one", async () => {
+    const w = world();
+    const brief = await w.start();
+    await w.service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "text", text: "Check-in is at 15:00." } });
+    await w.slot(brief.id, "first_question", { text: "When is check-in?", language: null }, "operator", "settled");
+    await w.slot(brief.id, "procedure", { text: "Collect the dates and hand them to the desk.", language: null }, "operator", "settled");
+    const context = await w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id });
+    expect(context.openCard).toBeNull();
+    expect(context.allowedCards).toEqual([]);
+    expect(context.moreMaterial).toBe(true);
   });
 });
 

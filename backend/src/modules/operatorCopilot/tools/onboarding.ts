@@ -86,7 +86,7 @@ const recordAnswerOutput = z.union([
 ]);
 
 const showCardInput = z.object({
-  card: z.enum(showableCardTypes).describe("The card to show; it must be one allowedCards lists."),
+  card: z.enum(showableCardTypes).describe("The card to show; it must be one allowedCards lists, or the sources card when the context says moreMaterial and the operator asks to add material."),
 }).strict();
 const showCardOutput = z.union([z.object({ cardId: z.string(), cardType: z.string(), slot: z.string().optional(), alreadyOpen: z.boolean() }).strict(), copilotToolRefusalSchema]);
 

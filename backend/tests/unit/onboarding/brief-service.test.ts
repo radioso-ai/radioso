@@ -238,7 +238,8 @@ describe("sync", () => {
     outcomes.read.mockResolvedValue({ agentId: AGENT, briefId: brief.id, onboardingState: "open", hasProductionConversation: false, outcomes: [read] });
     const view = await service.sync({ workspaceId: WORKSPACE, briefId: brief.id });
 
-    const changes = telemetry.emit.mock.calls.flatMap(([event]) => (event as { eventType: string }).eventType === "onboarding.outcome_changed" ? [(event as { metadata: unknown }).metadata] : []);
+    const events = telemetry.emit.mock.calls as unknown as [{ eventType: string; metadata: unknown }][];
+    const changes = events.flatMap(([event]) => event.eventType === "onboarding.outcome_changed" ? [event.metadata] : []);
     expect(changes).toEqual([
       expect.objectContaining({ outcomeId: "material_read", from: null, to: "in_progress" }),
       expect.objectContaining({ outcomeId: "material_read", from: "in_progress", to: "done" }),

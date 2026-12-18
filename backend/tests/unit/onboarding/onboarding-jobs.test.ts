@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { BriefRecord } from "../../../src/modules/onboarding/contracts/briefs.js";
-import type { DraftAnswer } from "../../../src/modules/onboarding/contracts/reading.js";
+import type { DraftAnswer, OnboardingModelCalls, WebsiteSources } from "../../../src/modules/onboarding/contracts/reading.js";
 import { createFirstAnswerJobHandler } from "../../../src/modules/onboarding/firstAnswerJob.js";
 import { createFirstReadJobHandler } from "../../../src/modules/onboarding/firstReadJob.js";
 import { questionDigest } from "../../../src/modules/onboarding/jobs.js";
@@ -45,7 +45,7 @@ describe("onboarding.first_read", () => {
     voice: { found: true, samples: [{ label: "Warm and plain", excerpt: "We keep the kettle on for you.", excerptId }] },
   });
 
-  const handlerFor = (w: Awaited<ReturnType<typeof world>>, overrides: { complete?: ReturnType<typeof vi.fn> } = {}) => {
+  const handlerFor = (w: Awaited<ReturnType<typeof world>>, overrides: { complete?: OnboardingModelCalls["complete"] } = {}) => {
     const keyPages = { read: vi.fn(async () => [{ url: "https://stillwater.example/", title: "Stillwater", text: "Welcome to Stillwater Retreat. We keep the kettle on for you." }]) };
     const excerpts = { firstExcerpts: vi.fn(async () => [{ chunkId: "c1", page: 3, text: "Groups of ten or more, please call us." }]), chunkPages: vi.fn() };
     const languages = { detect: vi.fn(async () => "en") };
@@ -63,7 +63,7 @@ describe("onboarding.first_read", () => {
     await expect(handler.run({ workspaceId: WORKSPACE, briefId: w.brief.id }, context())).resolves.toBeUndefined();
 
     expect(keyPages.read).toHaveBeenCalledWith({ url: "https://stillwater.example", signal: expect.any(AbortSignal) });
-    const prompt = (models.complete.mock.calls[0]?.[0] as { prompt: string }).prompt;
+    const prompt = (vi.mocked(models.complete).mock.calls as unknown as [{ prompt: string }][])[0]?.[0].prompt;
     expect(prompt).toContain("We keep the kettle on for you.");
     expect(prompt).not.toContain("{{");
     const slots = await w.briefs.listSlots(w.brief.id);
@@ -132,7 +132,7 @@ describe("onboarding.rank_pages", () => {
     { url: "https://stillwater.example/anreise/shuttle", depth: 2 },
   ];
 
-  const handlerFor = (w: Awaited<ReturnType<typeof world>>, complete: ReturnType<typeof vi.fn>, found = candidates) => {
+  const handlerFor = (w: Awaited<ReturnType<typeof world>>, complete: OnboardingModelCalls["complete"], found = candidates) => {
     const discovery = { discover: vi.fn(async () => found) };
     const languages = { detect: vi.fn(async () => "en") };
     const handler = createRankPagesJobHandler({ ...w.observability, briefs: w.briefs, progress: w.progress, discovery, languages, models: { complete }, jobs: w.jobs });
@@ -149,7 +149,7 @@ describe("onboarding.rank_pages", () => {
 
     await handler.run({ workspaceId: WORKSPACE, briefId: w.brief.id, sourceId: site.id }, context());
 
-    const prompt = (complete.mock.calls[0]?.[0] as { prompt: string }).prompt;
+    const prompt = (complete.mock.calls as unknown as [{ prompt: string }][])[0]?.[0].prompt;
     expect(prompt).toContain(QUESTION);
     expect(prompt).toContain("/anreise/parken");
     expect(w.briefs.slotValue(w.brief.id, "ranked_pages")).toEqual({
@@ -191,7 +191,7 @@ describe("onboarding.rank_pages", () => {
 });
 
 describe("onboarding.start_crawl", () => {
-  const handlerFor = (w: Awaited<ReturnType<typeof world>>, options: { room?: number | null; startCrawl?: ReturnType<typeof vi.fn> } = {}) => {
+  const handlerFor = (w: Awaited<ReturnType<typeof world>>, options: { room?: number | null; startCrawl?: WebsiteSources["startCrawl"] } = {}) => {
     const websites = {
       room: vi.fn(async () => (options.room === undefined ? null : options.room)),
       pageLimit: 500,

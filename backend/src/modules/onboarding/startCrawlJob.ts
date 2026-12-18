@@ -19,7 +19,7 @@ const MAX_SEEDS = 50;
 export interface StartCrawlJobDependencies extends OnboardingObservability {
   readonly briefs: BriefStore;
   readonly progress: SourceProgress;
-  readonly websites: WebsiteSources;
+  readonly websites: Pick<WebsiteSources, "room" | "pageLimit" | "startCrawl">;
   readonly discovery: SiteUrlDiscovery;
 }
 

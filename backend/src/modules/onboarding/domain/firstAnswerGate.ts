@@ -37,10 +37,13 @@ export type GateWait =
   | { readonly kind: "crawl"; readonly sourceId: string; readonly pagesReady: number; readonly pagesNeeded: number }
   | { readonly kind: "document"; readonly sourceId: string; readonly documentId: string };
 
+export const firstAnswerClosedReasons = ["question_skipped", "no_material", "notes_only", "nothing_readable"] as const;
+export type FirstAnswerClosedReason = (typeof firstAnswerClosedReasons)[number];
+
 export type FirstAnswerGate =
   | { readonly state: "open" }
   | { readonly state: "waiting"; readonly waitingFor: readonly GateWait[] }
-  | { readonly state: "closed"; readonly reason: "question_skipped" | "no_material" | "notes_only" | "nothing_readable" }
+  | { readonly state: "closed"; readonly reason: FirstAnswerClosedReason }
   | { readonly state: "answered" };
 
 type WebsiteFacts = Extract<SourceFacts, { kind: "website" }>;
@@ -106,15 +109,8 @@ export const decideFirstAnswer = (input: {
 };
 
 /** How far a source has been read, as the plan shows it. */
-export type SourceReadingState =
-  | "waiting_to_start"
-  | "reading"
-  | "read"
-  | "nothing_read"
-  | "limited_by_plan"
-  | "failed"
-  | "waiting_for_notes"
-  | "noted";
+export const sourceReadingStates = ["waiting_to_start", "reading", "read", "nothing_read", "limited_by_plan", "failed", "waiting_for_notes", "noted"] as const;
+export type SourceReadingState = (typeof sourceReadingStates)[number];
 
 export const sourceStateOf = (source: SourceFacts, notesSettled: boolean): SourceReadingState => {
   switch (source.kind) {

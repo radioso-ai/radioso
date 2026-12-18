@@ -184,6 +184,8 @@ import type { ChunkCandidateHydratorPort } from "../../src/modules/retrieval/inf
 import { WorkspaceService } from "../../src/modules/workspace/services/workspaceService.js";
 import { WorkspaceSummaryService } from "../../src/modules/workspace/services/workspaceSummaryService.js";
 import { fixedSetupOutcomes } from "./setupSignals.js";
+import { inMemoryOnboardingService } from "./inMemoryOnboarding.js";
+import type { OnboardingService } from "../../src/modules/onboarding/public.js";
 import { InMemoryWorkspaceSetupStateRepository } from "./inMemoryWorkspaceSetupState.js";
 import { WorkspaceSessionService } from "../../src/modules/auth/services/workspaceSessionService.js";
 import {
@@ -1179,6 +1181,8 @@ export const createTestDependencies = (overrides: {
     agentRepository: Pick<AgentRepositoryPort, "findByIdAndWorkspaceId">;
     agentRevisionReader: AgentRevisionRuntimeReaderPort;
   }) => AgentToolCatalogPort;
+  /** The onboarding brief's service; omitted means one over in-memory stores that knows no agent. */
+  onboardingService?: OnboardingService;
 } = {}): { dependencies: AppDependencies; repositories: TestRepositories; routineStateStore: InMemoryRoutineStateStore; directiveStateStore: InMemoryDirectiveStateStore; publishedAgentRevisions: PublishedTestAgentRevisionReader } => {
   const env = {
     ...createTestEnv(),
@@ -3624,6 +3628,7 @@ export const createTestDependencies = (overrides: {
     assertPublicWebsiteUrl: async () => {},
     websiteCrawlerLimits,
     agentWizardService,
+    onboardingService: overrides.onboardingService ?? inMemoryOnboardingService(),
     visitorGeoResolver: createDefaultVisitorGeoResolver(),
   };
 
@@ -3725,6 +3730,7 @@ export const createTestApp = (overrides: {
   documentPageReadings?: Pick<PageReadingStore, "listForDocument">;
   toolImages?: Pick<ToolImageLookup, "find">;
   publicConversationEventBus?: PublicConversationEventBus;
+  onboardingService?: OnboardingService;
 } = {}) => {
   const {
     dependencies,

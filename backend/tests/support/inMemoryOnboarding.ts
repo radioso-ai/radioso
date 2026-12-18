@@ -14,7 +14,9 @@ import type {
   SourceProgress,
   WebsiteProgress,
 } from "../../src/modules/onboarding/contracts/reading.js";
+import { OnboardingService, type OnboardingServiceDependencies } from "../../src/modules/onboarding/briefService.js";
 import type { BackgroundJobEnqueueReceipt, BackgroundJobRequest } from "../../src/shared/background-jobs/index.js";
+import { fixedSetupOutcomes } from "./setupSignals.js";
 
 /** The four onboarding tables in memory, with the same write rules the repository enforces. */
 export class InMemoryBriefStore implements BriefStore {
@@ -173,3 +175,15 @@ export class RecordingJobQueue {
     return this.requests.filter((request) => request.kind === kind);
   }
 }
+
+/** An onboarding service over the in-memory stores, for an app whose tests name the workspace's agents. */
+export const inMemoryOnboardingService = (overrides: Partial<OnboardingServiceDependencies> = {}): OnboardingService =>
+  new OnboardingService({
+    briefs: new InMemoryBriefStore(),
+    progress: new FakeSourceProgress(),
+    websites: { register: async ({ url }) => ({ documentSourceId: randomUUID(), url }) },
+    documents: { createText: async () => ({ documentId: randomUUID() }) },
+    jobs: new RecordingJobQueue(),
+    outcomes: fixedSetupOutcomes(),
+    ...overrides,
+  });

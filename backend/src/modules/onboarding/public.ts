@@ -1,3 +1,15 @@
 export * from "./contracts/setupOutcomes.js";
 export { SetupOutcomesService, deriveSetupGuidance, deriveSetupOutcomes, legacySkippedOutcomes } from "./setupOutcomes.js";
 export type { SetupGuidance } from "./setupOutcomes.js";
+export * from "./contracts/briefs.js";
+export * from "./contracts/reading.js";
+export { OnboardingService, type AddSourceInput, type BriefAnswerInput, type OnboardingServiceDependencies } from "./briefService.js";
+export type { OnboardingBriefSlotView, OnboardingBriefSourceView, OnboardingBriefView, OnboardingWaitingItem } from "./briefView.js";
+export { answerableSlotKeys, type AnswerableSlotKey } from "./domain/slots.js";
+export type { OnboardingObservability } from "./observability.js";
+export { createFirstReadJobHandler } from "./firstReadJob.js";
+export { createRankPagesJobHandler } from "./rankPagesJob.js";
+export { createStartCrawlJobHandler } from "./startCrawlJob.js";
+export { createFirstAnswerJobHandler } from "./firstAnswerJob.js";
+export { firstAnswerClosedReasons, sourceReadingStates, type FirstAnswerGate, type GateWait, type SourceReadingState } from "./domain/firstAnswerGate.js";
+export { slotOrigins, slotStatuses } from "./domain/slots.js";

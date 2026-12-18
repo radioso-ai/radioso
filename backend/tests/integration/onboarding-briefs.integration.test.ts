@@ -128,6 +128,7 @@ describeIntegration("onboarding briefs and their material (Postgres)", () => {
       await briefs.recordCrawlStartFailed({ briefId: brief.id, sourceId });
       await briefs.markDocumentsRead({ briefId: brief.id, documentIds: ["doc-a", "doc-b"] });
       await briefs.markDocumentsRead({ briefId: brief.id, documentIds: ["doc-b", "doc-c"] });
+      await briefs.recordNotesIngestEnded({ briefId: brief.id, reason: "limited_by_plan" });
       const sources = (await briefs.listSources(brief.id)).length;
 
       const observed = (await briefs.find({ workspaceId, briefId: brief.id }))!.observed;
@@ -135,6 +136,7 @@ describeIntegration("onboarding briefs and their material (Postgres)", () => {
         firstAnswerEnded: { questionDigest: questionDigest(question), reason: "usage_limit", sources },
         crawlStartFailedSourceIds: [sourceId],
         firstReadDocumentIds: ["doc-a", "doc-b", "doc-c"],
+        notesIngestEnded: { reason: "limited_by_plan" },
       });
       expect(await briefs.replaceObserved({ briefId: brief.id, expected: observed, next: { ...observed, outcomes: { material_read: "done" } } })).toBe(true);
 

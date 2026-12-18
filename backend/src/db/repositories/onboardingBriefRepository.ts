@@ -4,6 +4,7 @@ import { sql, type Selectable } from "kysely";
 
 import {
   firstAnswerEndReasons,
+  notesIngestEndReasons,
   type BriefObserved,
   type BriefRecord,
   type BriefSlotRecord,
@@ -12,8 +13,10 @@ import {
   type BriefStore,
   type BriefStoreTransaction,
   type FirstAnswerEndReason,
+  type NotesIngestEndReason,
   type RankedPagesEntry,
 } from "../../modules/onboarding/contracts/briefs.js";
+import type { BriefSigning } from "../../modules/onboarding/contracts/jobDescription.js";
 import {
   InvalidSlotValueError,
   RANKED_SOURCES_MAX,
@@ -38,6 +41,12 @@ const toFirstAnswerEnded = (value: unknown): BriefObserved["firstAnswerEnded"] =
   return typeof questionDigest === "string" && known && typeof sources === "number" ? { questionDigest, reason: known, sources } : undefined;
 };
 
+const toNotesIngestEnded = (value: unknown): BriefObserved["notesIngestEnded"] => {
+  if (typeof value !== "object" || value === null) return undefined;
+  const known = notesIngestEndReasons.find((candidate) => candidate === (value as Record<string, unknown>).reason);
+  return known ? { reason: known } : undefined;
+};
+
 const toObserved = (value: unknown): BriefObserved => {
   if (typeof value !== "object" || value === null) return {};
   const raw = value as Record<string, unknown>;
@@ -46,12 +55,14 @@ const toObserved = (value: unknown): BriefObserved => {
   const crawlRefusedSourceIds = stringList(raw.crawlRefusedSourceIds);
   const crawlStartFailedSourceIds = stringList(raw.crawlStartFailedSourceIds);
   const firstAnswerEnded = toFirstAnswerEnded(raw.firstAnswerEnded);
+  const notesIngestEnded = toNotesIngestEnded(raw.notesIngestEnded);
   return {
     ...(outcomes ? { outcomes } : {}),
     ...(firstReadDocumentIds ? { firstReadDocumentIds } : {}),
     ...(crawlRefusedSourceIds ? { crawlRefusedSourceIds } : {}),
     ...(crawlStartFailedSourceIds ? { crawlStartFailedSourceIds } : {}),
     ...(firstAnswerEnded ? { firstAnswerEnded } : {}),
+    ...(notesIngestEnded ? { notesIngestEnded } : {}),
   };
 };
 
@@ -97,7 +108,7 @@ const toSlot = (row: Selectable<OnboardingBriefSlots>): BriefSlotRecord => {
 };
 
 /** The brief, its sources and its slots over `onboarding_briefs` and the tables under it. */
-export class OnboardingBriefRepository implements BriefStore {
+export class OnboardingBriefRepository implements BriefStore, BriefSigning {
   constructor(private readonly db: Db) {}
 
   async resolveAgentId({ workspaceId, agentId }: { workspaceId: string; agentId: string | null }): Promise<string | null> {
@@ -221,6 +232,37 @@ export class OnboardingBriefRepository implements BriefStore {
       await this.bumpVersion(trx, input.briefId);
       return true;
     });
+  }
+
+  /**
+   * Runs on the signing's transaction, so it opens none of its own. A slot it rewrites keeps its
+   * source: signing settles a choice or declines an item, it never changes where a value came from.
+   */
+  async sign(input: Parameters<BriefSigning["sign"]>[0]): Promise<boolean> {
+    const signed = await this.db
+      .updateTable("onboarding_briefs")
+      .set((eb) => ({
+        signed_at: currentTimestamp(),
+        signed_by_user_id: input.signedByUserId,
+        signed_version: input.expectedVersion,
+        signed_proposal_id: input.proposalId,
+        version: eb("version", "+", 1),
+        updated_at: currentTimestamp(),
+      }))
+      .where("id", "=", input.briefId)
+      .where("version", "=", input.expectedVersion)
+      .where("signed_at", "is", null)
+      .executeTakeFirst();
+    if (Number(signed.numUpdatedRows) === 0) return false;
+    for (const write of input.slotWrites) {
+      const values = { value: toJsonb(slotValueToStore(write)), origin: write.origin, status: write.status, updated_at: currentTimestamp() };
+      await this.db
+        .insertInto("onboarding_brief_slots")
+        .values({ brief_id: input.briefId, slot_key: write.key, source_ref: null, ...values })
+        .onConflict((conflict) => conflict.columns(["brief_id", "slot_key"]).doUpdateSet(values))
+        .execute();
+    }
+    return true;
   }
 
   async recordRankedPages({ briefId, entry }: { briefId: string; entry: RankedPagesEntry }): Promise<void> {
@@ -347,6 +389,14 @@ export class OnboardingBriefRepository implements BriefStore {
       .set({ observed: sql`observed - 'firstAnswerEnded'`, updated_at: currentTimestamp() })
       .where("id", "=", briefId)
       .where(sql<boolean>`observed ? 'firstAnswerEnded'`)
+      .execute();
+  }
+
+  async recordNotesIngestEnded({ briefId, reason }: { briefId: string; reason: NotesIngestEndReason }, transaction?: BriefStoreTransaction): Promise<void> {
+    await (transaction ?? this.db)
+      .updateTable("onboarding_briefs")
+      .set({ observed: sql`jsonb_set(observed, '{notesIngestEnded}', jsonb_build_object('reason', ${reason}::text))`, updated_at: currentTimestamp() })
+      .where("id", "=", briefId)
       .execute();
   }
 

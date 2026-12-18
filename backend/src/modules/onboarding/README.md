@@ -38,6 +38,11 @@ documented in `docs-portal/content/api/workspace-setup.mdx`.
   `DraftAnswerProbe` over Test Chat's keyed turns (`createKeyedTestTurns`), and
   `OnboardingModelCalls` and `LanguageDetector` on the rewrite tier.
   `app/composition/onboarding.ts` adapts each of them.
+- **The job description signs through two ports** (`contracts/jobDescription.ts`).
+  `JobDescriptionAgentFacts` reads the agent's name, locale, publication and the
+  token's agent members. `JobDescriptionUnitOfWork` makes every write of a signing in
+  one transaction. `app/composition/onboardingBundleApply.ts` implements both, over
+  the agent repository, the starter pack and `OnboardingBriefRepository.sign`.
 - **It imports only `shared/` and its own contracts.** Ray renders the outcomes
   through `deriveSetupGuidance`; the onboarding routes reach the brief through
   `OnboardingService`.
@@ -60,14 +65,15 @@ documented in `docs-portal/content/api/workspace-setup.mdx`.
   An answer longer than its slot stores (2,000 characters, 1,000 a note) or a 51st
   note is refused with a 400.
 - `sync` reconciles the brief with what the workers read: it enqueues the first
-  read for newly ready files and the first answer once the gate opens, and emits
+  read for newly ready files, the first answer once the gate opens, and the identity
+  options (see below), and emits
   `onboarding.outcome_changed` once per outcome change (the snapshot lives in
   `onboarding_briefs.observed`). A brief's view carries the setup outcomes only
   while the workspace's setup reads this brief.
 
 ## The jobs
 
-Five kinds on the shared `background_jobs` table (`jobs.ts`), each payload ids and
+Seven kinds on the shared `background_jobs` table (`jobs.ts`), each payload ids and
 enums only. A job whose precondition is gone is skipped with a typed reason.
 
 - `onboarding.first_read` (rerun mode, one key per brief) reads each site's key pages
@@ -120,11 +126,74 @@ enums only. A job whose precondition is gone is skipped with a typed reason.
   when the procedure changed while it ran. It counts
   `radioso_onboarding_routine_origin_total{origin}`.
 
+- `onboarding.identity_options` (one key per question, or one for a brief with no
+  answer) writes `voice_options`: three voices and three names from
+  `prompts/onboarding/identity-options.md`, each field clipped at a sentence to its
+  budget, with a sample reply only when there is an answer. The first answer's job
+  asks once it stores its answer. Sync asks when no answer will come, once the first
+  read has landed or no source is still being read. With no answer, voice sample or
+  business name, the slot is skipped as `nothing_to_suggest_from`, and sync asks
+  again once a first read lands. A dead letter skips it as `options_failed`. The
+  output budget is a token per requested character, so a script that spends a token
+  on every letter or two never cuts the JSON short.
+- `onboarding.notes_ingest` (one key per brief) is enqueued inside the signing's
+  transaction. It stores the signed notes as one text document, "Notes from you" in
+  the operator's language, under the external id `onboarding-notes:<briefId>`, so
+  signing again revises the same document. When the plan has no room for it, it
+  records `observed.notesIngestEnded: limited_by_plan` and is skipped; a dead letter
+  records `failed`. The `tell_myself` source then reads `limited_by_plan` or
+  `failed`.
+
 `domain/firstAnswerGate.ts` decides when the first answer runs: after the question,
 once each site has its ranked pages ready (or twenty pages, or a finished crawl)
 and every file given before the question is read. It closes with a reason when the
 question is skipped or nothing is readable. A file with no text layer, such as a
 scanned PDF, fails as `empty_content`.
+
+## The job description
+
+`jobDescription.ts` (`JobDescriptionService`, the `OnboardingBundle` port) reads the
+brief as the job description Ray proposes and the operator signs. `draft` answers
+`ready` with the payload and its version token, `not_ready` with what it waits for
+(`procedure`, `assemble`, `purpose_missing`, `identity_options`, `name`), or
+`signed`. `domain/jobDescription.ts` holds the rules, pure:
+
+- Every item has a lifecycle. `draft` items ship with Go live: the instruction
+  (purpose, voice and the operator's adjustment, within the agent's 2,000
+  characters), the greeting, the rules and the routine. `live` items apply when the
+  description is signed: the name and the language. `fixed` items are product
+  defaults that signing writes nothing for: the AI disclosure and the hand-off.
+- The greeting, the rules, the routine and the notes can be unticked. An unticked
+  rule is kept on the brief as `kept: false`; an unticked routine or notes slot, and
+  a never list with no rule left, are `declined`. An unticked greeting is
+  `greetingKept: false` on the voice, and a reopened brief never offers it again.
+- A skipped `voice_options` slot leaves the description without a voice: the
+  instruction is the purpose, there is no greeting, and the name falls back to the
+  business's or the agent's own.
+- The greeting is offered only when the exact-content rules accept it for the
+  agent's locale. A rule or routine whose name the agent already has is marked
+  `nameTaken` and signing leaves it out.
+- The version token is `jd1.<brief>.<draft>.<agent>`, one digest per member, so a
+  stale apply names what moved: `brief_changed` for any slot or source write,
+  `agent_draft_changed` for the draft generation or the directive and routine names,
+  `agent_changed` for the agent's `updated_at` or name.
+
+Signing (`app/composition/onboardingBundleApply.ts`) runs the rules' coherence calls
+first, with no lock held. It then takes the agent's draft lock and its row lock
+(`lockAgentForWrite`), checks the token again, and writes, all on one transaction:
+
+- the brief marked signed with its settled or declined slots;
+- the rules and the routine through the starter pack;
+- the draft instruction and greeting;
+- the live name and locale;
+- the setup purpose, for the workspace's default agent;
+- the notes job.
+
+A failure anywhere rolls all of it back. A name the agent took after the
+description was drafted refuses the signing with `name_taken`, and nothing is
+written. The agent's live-write side effects (`AgentService.completeExternalWrite`)
+and the starter pack's audit run after the commit. One that fails is logged and
+the result carries `followUp: "side_effects_incomplete"`.
 
 ## What the outcomes mean
 
@@ -151,20 +220,21 @@ Every job runs under the `onboarding.job` span and counts
 `radioso_onboarding_model_failures_total`, and the time from the first question to
 its answer is `radioso_onboarding_first_answer_seconds`. Telemetry events
 (`onboarding.brief_started`, `onboarding.source_added`, `onboarding.answer_recorded`,
-`onboarding.outcome_changed`, `onboarding.job_finished`) carry ids, counts and enums:
+`onboarding.outcome_changed`, `onboarding.job_finished`, `onboarding.bundle_applied`) carry ids, counts and enums:
 never page or document text, a prompt, a completion, an answer or a slot value.
 
 ## Public Surfaces
 
 - `public.ts`: the contract types, `SetupOutcomesService`, `deriveSetupOutcomes`,
-  `deriveSetupGuidance`, `OnboardingService`, the five job handlers.
-- `contracts/`: the outcome, brief and reading ports.
+  `deriveSetupGuidance`, `OnboardingService`, `JobDescriptionService`, the seven job
+  handlers.
+- `contracts/`: the outcome, brief, reading and job description ports.
 - HTTP: `app/http/routes/onboardingRoutes.ts` (`/api/v1/onboarding/briefs`,
   session-only).
 
 ## Tests
 
-- `cd backend && pnpm exec vitest run tests/unit/onboarding` (outcomes, the gate, the service, the five jobs)
+- `cd backend && pnpm exec vitest run tests/unit/onboarding` (outcomes, the gate, the service, the seven jobs, the job description)
 - `cd backend && pnpm exec vitest run tests/contract/onboarding-briefs.contract.test.ts` (the routes)
 - `cd backend && pnpm exec vitest run tests/unit/workspace-summary-setup-signals.test.ts tests/unit/operatorCopilot/copilot-setup-context.test.ts`
-- `cd backend && pnpm exec vitest run tests/integration/setup-outcomes.integration.test.ts tests/integration/onboarding-briefs.integration.test.ts` (needs `INTEGRATION_DATABASE_URL`)
+- `cd backend && pnpm exec vitest run tests/integration/setup-outcomes.integration.test.ts tests/integration/onboarding-briefs.integration.test.ts tests/integration/onboarding-bundle-apply.integration.test.ts` (needs `INTEGRATION_DATABASE_URL`)

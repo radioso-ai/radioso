@@ -1,9 +1,9 @@
-import { backgroundJobHandler, type BackgroundJobHandlerRegistration } from "../../shared/background-jobs/index.js";
+import { backgroundJobHandler, type BackgroundJobHandlerRegistration, type BackgroundJobQueue } from "../../shared/background-jobs/index.js";
 import { readBriefFacts, slotOf, type BriefFacts } from "./briefFacts.js";
 import type { BriefStore } from "./contracts/briefs.js";
 import type { DocumentExcerpts, DraftAnswerCitation, DraftAnswerProbe, SourceProgress } from "./contracts/reading.js";
 import { SLOT_URL_MAX_LENGTH, type SlotValue } from "./contracts/slots.js";
-import { firstAnswerJob, questionDigest } from "./jobs.js";
+import { firstAnswerJob, onboardingJobRequests, questionDigest } from "./jobs.js";
 import { completed, countDroppedUrls, runOnboardingJob, skipped, type OnboardingJobResult, type OnboardingObservability } from "./observability.js";
 
 const MAX_CITED = 5;
@@ -11,8 +11,9 @@ const MAX_CITED = 5;
 interface FirstAnswerJobDependencies extends OnboardingObservability {
   readonly briefs: BriefStore;
   readonly progress: SourceProgress;
-  readonly probe: DraftAnswerProbe;
+  readonly probe: Pick<DraftAnswerProbe, "ask">;
   readonly excerpts: DocumentExcerpts;
+  readonly jobs: Pick<BackgroundJobQueue, "enqueue">;
 }
 
 class FirstAnswerTurnRunningError extends Error {
@@ -93,6 +94,8 @@ const firstAnswer = async (
     cited: await citedSources(deps, brief.workspaceId, answer.citations),
   };
   await deps.briefs.writeSlot({ briefId: brief.id, key: "first_answer", value, origin: "generated", status: "settled", sourceRef: null });
+  // The voices' sample replies rewrite this answer, so they are written for it.
+  await deps.jobs.enqueue(onboardingJobRequests.identityOptions({ workspaceId: brief.workspaceId, briefId: brief.id, questionDigest: payload.questionDigest }));
 
   const asked = slotOf(facts.slots, "first_question")?.record.updatedAt;
   if (asked) {

@@ -14,6 +14,10 @@ export type BriefSourceKind = (typeof briefSourceKinds)[number];
 export const firstAnswerEndReasons = ["usage_limit", "answer_failed"] as const;
 export type FirstAnswerEndReason = (typeof firstAnswerEndReasons)[number];
 
+/** Why the signed notes became no document: the plan had no room for one, or the job gave up. */
+export const notesIngestEndReasons = ["limited_by_plan", "failed"] as const;
+export type NotesIngestEndReason = (typeof notesIngestEndReasons)[number];
+
 /** The transaction a dead-lettered job's hook writes through, so its write commits with the park. */
 export type BriefStoreTransaction = BackgroundJobFailureContext["transaction"];
 
@@ -31,6 +35,8 @@ export interface BriefObserved {
    * sources. It is asked again only for another question or once a source is added.
    */
   readonly firstAnswerEnded?: { readonly questionDigest: string; readonly reason: FirstAnswerEndReason; readonly sources: number };
+  /** The signed notes became no document, and why. */
+  readonly notesIngestEnded?: { readonly reason: NotesIngestEndReason };
 }
 
 export interface BriefRecord {
@@ -133,4 +139,6 @@ export interface BriefStore {
   recordFirstAnswerEnded(input: { briefId: string; questionDigest: string; reason: FirstAnswerEndReason }, transaction?: BriefStoreTransaction): Promise<void>;
   /** Forgets how the first answer ended, once the operator records the question again. */
   clearFirstAnswerEnded(input: { briefId: string }): Promise<void>;
+  /** Records why the signed notes became no document. */
+  recordNotesIngestEnded(input: { briefId: string; reason: NotesIngestEndReason }, transaction?: BriefStoreTransaction): Promise<void>;
 }

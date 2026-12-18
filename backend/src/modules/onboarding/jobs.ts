@@ -100,6 +100,32 @@ export const assembleJob = defineBackgroundJob({
   retryBaseDelaySeconds: 20,
 });
 
+/**
+ * Writes the voices and names to choose from, once per first answer: a new question's answer
+ * writes new options, and the poll asking again while one runs asks for nothing more. Without a
+ * first answer (`questionDigest` null) it runs once the first read landed and no answer will come.
+ */
+export const identityOptionsJob = defineBackgroundJob({
+  kind: "onboarding.identity_options",
+  payload: briefPayload.extend({ questionDigest: z.string().regex(/^[0-9a-f]{16}$/).nullable() }),
+  onDuplicateKey: "ignore",
+  maxAttempts: 3,
+  leaseSeconds: 150,
+  timeoutSeconds: 90,
+  retryBaseDelaySeconds: 15,
+});
+
+/** Stores the operator's notes as the signed brief's "Notes from you" document. Enqueued by the signing's own transaction. */
+export const notesIngestJob = defineBackgroundJob({
+  kind: "onboarding.notes_ingest",
+  payload: briefPayload,
+  onDuplicateKey: "ignore",
+  maxAttempts: 3,
+  leaseSeconds: 120,
+  timeoutSeconds: 60,
+  retryBaseDelaySeconds: 15,
+});
+
 export const onboardingJobRequests = {
   firstRead: (payload: z.infer<typeof briefPayload>): BackgroundJobRequest =>
     backgroundJobRequest(firstReadJob, payload, { idempotencyKey: payload.briefId }),
@@ -114,4 +140,8 @@ export const onboardingJobRequests = {
     backgroundJobRequest(firstAnswerJob, payload, { idempotencyKey: `${payload.briefId}:${payload.questionDigest}` }),
   assemble: (payload: z.infer<typeof assembleJob.payload>): BackgroundJobRequest =>
     backgroundJobRequest(assembleJob, payload, { idempotencyKey: `${payload.briefId}:${payload.procedureDigest}` }),
+  identityOptions: (payload: z.infer<typeof identityOptionsJob.payload>): BackgroundJobRequest =>
+    backgroundJobRequest(identityOptionsJob, payload, { idempotencyKey: `${payload.briefId}:${payload.questionDigest ?? "unanswered"}` }),
+  notesIngest: (payload: z.infer<typeof briefPayload>): BackgroundJobRequest =>
+    backgroundJobRequest(notesIngestJob, payload, { idempotencyKey: payload.briefId }),
 };

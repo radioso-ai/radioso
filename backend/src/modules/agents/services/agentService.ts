@@ -479,6 +479,14 @@ export class AgentService {
   }
 
   /**
+   * The side effects every live agent write runs, for a write another module's transaction made
+   * through the agent repository: called once that transaction has committed.
+   */
+  async completeExternalWrite(workspaceId: string, previous: AgentRecord, updated: AgentRecord): Promise<void> {
+    await this.afterAgentWrite(await this.requireWorkspace(workspaceId), previous, updated);
+  }
+
+  /**
    * `allowLastAgent` exists for one caller: undoing a create that failed part-way.
    * The last-agent rule protects an operator from removing the only assistant their
    * workspace has; it must not strand an agent the operator never had, which is what

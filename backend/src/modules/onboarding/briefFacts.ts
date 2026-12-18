@@ -91,7 +91,7 @@ export const readBriefFacts = async (
     }
     if (record.kind === "tell_myself") {
       const facts: SourceFacts = { kind: "tell_myself", sourceId: record.id, beforeFirstQuestion: record.beforeFirstQuestion };
-      return { record, facts, website: null, rankedUrls: null, document: null, state: sourceStateOf(facts, notesSettled) };
+      return { record, facts, website: null, rankedUrls: null, document: null, state: sourceStateOf(facts, notesSettled, brief.observed.notesIngestEnded?.reason ?? null) };
     }
     const document = record.documentId ? documentsById.get(record.documentId) ?? null : null;
     const facts: SourceFacts = { kind: record.kind, sourceId: record.id, beforeFirstQuestion: record.beforeFirstQuestion, document };

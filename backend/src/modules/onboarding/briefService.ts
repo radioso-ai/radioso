@@ -6,7 +6,8 @@ import { readBriefFacts, slotOf, type BriefFacts } from "./briefFacts.js";
 import type { BriefObserved, BriefRecord, BriefSourceRecord, BriefStore } from "./contracts/briefs.js";
 import type { DocumentIntake, SourceProgress, WebsiteSources } from "./contracts/reading.js";
 import type { SetupOutcome, SetupOutcomesReader } from "./contracts/setupOutcomes.js";
-import { answerTextMaxLength, NOTES_MAX_ITEMS, slotValueSchemas, type AnswerableSlotKey } from "./contracts/slots.js";
+import { answerTextMaxLength, NOTES_MAX_ITEMS, slotSkipReasonOf, slotValueSchemas, type AnswerableSlotKey } from "./contracts/slots.js";
+import { isSourceInFlight } from "./domain/firstAnswerGate.js";
 import { CRAWL_WAITS_FOR_QUESTION_MS, onboardingJobRequests, procedureDigest, questionDigest, UPLOAD_RESERVE } from "./jobs.js";
 import { presentBrief, type OnboardingBriefView } from "./briefView.js";
 
@@ -135,6 +136,8 @@ export class OnboardingService {
       if (receipt.inserted) transitions.push("first_answer");
     }
 
+    if (await this.askForIdentityOptions(facts)) transitions.push("identity_options");
+
     const seen = new Set(brief.observed.firstReadDocumentIds ?? []);
     const freshlyReady = facts.sources.flatMap((source) => source.document?.status === "ready" && !seen.has(source.document.documentId) ? [source.document.documentId] : []);
     if (freshlyReady.length > 0) {
@@ -161,6 +164,33 @@ export class OnboardingService {
       transitions.push(`outcome:${outcome.id}`);
     }
     return transitions;
+  }
+
+  /**
+   * The voices and names, while the brief has none: for the first answer once it is stored, or
+   * once no answer will come. The first answer's job asks too; this covers a job that stored its
+   * answer and stopped before asking. Options skipped for want of material are asked for again
+   * once there is something to suggest from.
+   */
+  private async askForIdentityOptions(facts: BriefFacts): Promise<boolean> {
+    const { brief } = facts;
+    if (brief.signedAt !== null) return false;
+    const firstReadLanded = slotOf(facts.slots, "voice_samples") !== null || slotOf(facts.slots, "business_name") !== null;
+    const answered = facts.firstAnswer !== null && facts.question.kind === "recorded" ? facts.question.text : null;
+    const options = slotOf(facts.slots, "voice_options");
+    if (options !== null) {
+      const skippedForWantOfMaterial = options.record.status === "skipped" && slotSkipReasonOf(options.record.value) === "nothing_to_suggest_from";
+      if (!skippedForWantOfMaterial || (answered === null && !firstReadLanded)) return false;
+    }
+    // Without an answer, the options wait for the first read while any source is still being read.
+    const readingDone = facts.sources.every((source) => !isSourceInFlight(source.state));
+    if (answered === null && !(facts.gate.state === "closed" && (firstReadLanded || readingDone))) return false;
+    const receipt = await this.deps.jobs.enqueue(onboardingJobRequests.identityOptions({
+      workspaceId: brief.workspaceId,
+      briefId: brief.id,
+      questionDigest: answered === null ? null : questionDigest(answered),
+    }));
+    return receipt.inserted;
   }
 
   private async addSourceRows(

@@ -432,6 +432,40 @@ describe("StarterPackApplyService coherence outside the transaction", () => {
   });
 });
 
+describe("StarterPackApplyService in a caller's transaction", () => {
+  it("assesses coherence before, writes on the caller's transaction, and runs the follow-ups only once told it committed", async () => {
+    const store = createStore();
+    const { service, afterRoutineCommitted, audit } = createService(store);
+    const pack = request([directiveItem("directive-1", "confirm-details"), routineItem("routine-1", "book-appointment")], "onboarding-bundle:0001");
+
+    const prepared = await service.prepare(workspaceId, agentId, { accountId: "account-1" }, pack);
+    if (prepared.kind !== "prepared") throw new Error(prepared.kind);
+    expect(store.assessCoherence).toHaveBeenCalledTimes(1);
+    expect(store.state.transactions).toBe(0);
+
+    const outcome = await store.unitOfWork.run(workspaceId, agentId, (transaction) => service.applyPrepared(transaction, prepared.apply));
+    expect(outcome.kind).toBe("applied");
+    expect(store.committed.directives).toEqual(["confirm-details"]);
+    expect(afterRoutineCommitted).not.toHaveBeenCalled();
+    expect(audit.record).not.toHaveBeenCalled();
+
+    await service.completeApplied(prepared.apply, outcome);
+    expect(afterRoutineCommitted).toHaveBeenCalledTimes(1);
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventType: "agent_starter_pack.apply" }));
+  });
+
+  it("answers a key that already committed as a replay, before any model call", async () => {
+    const store = createStore();
+    const { service } = createService(store);
+    const pack = request([directiveItem("directive-1", "confirm-details")], "onboarding-bundle:0002");
+    await service.apply(workspaceId, agentId, { accountId: "account-1" }, pack);
+    store.assessCoherence.mockClear();
+
+    await expect(service.prepare(workspaceId, agentId, { accountId: "account-1" }, pack)).resolves.toMatchObject({ kind: "replayed" });
+    expect(store.assessCoherence).not.toHaveBeenCalled();
+  });
+});
+
 describe("StarterPackApplyService excludes within one pack", () => {
   it("refuses a directive that excludes one listed after it, before any model call, and says to list it first", async () => {
     const store = createStore();

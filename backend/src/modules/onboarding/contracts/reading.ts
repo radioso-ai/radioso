@@ -117,7 +117,8 @@ export interface WebsiteSources {
 
 /** Pasted text, stored as a document through the normal asynchronous pipeline. */
 export interface DocumentIntake {
-  createText(input: { workspaceId: string; title: string; content: string }): Promise<{ documentId: string }>;
+  /** With `key`, the same key names the same document: storing the same text again changes nothing, and new text replaces it. */
+  createText(input: { workspaceId: string; title: string; content: string; key?: string }): Promise<{ documentId: string }>;
 }
 
 export interface DraftAnswerCitation {
@@ -148,9 +149,11 @@ export type DraftAnswer =
  */
 export interface DraftAnswerProbe {
   ask(input: { workspaceId: string; agentId: string; question: string; idempotencyKey: string; signal: AbortSignal }): Promise<DraftAnswer>;
+  /** The text of an answer the probe stored, while Test Chat keeps it; null once it is gone. */
+  readAnswer(input: { workspaceId: string; agentId: string; testSessionId: string; turnId: string }): Promise<string | null>;
 }
 
-export type OnboardingModelOperation = "first_read" | "rank_pages" | "purpose";
+export type OnboardingModelOperation = "first_read" | "rank_pages" | "purpose" | "identity_options";
 
 /** One structured call on the cheap tier; the answer is the model's raw text, validated by the caller. */
 export interface OnboardingModelCalls {

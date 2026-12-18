@@ -9,6 +9,8 @@ import {
   createAssembleJobHandler,
   createFirstAnswerJobHandler,
   createFirstReadJobHandler,
+  createIdentityOptionsJobHandler,
+  createNotesIngestJobHandler,
   createRankPagesJobHandler,
   createStartCrawlJobHandler,
   type DocumentIntake,
@@ -27,6 +29,7 @@ import { createKeyedTestTurns, type KeyedTestTurns } from "../../modules/test-ex
 import type { WorkspaceRepositoryPort } from "../../modules/workspace/contracts/workspaceRepository.js";
 import type { SiteUrlDiscoveryPort, WebsiteCrawlJobService } from "../../modules/websiteCrawler/public.js";
 import type { BackgroundJobHandlerRegistration, BackgroundJobQueue } from "../../shared/background-jobs/index.js";
+import { AppError } from "../../shared/domain/errors.js";
 import { USAGE_LIMIT_EXCEEDED_CODE } from "../../shared/domain/usageLimitPolicy.js";
 import type { createRewriteTierStructuredInferenceFactory } from "../../shared/infra/llm/contextualGateways.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
@@ -34,7 +37,7 @@ import type { ResponseLanguageDetector } from "../../shared/services/responseLan
 
 /** The one ingestion call onboarding makes: pasted text, stored as a document. */
 interface OnboardingDocumentIngestion {
-  ingest(input: { workspaceId: string; accountId: string | null; title: string; content: string }): Promise<{ documentId: string }>;
+  ingest(input: { workspaceId: string; accountId: string | null; title: string; content: string; externalDocumentId?: string | null }): Promise<{ documentId: string }>;
 }
 
 type OnboardingCrawls = Pick<WebsiteCrawlJobService, "enqueueOnSavedSettings" | "registerSource">;
@@ -79,28 +82,42 @@ const websiteSources = (input: {
 };
 
 const documentIntake = (documents: OnboardingDocumentIngestion, accountOf: AccountOf): DocumentIntake => ({
-  createText: async ({ workspaceId, title, content }) => {
-    const { documentId } = await documents.ingest({ workspaceId, accountId: await accountOf(workspaceId), title, content });
+  createText: async ({ workspaceId, title, content, key }) => {
+    // A key is the document's external id, which the workspace holds once: the same text again is unchanged, new text revises it.
+    const { documentId } = await documents.ingest({ workspaceId, accountId: await accountOf(workspaceId), title, content, ...(key ? { externalDocumentId: key } : {}) });
     return { documentId };
   },
 });
 
 /** The draft's answer through Test Chat, one keyed turn per question, skill effects suppressed. */
-const draftAnswerProbe = (turns: KeyedTestTurns, accountOf: AccountOf): DraftAnswerProbe => ({
-  ask: async ({ workspaceId, agentId, question, idempotencyKey, signal }): Promise<DraftAnswer> => {
-    // The brief's first answer is part of onboarding, so it is charged as onboarding, not as a test run.
-    const turn = await turns.ask({ workspaceId, agentId, accountId: await accountOf(workspaceId), message: question, key: idempotencyKey, skillEffects: "suppressed", answerUsage: "onboarding", signal });
-    if (turn.state === "in_progress") return { outcome: "in_progress" };
-    if (turn.state === "failed") return turn.failureCode === USAGE_LIMIT_EXCEEDED_CODE ? { outcome: "usage_limit" } : { outcome: "failed", failureCode: turn.failureCode };
-    return {
-      outcome: "answered",
-      testSessionId: turn.executionId,
-      turnId: turn.turnId,
-      attemptId: turn.attemptId,
-      citations: turn.citations.map((citation) => ({ documentId: citation.documentId, chunkId: citation.chunkId, title: citation.title, sourceUrl: citation.sourceUrl ?? null })),
-    };
-  },
-});
+const draftAnswerProbe = (executions: OnboardingCompositionInput["executions"], accountOf: AccountOf): DraftAnswerProbe => {
+  const turns: KeyedTestTurns = createKeyedTestTurns(executions);
+  return {
+    ask: async ({ workspaceId, agentId, question, idempotencyKey, signal }): Promise<DraftAnswer> => {
+      // The brief's first answer is part of onboarding, so it is charged as onboarding, not as a test run.
+      const turn = await turns.ask({ workspaceId, agentId, accountId: await accountOf(workspaceId), message: question, key: idempotencyKey, skillEffects: "suppressed", answerUsage: "onboarding", signal });
+      if (turn.state === "in_progress") return { outcome: "in_progress" };
+      if (turn.state === "failed") return turn.failureCode === USAGE_LIMIT_EXCEEDED_CODE ? { outcome: "usage_limit" } : { outcome: "failed", failureCode: turn.failureCode };
+      return {
+        outcome: "answered",
+        testSessionId: turn.executionId,
+        turnId: turn.turnId,
+        attemptId: turn.attemptId,
+        citations: turn.citations.map((citation) => ({ documentId: citation.documentId, chunkId: citation.chunkId, title: citation.title, sourceUrl: citation.sourceUrl ?? null })),
+      };
+    },
+    readAnswer: async ({ workspaceId, agentId, testSessionId, turnId }) => {
+      try {
+        const { execution } = await executions.detail({ workspaceId, agentId, executionId: testSessionId });
+        return execution.sides[0]?.history.find((entry) => entry.role === "assistant" && entry.turnId === turnId)?.content ?? null;
+      } catch (error) {
+        // A test session Test Chat no longer keeps has no answer to read.
+        if (error instanceof AppError && error.statusCode === 404) return null;
+        throw error;
+      }
+    },
+  };
+};
 
 const modelCalls = (factory: ReturnType<typeof createRewriteTierStructuredInferenceFactory>): OnboardingModelCalls => ({
   complete: async ({ workspaceId, agentId, operation, attemptKey, prompt, schemaName, schema, maxOutputTokens, signal }) => {
@@ -175,7 +192,7 @@ export interface OnboardingCompositionInput extends OnboardingObservability {
   readonly starterPackDraftService: Pick<StarterPackDraftService, "draft">;
 }
 
-/** The onboarding brief's service and its four jobs, over Postgres and the modules that read material. */
+/** The onboarding brief's service and its jobs, over Postgres and the modules that read material. */
 export const buildOnboardingComposition = (input: OnboardingCompositionInput): { service: OnboardingService; jobHandlers: BackgroundJobHandlerRegistration[] } => {
   const observability: OnboardingObservability = { metrics: input.metrics, telemetry: input.telemetry, logger: input.logger };
   const accountOf = accountResolver(input.workspaces);
@@ -185,11 +202,13 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
   const discovery = siteUrlDiscovery(input.discovery);
   const models = modelCalls(input.inference);
   const languages = languageDetector(input.languageDetector);
+  const answers = draftAnswerProbe(input.executions, accountOf);
+  const documents = documentIntake(input.documents, accountOf);
   const service = new OnboardingService({
     briefs,
     progress: material,
     websites,
-    documents: documentIntake(input.documents, accountOf),
+    documents,
     jobs: input.queue,
     outcomes: input.setupOutcomes,
     ...(input.telemetry ? { telemetry: input.telemetry } : {}),
@@ -200,7 +219,9 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
       createFirstReadJobHandler({ ...observability, briefs, progress: material, keyPages: keyPageReader(input.keyPages), excerpts: material, languages, models }),
       createRankPagesJobHandler({ ...observability, briefs, progress: material, discovery, languages, models, jobs: input.queue }),
       createStartCrawlJobHandler({ ...observability, briefs, progress: material, websites, discovery, jobs: input.queue }),
-      createFirstAnswerJobHandler({ ...observability, briefs, progress: material, probe: draftAnswerProbe(createKeyedTestTurns(input.executions), accountOf), excerpts: material }),
+      createFirstAnswerJobHandler({ ...observability, briefs, progress: material, probe: answers, excerpts: material, jobs: input.queue }),
+      createIdentityOptionsJobHandler({ ...observability, briefs, answers, models }),
+      createNotesIngestJobHandler({ ...observability, briefs, documents }),
       createAssembleJobHandler({ ...observability, briefs, packs: packDrafter(input.starterPackDraftService), models }),
     ],
   };

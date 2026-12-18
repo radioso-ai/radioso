@@ -71,6 +71,13 @@ services.
   was picked from later visitor messages (`replyPicks` in `lib/reply-blocks.ts`), and
   only a thread given `onItemSelect` (the public chat shell) can pick. The skill chip
   and receipt card live in `frontend/components/chat/skill-cards.tsx`.
+- Ray's thread: `copilot-thread.tsx` draws Ray's messages, activity, cards and
+  proposals, and `frontend/lib/copilot/use-copilot-thread.ts` loads a conversation,
+  streams a turn, answers a card and polls the thread's head; the state each step
+  leaves is a pure transition in `frontend/lib/copilot/thread-state.ts`. The panel
+  and page (`copilot-chat-surface.tsx`) and the onboarding view
+  (`frontend/components/onboarding/onboarding-view.tsx`) both build on them; a
+  surface draws its own cards through the thread's `renderCard` slot.
 - Turn diagnostics (both surfaces): `turn-inspector/turn-diagnostics-panel.tsx`.
 - Test history: Test Chat's **History** view lists durable immutable executions
   (`test-execution-history-view.tsx`, reopened through `reopenExecution`) above
@@ -187,6 +194,7 @@ transitions or data transforms:
 
 - `cd frontend && pnpm test -- tests/unit/chat-message-thread.test.tsx`
 - `cd frontend && pnpm test -- tests/unit/settings-tab-metadata.test.ts`
+- `cd frontend && pnpm test -- tests/unit/copilot-thread-state.test.ts`
 - `cd frontend && pnpm run test:e2e -- assistant-history.spec.ts`
 - `cd frontend && pnpm run test:e2e -- assistant-retrieval-settings.spec.ts`
 - `cd frontend && pnpm run test:e2e -- audience-pulse.spec.ts`

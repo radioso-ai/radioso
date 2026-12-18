@@ -926,7 +926,8 @@ Public and tool surfaces:
 - `backend/scripts/runCopilotEvals.ts` and `.github/workflows/copilot-evals.yml` (live on-demand run)
 - `backend/src/shared/domain/turnExecutionMode.ts` and `backend/src/modules/chat/services/chatService.ts` (generic safe-test execution seam)
 - `frontend/lib/api-copilot.ts`
-- `frontend/components/dashboard/copilot-panel.tsx` and `copilot-view.tsx`
+- `frontend/components/dashboard/copilot-panel.tsx` and `copilot-view.tsx`, both over `copilot-chat-surface.tsx`
+- `frontend/lib/copilot/use-copilot-thread.ts` (load, stream, card answers, head polling), `frontend/lib/copilot/thread-state.ts` (the pure transitions it applies), and `frontend/components/dashboard/copilot-thread.tsx` (the thread, with a `renderCard` slot for a surface's cards)
 
 Useful searches:
 
@@ -939,7 +940,7 @@ Focused checks:
 - `cd backend && pnpm run evals:copilot:ci` — live Ray behaviour run, sampled (needs Postgres and
   `OPENAI_API_KEY`); on demand, not per-PR
 - `cd backend && pnpm run lint:boundaries`
-- `cd frontend && pnpm exec vitest run tests/unit/api-copilot.test.ts tests/unit/copilot-context.test.ts tests/unit/copilot-empty-state.test.ts tests/unit/copilot-proposal-card.test.ts tests/unit/copilot-proposal-card-render.test.tsx`
+- `cd frontend && pnpm exec vitest run tests/unit/api-copilot.test.ts tests/unit/copilot-context.test.ts tests/unit/copilot-empty-state.test.ts tests/unit/copilot-proposal-card.test.ts tests/unit/copilot-proposal-card-render.test.tsx tests/unit/copilot-thread-state.test.ts`
 
 Related docs, specs, and issues:
 
@@ -2757,6 +2758,22 @@ thread through Ray's proactive messages, so onboarding reaches Ray only through
 the `OnboardingMessages` port.
 See the module brief in `backend/src/modules/onboarding/README.md`.
 
+The operator works through the brief in the onboarding view at
+`/w/<workspace>/onboarding` (`frontend/components/onboarding/onboarding-view.tsx`).
+It starts or reopens the brief while onboarding is `eligible` or `open`, shows
+Ray's thread through the shared `CopilotThread`, and draws each card from
+`onboardingCardRegistry` (`cards/sources.tsx`, `cards/question.tsx`,
+`cards/first-answer.tsx`); a click becomes the turn's `cardAnswer` through
+`frontend/lib/onboarding/card-answers.ts`. Beside the thread, `plan-column.tsx`
+shows the five outcomes and `reading-strip.tsx` one bar per known page and file,
+with the pages read early for the first question and each source's failure in
+words. The view polls `POST /onboarding/briefs/:id/sync` and the thread's head
+through `frontend/hooks/use-polled-read.ts`: every 3 seconds while the brief
+waits on work and the tab is visible, every 15 seconds otherwise, and at once
+when the tab regains focus, backing off after a failed read. Its interface copy,
+in English and German, is `frontend/lib/onboarding/copy.ts`; Ray's lines come
+from the model.
+
 Public surfaces and contracts:
 
 - `backend/src/modules/onboarding/public.ts`, `backend/src/modules/onboarding/contracts/` (`setupOutcomes.ts`, `briefs.ts`, `reading.ts`, `slots.ts`)
@@ -2765,12 +2782,15 @@ Public surfaces and contracts:
 - `backend/src/modules/workspace/services/workspaceSummaryService.ts` (setup fields on the summary)
 - `backend/src/app/http/routes/workspaceRoutes.ts` (`GET`/`PATCH /workspace/setup-state`), `backend/src/app/http/routes/onboardingRoutes.ts` (`/onboarding/briefs`), migration `292`
 - `backend/prompts/onboarding/` (first read, page ranking)
+- `frontend/app/(workspace-app)/w/[workspaceKey]/onboarding/page.tsx`, `frontend/components/onboarding/`, `frontend/lib/api-onboarding.ts`, `frontend/lib/onboarding/`
 
 Focused tests:
 
 - `cd backend && pnpm exec vitest run tests/unit/onboarding tests/unit/workspace-summary-setup-signals.test.ts tests/unit/operatorCopilot/copilot-setup-context.test.ts tests/unit/operatorCopilot/copilot-onboarding-tools.test.ts`
 - `cd backend && pnpm exec vitest run tests/contract/workspace-summary.contract.test.ts tests/contract/onboarding-briefs.contract.test.ts`
 - `cd backend && pnpm exec vitest run tests/integration/setup-outcomes.integration.test.ts tests/integration/onboarding-briefs.integration.test.ts tests/integration/onboarding-thread.integration.test.ts`
+- `cd frontend && pnpm exec vitest run tests/unit/onboarding-card-answers.test.ts tests/unit/poll-retry-policy.test.ts tests/unit/copilot-thread-state.test.ts`
+- `cd frontend && pnpm run test:e2e -- onboarding-colleague.spec.ts`
 
 Related docs and specs:
 

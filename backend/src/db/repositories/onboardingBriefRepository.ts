@@ -71,6 +71,7 @@ const toObserved = (value: unknown): BriefObserved => {
     ...(firstAnswerEnded ? { firstAnswerEnded } : {}),
     ...(notesIngestEnded ? { notesIngestEnded } : {}),
     ...(cardAnswers ? { cardAnswers } : {}),
+    ...(raw.jobDescriptionAwaited === true ? { jobDescriptionAwaited: true as const } : {}),
   };
 };
 

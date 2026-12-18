@@ -8,7 +8,9 @@ import { CopilotThreadRepository } from "../../src/db/repositories/copilotThread
 import { OnboardingBriefRepository } from "../../src/db/repositories/onboardingBriefRepository.js";
 import { OnboardingMaterialRepository } from "../../src/db/repositories/onboardingMaterialRepository.js";
 import { firstAnswerJob, questionDigest } from "../../src/modules/onboarding/jobs.js";
-import { OnboardingInterview, OnboardingService, createFirstAnswerJobHandler, type SetupOutcomesReader } from "../../src/modules/onboarding/public.js";
+import { OnboardingInterview, OnboardingService, createFirstAnswerJobHandler, createJobDescriptionOffer, type SetupOutcomesReader } from "../../src/modules/onboarding/public.js";
+import { createAssembleJobHandler } from "../../src/modules/onboarding/assembleJob.js";
+import type { BriefObserved } from "../../src/modules/onboarding/contracts/briefs.js";
 import { OperatorCopilotService } from "../../src/modules/operatorCopilot/public.js";
 import { copilotProactiveMessageJob, createCopilotProactiveMessageHandler } from "../../src/modules/operatorCopilot/proactiveMessages.js";
 import { firstPartyCopilotProposalTargetTypes, noContributedCopilotProposals } from "../../src/modules/operatorCopilot/proposalContribution.js";
@@ -103,7 +105,7 @@ describeIntegration("the onboarding brief's Ray thread (Postgres)", () => {
       snapshot.briefId = brief.id;
       return brief;
     };
-    return { jobs, service, interview, copilot, firstAnswer, proactive, ray, run, start };
+    return { jobs, service, interview, copilot, firstAnswer, proactive, ray, run, start, threadMessages, jobDescription };
   };
 
   it("binds a brief to one Ray thread, finds it by that thread, and lists the workspace's onboarding threads", async () => {
@@ -135,6 +137,63 @@ describeIntegration("the onboarding brief's Ray thread (Postgres)", () => {
     expect((await briefs.find({ workspaceId, briefId: brief.id }))?.observed.cardAnswers).toEqual({ [cardId]: "a" });
     await briefs.releaseCardAnswer({ briefId: brief.id, cardId, answerDigest: "a" });
     expect(await briefs.claimCardAnswer({ briefId: brief.id, cardId, answerDigest: "b" })).toBe("claimed");
+    await database.query("DELETE FROM onboarding_briefs WHERE id = $1", [brief.id]);
+  });
+
+  it("reads back everything the jobs observed, so a snapshot it swaps against is the one stored", async () => {
+    const { brief } = await briefs.findOrCreate({ workspaceId, agentId, operatorUserId, operatorLanguage: "en" });
+    // Every field, so a field the repository does not read back fails here rather than in a job.
+    const observed: Required<BriefObserved> = {
+      outcomes: { material_read: "done" },
+      firstReadDocumentIds: ["doc-a"],
+      crawlRefusedSourceIds: [randomUUID()],
+      crawlStartFailedSourceIds: [randomUUID()],
+      firstAnswerEnded: { questionDigest: questionDigest(QUESTION), reason: "usage_limit", sources: 1 },
+      notesIngestEnded: { reason: "limited_by_plan" },
+      cardAnswers: { [randomUUID()]: "digest" },
+      jobDescriptionAwaited: true,
+    };
+
+    expect(await briefs.replaceObserved({ briefId: brief.id, expected: brief.observed, next: observed })).toBe(true);
+    const stored = (await briefs.find({ workspaceId, briefId: brief.id }))!.observed;
+    expect(stored).toEqual(observed);
+    expect(await briefs.replaceObserved({ briefId: brief.id, expected: stored, next: {} })).toBe(true);
+    await database.query("DELETE FROM onboarding_briefs WHERE id = $1", [brief.id]);
+  });
+
+  it("offers the job description in the thread once, when the assembly the procedure started finishes", async () => {
+    const w = await world();
+    const brief = await w.start();
+    await w.service.addSource({ workspaceId, briefId: brief.id, source: { kind: "text", text: "Twelve parking spaces behind the barn.", title: "House rules" } });
+    const voice = { label: "Warm", line: "Warm and plain.", style: "Friendly and brief.", greeting: "Hello, welcome to the Barn Inn. How can I help?", sample: null, sourceRef: null };
+    await briefs.writeSlot({ briefId: brief.id, key: "business_name", value: { text: "Barn Inn", confidence: "high" }, origin: "source", status: "proposed", sourceRef: null });
+    await briefs.writeSlot({ briefId: brief.id, key: "voice_options", value: { voices: [voice], names: [{ text: "Mira", reason: "Short." }], noVoiceInSource: true }, origin: "generated", status: "settled", sourceRef: null });
+    await briefs.writeSlot({ briefId: brief.id, key: "voice", value: { index: 0, ...voice, adjustment: null, greetingKept: true }, origin: "operator_choice", status: "settled", sourceRef: null });
+    await briefs.writeSlot({ briefId: brief.id, key: "name", value: { text: "Mira" }, origin: "operator_choice", status: "settled", sourceRef: null });
+    await w.service.recordAnswer({ workspaceId, briefId: brief.id, answer: { slot: "first_question", text: QUESTION } });
+    await w.service.recordAnswer({ workspaceId, briefId: brief.id, answer: { slot: "procedure", text: "Ask for the booking reference, then pass it to the front desk." } });
+    const offer = createJobDescriptionOffer({ briefs, messages: w.threadMessages.messages, jobDescription: w.jobDescription, openCard: (ref) => w.interview.openCard(ref) });
+    const routine = {
+      draft: { name: "front-desk", enabled: true, activation: { triggerDescription: "A guest needs a person.", gateRef: null, priority: 0, reentryMode: "once_per_conversation" as const }, slots: [], steps: [{ stableStepId: "ask", kind: "chat" as const, toolRef: null, instruction: "Ask for the booking reference.", ordinal: 0, metadata: {} }], transitions: [], terminals: [{ stableStepId: "end", kind: "complete" as const, instruction: null, ordinal: 0 }] },
+      origin: "repaired" as const,
+      validation: { ok: true, diagnostics: [] },
+    };
+    const assemble = createAssembleJobHandler({
+      briefs,
+      packs: { draft: async () => ({ directives: [{ name: "no-prices-by-chat", condition: { kind: "always" as const }, action: "Never quote a price in the chat." }], routine }) },
+      models: { complete: async () => JSON.stringify({ text: "The assistant answers guests' questions about the Barn Inn." }) },
+      offer,
+    });
+
+    await w.run("onboarding.assemble", assemble);
+    await w.run("onboarding.assemble", assemble);
+    await w.run(copilotProactiveMessageJob.kind, w.proactive);
+
+    const thread = (await briefs.find({ workspaceId, briefId: brief.id }))!;
+    expect(thread.observed.jobDescriptionAwaited).toBeUndefined();
+    const offered = await database.query<{ target_type: string; message_id: string | null }>("SELECT target_type, message_id FROM copilot_proposals WHERE conversation_id = $1", [thread.copilotConversationId]);
+    expect(offered).toEqual([{ target_type: "onboarding_bundle", message_id: expect.any(String) }]);
+    await conversations.deleteConversation({ id: thread.copilotConversationId!, workspaceId, operatorUserId });
     await database.query("DELETE FROM onboarding_briefs WHERE id = $1", [brief.id]);
   });
 

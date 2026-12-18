@@ -14,6 +14,8 @@ import {
   type BriefStoreTransaction,
   type CardAnswerClaim,
   type FirstAnswerEndReason,
+  type FirstConversationBy,
+  type FirstConversationMark,
   type NotesIngestEndReason,
   type RankedPagesEntry,
 } from "../../modules/onboarding/contracts/briefs.js";
@@ -87,6 +89,10 @@ const toBrief = (row: Selectable<OnboardingBriefs>): BriefRecord => ({
   signedAt: row.signed_at === null ? null : new Date(row.signed_at),
   signedProposalId: row.signed_proposal_id,
   setupCompletedAt: row.setup_completed_at === null ? null : new Date(row.setup_completed_at),
+  firstConversationId: row.first_conversation_id,
+  // The column's CHECK holds the two values.
+  firstConversationBy: row.first_conversation_by === "operator" || row.first_conversation_by === "visitor" ? row.first_conversation_by : null,
+  firstConversationAnsweredAt: row.first_conversation_answered_at === null ? null : new Date(row.first_conversation_answered_at),
   observed: toObserved(row.observed),
   createdAt: new Date(row.created_at),
   updatedAt: new Date(row.updated_at),
@@ -428,6 +434,41 @@ export class OnboardingBriefRepository implements BriefStore, BriefSigning {
       .set({ observed: sql`jsonb_set(observed, '{notesIngestEnded}', jsonb_build_object('reason', ${reason}::text))`, updated_at: currentTimestamp() })
       .where("id", "=", briefId)
       .execute();
+  }
+
+  async recordFirstConversation({ briefId, conversationId }: { briefId: string; conversationId: string }): Promise<boolean> {
+    const updated = await this.db
+      .updateTable("onboarding_briefs")
+      .set({ first_conversation_id: conversationId, updated_at: currentTimestamp() })
+      .where("id", "=", briefId)
+      .where("first_conversation_id", "is", null)
+      .where("first_conversation_by", "is", null)
+      .executeTakeFirst();
+    return Number(updated.numUpdatedRows) > 0;
+  }
+
+  async markFirstConversation({ briefId, conversationId, by }: { briefId: string; conversationId: string; by: FirstConversationBy }): Promise<FirstConversationMark> {
+    // One statement: the answer and the end of setup land together, and two answers cannot both win.
+    const marked = await this.db
+      .updateTable("onboarding_briefs")
+      .set({
+        first_conversation_by: by,
+        first_conversation_answered_at: currentTimestamp(),
+        setup_completed_at: currentTimestamp(),
+        updated_at: currentTimestamp(),
+      })
+      .where("id", "=", briefId)
+      .where("first_conversation_id", "=", conversationId)
+      .where("first_conversation_by", "is", null)
+      .executeTakeFirst();
+    if (Number(marked.numUpdatedRows) > 0) return "marked";
+    const row = await this.db
+      .selectFrom("onboarding_briefs")
+      .select(["first_conversation_id", "first_conversation_by"])
+      .where("id", "=", briefId)
+      .executeTakeFirst();
+    if (row?.first_conversation_id !== conversationId) return "stale";
+    return row.first_conversation_by === by ? "same" : "different";
   }
 
   async claimCardAnswer({ briefId, cardId, answerDigest }: { briefId: string; cardId: string; answerDigest: string }): Promise<CardAnswerClaim> {

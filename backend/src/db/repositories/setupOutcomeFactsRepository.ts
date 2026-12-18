@@ -7,13 +7,11 @@ import type {
   SetupOutcomeFacts,
   SetupOutcomeFactsStore,
 } from "../../modules/onboarding/contracts/setupOutcomes.js";
+import { handOffDeliveryOutcomeOf } from "../../modules/onboarding/domain/handOffDelivery.js";
 import { OPERATOR_TEST_SOURCE_CHANNELS } from "../../shared/domain/conversationSource.js";
-import { HUMAN_AUTHORED_MESSAGE_SOURCES } from "../../shared/domain/messageAuthorship.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
 import type { AgentRepositoryPort } from "./agentRepository.js";
-
-/** The channels a visitor reaches a published agent on: the hosted link and the website embed. */
-const VISITOR_SOURCE_CHANNELS = ["anonymous", "website_embed"];
+import { visitorConversationsOf } from "./visitorConversations.js";
 
 const HAND_OFF_DELIVERY_KINDS = ["handoff", "contact_request"];
 
@@ -137,34 +135,12 @@ export class SetupOutcomeFactsRepository implements SetupOutcomeFactsStore {
       .limit(1)
       .executeTakeFirst();
     if (!row) return null;
-    return row.outcome === "sent" ? "sent" : row.outcome === "not_dispatched" ? "not_dispatched" : "refused";
+    return handOffDeliveryOutcomeOf(row.outcome);
   }
 
-  /**
-   * A production conversation on the hosted link or the website embed whose agent replied. The
-   * channel filter leaves out Test Chat, Ray's probe turns and every API channel, and the message
-   * filter leaves out a teammate's takeover reply, which is stored as an assistant message too.
-   */
+  /** The first-conversation rule's definition of a counted conversation (`visitorConversationsOf`), as a yes or no. */
   private async hasVisitorConversation(workspaceId: string, agentId: string): Promise<boolean> {
-    const row = await this.db
-      .selectFrom("conversations as c")
-      .select("c.id")
-      .where("c.workspace_id", "=", workspaceId)
-      .where("c.agent_id", "=", agentId)
-      .where("c.purpose", "=", "production")
-      .where("c.source_channel", "in", VISITOR_SOURCE_CHANNELS)
-      .where((eb) => eb.exists(eb
-        .selectFrom("messages as m")
-        .select("m.id")
-        .where("m.workspace_id", "=", workspaceId)
-        .whereRef("m.conversation_id", "=", "c.id")
-        .where("m.role", "=", "assistant")
-        .where((inner) => inner.or([
-          inner("m.source", "is", null),
-          inner("m.source", "not in", [...HUMAN_AUTHORED_MESSAGE_SOURCES]),
-        ]))))
-      .limit(1)
-      .executeTakeFirst();
+    const row = await visitorConversationsOf(this.db, workspaceId, agentId).select("c.id").limit(1).executeTakeFirst();
     return row !== undefined;
   }
 

@@ -8,6 +8,8 @@ import type {
   BriefStore,
   CardAnswerClaim,
   FirstAnswerEndReason,
+  FirstConversationBy,
+  FirstConversationMark,
   NotesIngestEndReason,
   RankedPagesEntry,
 } from "../../src/modules/onboarding/contracts/briefs.js";
@@ -47,7 +49,8 @@ export class InMemoryBriefStore implements BriefStore {
     const brief: BriefRecord = {
       id: randomUUID(), workspaceId: input.workspaceId, agentId: input.agentId, operatorUserId: input.operatorUserId,
       copilotConversationId: null, version: 1, operatorLanguage: input.operatorLanguage, agentLanguage: null,
-      signedAt: null, signedProposalId: null, setupCompletedAt: null, observed: {}, createdAt: at, updatedAt: at,
+      signedAt: null, signedProposalId: null, setupCompletedAt: null, firstConversationId: null, firstConversationBy: null,
+      firstConversationAnsweredAt: null, observed: {}, createdAt: at, updatedAt: at,
     };
     this.briefs.set(brief.id, brief);
     return { brief, created: true };
@@ -184,6 +187,22 @@ export class InMemoryBriefStore implements BriefStore {
   async recordNotesIngestEnded({ briefId, reason }: { briefId: string; reason: NotesIngestEndReason }) {
     const brief = this.briefs.get(briefId);
     if (brief) this.briefs.set(briefId, { ...brief, observed: { ...brief.observed, notesIngestEnded: { reason } } });
+  }
+
+  async recordFirstConversation({ briefId, conversationId }: { briefId: string; conversationId: string }) {
+    const brief = this.briefs.get(briefId);
+    if (!brief || brief.firstConversationId !== null || brief.firstConversationBy !== null) return false;
+    this.briefs.set(briefId, { ...brief, firstConversationId: conversationId });
+    return true;
+  }
+
+  async markFirstConversation({ briefId, conversationId, by }: { briefId: string; conversationId: string; by: FirstConversationBy }): Promise<FirstConversationMark> {
+    const brief = this.briefs.get(briefId);
+    if (brief?.firstConversationId !== conversationId) return "stale";
+    if (brief.firstConversationBy !== null) return brief.firstConversationBy === by ? "same" : "different";
+    const at = this.now();
+    this.briefs.set(briefId, { ...brief, firstConversationBy: by, firstConversationAnsweredAt: at, setupCompletedAt: at });
+    return "marked";
   }
 
   async claimCardAnswer({ briefId, cardId, answerDigest }: { briefId: string; cardId: string; answerDigest: string }): Promise<CardAnswerClaim> {

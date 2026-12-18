@@ -74,7 +74,15 @@ const fallbackUsageContext = (): Omit<ModelCallUsageContext, "operation"> => ({
   attemptKey: "agent_step",
 });
 
+/**
+ * A request offered no tools is the run's answer. Measured live, an empty catalog under the protocol
+ * read as "nothing left to do": after a call whose result the user sees, such as a card, the model
+ * answered with empty text, and the user got the card with no words around it.
+ */
+const NO_TOOLS_INSTRUCTIONS = `No tools are offered for this response: "tool_calls" MUST be empty, and "text" is your reply to the user, which must not be empty.`;
+
 const buildSystemPrompt = (input: ModelToolCallRequest): string => {
+  if (input.toolSchemas.length === 0) return `${input.systemPrompt}\n\n${PROTOCOL_INSTRUCTIONS}\n\n${NO_TOOLS_INSTRUCTIONS}`;
   const toolCatalog = input.toolSchemas.map(formatToolForCatalog).join("\n");
   return `${input.systemPrompt}\n\n${PROTOCOL_INSTRUCTIONS}\n\nTools:\n${toolCatalog}`;
 };

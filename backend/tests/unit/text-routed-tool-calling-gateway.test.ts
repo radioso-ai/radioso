@@ -159,6 +159,19 @@ describe("TextRoutedToolCallingGateway.request", () => {
     expect(sp).toContain("(query: string)");
   });
 
+  it("asks a request offered no tools for its reply in words, with no empty catalog to read as nothing to say", async () => {
+    const client = stubTextClient(() => '{"text":"ok","tool_calls":[]}');
+    const gateway = new TextRoutedToolCallingGateway(client);
+    await gateway.request(buildRequest({ toolSchemas: [] }));
+    await gateway.request(buildRequest());
+
+    const [withoutTools, withTools] = client.calls.map((call) => call.systemPrompt ?? "");
+    expect(withoutTools).not.toContain("Tools:");
+    expect(withoutTools).toMatch(/no tools/iu);
+    expect(withoutTools).toMatch(/"text" is your reply[^.]*must not be empty/iu);
+    expect(withTools).not.toMatch(/no tools/iu);
+  });
+
   it("marks its exact stable system instructions and supplied-order tool catalog reusable", async () => {
     const client = stubTextClient(() => '{"text":"ok","tool_calls":[]}');
     const gateway = new TextRoutedToolCallingGateway(client);

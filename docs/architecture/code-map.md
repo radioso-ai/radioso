@@ -2750,10 +2750,11 @@ A brief runs its interview in the Ray conversation it is bound to
 onboarding mode, the context block Ray reads, what Ray's onboarding tools record,
 and the `sources`, `question` and `first_answer` cards with what a click on each
 answers (`domain/interviewCards.ts`). `app/composition/onboardingCopilot.ts`
-implements Ray's mode, context, tool and card ports over it, and posts the brief's
-`onboarding.opened` and first-answer lines into the thread through Ray's
-proactive messages, so onboarding reaches Ray only through the `OnboardingMessages`
-port.
+builds Ray's onboarding mode over it as one `CopilotModeContribution` (its
+cards, which turns run in it, the brief block they read, and the ports its tools
+call) and posts the brief's `onboarding.opened` and first-answer lines into the
+thread through Ray's proactive messages, so onboarding reaches Ray only through
+the `OnboardingMessages` port.
 See the module brief in `backend/src/modules/onboarding/README.md`.
 
 Public surfaces and contracts:

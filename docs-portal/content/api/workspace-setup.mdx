@@ -61,7 +61,7 @@ The step fields `skippedSteps`, `hasNotifyDestination`, and `hasNotifyDeliveryCo
 
 The brief is what an operator and Ray fill to set an agent up: the material the agent reads, the operator's answers, and the draft's first answer to a question the operator asked. Each agent has one brief, bound to the teammate who starts it, so these routes take a signed-in session and the agent management permission.
 
-Start the default agent's brief, or name one with `agentId`. A second call returns the same brief with `200`. Starting a brief also opens the teammate's Ray conversation for it, named by `copilotConversationId`, where [Ray interviews them](/operators/copilot#set-up-a-new-agent-with-ray) and posts the first answer when it is ready:
+Start the default agent's brief, or name one with `agentId`. A second call returns the same brief with `200`. Starting a brief also opens the teammate's Ray conversation for it, named by `copilotConversationId`, where [Ray interviews them](/operators/copilot#set-up-a-new-agent-with-ray) and posts the first answer when it is ready. If the teammate deletes that conversation, their next start opens another and posts the first answer there too:
 
 ```bash
 curl -sS -b cookies.txt -X POST \

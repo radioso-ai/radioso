@@ -58,10 +58,12 @@ documented in `docs-portal/content/api/workspace-setup.mdx`.
 `briefService.ts` is the service the onboarding routes call:
 
 - `startBrief` opens the agent's brief, bound to the teammate who starts it; one
-  brief per agent. For that teammate it also opens the brief's Ray conversation,
-  binds it (`copilot_conversation_id`), and posts `onboarding.opened` there with the
-  sources card. A brief whose conversation was deleted gets a new one on its next
-  start.
+  brief per agent. For that teammate it also opens the brief's Ray conversation and
+  binds it (`copilot_conversation_id`); a brief whose conversation was deleted gets
+  a new one on its next start. Every start by that teammate posts
+  `onboarding.opened` with the sources card and, once the brief holds it, the first
+  answer (`threadPosts.ts`). Each post is keyed by its conversation and event, so a
+  post already there adds nothing and one a stop or a deleted thread lost arrives.
 - `addSource` takes a public site, uploaded files, pasted text, or `tell_myself`.
   A site is registered as a document source at once through the crawler's
   `registerSource`, so its address lives on the source; a site the workspace
@@ -221,21 +223,27 @@ waits on (`openCard`) and the cards Ray may show next (`allowedCards`).
 
 `domain/interviewCards.ts` plans the interview as a pure function: material first,
 then the operator's own question, then the verdict on the first answer, then the
-procedure. Ray shows only question cards, and only the ones the plan allows; the
-sources and first-answer cards arrive with the event they report. Ray's tools record
-through the same service the routes call: `addSource` for a site, pasted text or
-`tell_myself`, and `recordAnswer` for `first_question`, `procedure`, `notes`, and
-`correction`, the operator's words on the first answer, which is kept as a note and
-marks the verdict `not_quite`. `voice_adjustment` is refused with `slot_not_open`:
-the brief holds no voice to adjust.
+procedure. Ray shows the question cards the plan allows and the sources card until
+the brief is signed, so files can follow a site; the first-answer card arrives with
+the event that reports it. Ray's tools record through the same service the routes
+call: `addSource` for a site, pasted text or `tell_myself`, and `recordAnswer` for
+`first_question`, `procedure` and `notes`. Ray records the operator's verdict on
+the first answer as `first_answer`, `right` or `not_quite` with an optional
+correction, which is also kept as a note once. `first_answer_verdict` holds the
+digest of the question its answer was to; a verdict on an earlier question's answer
+is no verdict on the current one, so the plan asks again.
 
 A card's answer is the click on it: a site, files, text or `tellMyself` on the
-sources card, a guess by its place or a skip on a question card, a verdict and an
-optional correction on the first-answer card. Each card takes one answer:
-`claimCardAnswer` stores the answer's digest under the card in
-`onboarding_briefs.observed.cardAnswers` in one update, a repeat of the same answer
-reads `recorded`, a different one `already_answered`, and an answer that fails to
-apply gives the card back.
+sources card, a guess by its place and its words or a skip on a question card, a
+verdict and an optional correction on the first-answer card. A card the brief no
+longer asks is refused with `card_stale` before anything is kept: a question
+answered since, a guess whose words at that place changed, a first answer to an
+earlier question, or any card on a signed or completed brief. Each card takes one
+answer: `claimCardAnswer` stores the answer's digest under the card in
+`onboarding_briefs.observed.cardAnswers` in one update, a different answer reads
+`already_answered`, and a repeat of the same one is applied again, because the first
+try may have stopped between claiming and recording. An answer that fails to apply
+gives the card back.
 
 ## What the outcomes mean
 

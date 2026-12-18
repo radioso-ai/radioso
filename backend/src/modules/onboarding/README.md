@@ -80,11 +80,12 @@ enums only. A job whose precondition is gone is skipped with a typed reason.
 - `onboarding.rank_pages` picks up to three of a site's discovered pages that answer
   the first question (`prompts/onboarding/rank-pages.md`) and stores them in
   `ranked_pages`.
-- `onboarding.start_crawl` starts a site's crawl once, seeded with the ranked pages.
-  It asks the crawler for the deployment's page limit with `reserveDocuments: 10`,
-  so the crawl stops ten documents short of the plan's room and uploads still fit;
-  the source keeps the requested limit, and the crawl reads `limitedByPlan` when the
-  plan's cap binds. Its triggers (60 seconds after the site, the question skipped,
+- `onboarding.start_crawl` starts a site's crawl once through the crawler's
+  `enqueueOnSavedSettings`: the crawl runs on the source's saved page limit and URL
+  patterns, so a site the workspace already crawls keeps its own, and takes the
+  ranked pages as seeds and `reserveDocuments: 10` for this run only. The crawl stops
+  ten documents short of the plan's room, so uploads still fit, writes nothing to
+  the source, and reads `limitedByPlan` when the plan's cap binds. Its triggers (60 seconds after the site, the question skipped,
   the ranking stored, the operator giving the site again) each have their own key;
   the first one starts the crawl. The timer waits while a question is recorded and
   its ranking is not stored; a ranking that gives up starts the crawl unranked.

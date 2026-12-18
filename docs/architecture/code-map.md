@@ -2276,6 +2276,10 @@ as `limitedByPlan`; a plan refusal mid-crawl ends the crawl the same way.
 `WebsiteCrawlJobService.registerSource` registers a site's document source without
 crawling it: a source the workspace already has comes back untouched, and a new one
 is refused before it is created when the plan has no room past the reserve.
+`enqueueOnSavedSettings` starts a crawl on the limit and policy a site's source saved
+and writes nothing to the source; its seeds and reserve shape that run only.
+Onboarding starts its crawls through it, while `enqueue` saves the limit and policy
+its caller asks for.
 `createRadiosoSiteUrlDiscovery` in `radiosoCrawlerProvider.ts` over
 `packages/crawler/src/transport/discoverSiteUrls.ts` lists a site's candidate
 pages without crawling it. The dashboard's controls are

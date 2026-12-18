@@ -218,6 +218,19 @@ export interface CopilotOperatorMessage {
   createdAt: string
 }
 
+/**
+ * A card a Ray message carries, presented from server state on every read and on the live `card`
+ * event alike. `data` is the card type's own shape; the surface that renders a type narrows it.
+ */
+export interface CopilotMessageCard {
+  cardId: string
+  cardType: string
+  data: Record<string, unknown>
+  answeredAt: string | null
+  /** The operator message that answered the card: the thread shows it as the card's receipt. */
+  answerMessageId: string | null
+}
+
 export interface CopilotAnswerMessage {
   id: string
   role: 'copilot'
@@ -226,6 +239,8 @@ export interface CopilotAnswerMessage {
   outcome: CopilotOutcomeStatus
   activity: CopilotActivitySummary[]
   proposals: CopilotProposalSummary[]
+  /** Absent from servers that predate message cards. */
+  cards?: CopilotMessageCard[]
 }
 
 export type CopilotMessage = CopilotOperatorMessage | CopilotAnswerMessage
@@ -234,10 +249,23 @@ export interface CopilotConversationDetail extends CopilotConversationSummary {
   messages: CopilotMessage[]
 }
 
+/** A click on a card, settled before Ray's turn runs; `message` is then the label clicked. */
+export interface CopilotCardAnswer {
+  cardId: string
+  answer: Record<string, unknown>
+}
+
 export interface CopilotTurnRequest {
   conversationId: string | null
   message: string
   pageContext: CopilotPageContext
+  cardAnswer?: CopilotCardAnswer
+}
+
+/** The newest message of a conversation, read to notice a message Ray wrote while nobody was typing. */
+export interface CopilotConversationHead {
+  latestMessageId: string | null
+  status: CopilotConversationStatus
 }
 
 export interface CopilotConversationEvent {
@@ -284,6 +312,7 @@ export interface CopilotStreamHandlers {
   onConversation?: (event: CopilotConversationEvent) => void
   onActivity?: (event: CopilotActivityEvent) => void
   onProposal?: (event: CopilotProposalEvent) => void
+  onCard?: (event: CopilotMessageCard) => void
   onChunk?: (event: CopilotChunkEvent) => void
   onOutcome?: (event: CopilotOutcomeEvent) => void
   onDone?: () => void
@@ -403,6 +432,9 @@ export const streamCopilotEvents = async (
       case 'proposal':
         handlers.onProposal?.(payload as unknown as CopilotProposalEvent)
         break
+      case 'card':
+        handlers.onCard?.(payload as unknown as CopilotMessageCard)
+        break
       case 'chunk': {
         const event = payload as unknown as CopilotChunkEvent
         answer += event.text
@@ -464,6 +496,10 @@ export const copilotApi = {
 
   getConversation(conversationId: string, signal?: AbortSignal): Promise<CopilotConversationDetail> {
     return request(copilotPath(`/conversations/${encodeURIComponent(conversationId)}`), { method: 'GET', signal }, { withSession: true })
+  },
+
+  getConversationHead(conversationId: string, signal?: AbortSignal): Promise<CopilotConversationHead> {
+    return request(copilotPath(`/conversations/${encodeURIComponent(conversationId)}/head`), { method: 'GET', signal }, { withSession: true })
   },
 
   getProposal(proposalId: string, signal?: AbortSignal, workspaceId?: string): Promise<CopilotProposalDetail> {

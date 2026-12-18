@@ -37,3 +37,28 @@ export const decidePollRetry = ({
   const retryAfterMs = (getApiErrorRetryAfterSeconds(error) ?? 0) * 1000
   return { action: 'retry', delayMs: Math.max(Math.min(maxDelayMs, backoff), retryAfterMs, intervalMs) }
 }
+
+interface PollCadence {
+  /** The screen waits on something the poll will bring: a reading in progress, a message expected. */
+  waiting: boolean
+  visible: boolean
+  activeMs: number
+  idleMs: number
+}
+
+/** A poll's interval: fast while the screen waits on something and the tab is visible, slow otherwise. */
+export const pollCadenceMs = ({ waiting, visible, activeMs, idleMs }: PollCadence): number =>
+  waiting && visible ? activeMs : idleMs
+
+/**
+ * The delay before a poll's next read: its cadence after a good read, and after a failed one the
+ * doubling back-off from that cadence, or a stop when the failure never clears on its own.
+ */
+export const nextPollDelay = (
+  cadence: PollCadence & { maxDelayMs?: number },
+  failure: { error: unknown; consecutiveFailures: number } | null,
+): PollRetryDecision => {
+  const intervalMs = pollCadenceMs(cadence)
+  if (!failure) return { action: 'retry', delayMs: intervalMs }
+  return decidePollRetry({ ...failure, intervalMs, maxDelayMs: cadence.maxDelayMs })
+}

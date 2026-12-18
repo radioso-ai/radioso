@@ -1,16 +1,13 @@
 'use client'
 
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
-import { ChevronDown, ExternalLink, MessageSquare, MoreHorizontal, Plus, Trash2, Wrench } from 'lucide-react'
+import { ChevronDown, ExternalLink, MessageSquare, MoreHorizontal, Plus, Trash2 } from 'lucide-react'
 
 import { ChatComposer } from '@/components/chat/chat-composer'
-import { ChatTurn } from '@/components/chat/chat-turn'
-import { AssistantAvatar } from '@/components/chat/public-chat-bubble-view'
-import { AssistantMarkdownContent } from '@/components/dashboard/chat-markdown'
 import { CopilotEmptyState } from './copilot-empty-state'
-import { CopilotProposalCard } from './copilot-proposal-card'
+import { CopilotThread } from './copilot-thread'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -21,7 +18,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -40,14 +36,9 @@ import {
   buildCopilotPageContext,
   copilotApi,
   isCopilotApiErrorStatus,
-  type CopilotActivityEvent,
   type CopilotAvailability,
-  type CopilotConversationDetail,
   type CopilotConversationSummary,
   type CopilotEntityReference,
-  type CopilotOutcomeStatus,
-  type CopilotProposalEvent,
-  type CopilotProposalSummary,
 } from '@/lib/api-copilot'
 import { getApiErrorMessage } from '@/lib/api-error'
 import { workspaceDashboardHref } from '@/lib/copilot-dashboard-path'
@@ -57,9 +48,10 @@ import {
   resolveCopilotEntityLabel,
   useCopilotContext,
   type CopilotEntity,
-  type CopilotLocalMessage,
 } from '@/lib/copilot-context'
-import { RAY_AVATAR_URL, RAY_NAME } from '@/lib/ray'
+import { scrollMessagesOf } from '@/lib/copilot/thread-state'
+import { useCopilotThread } from '@/lib/copilot/use-copilot-thread'
+import { RAY_NAME } from '@/lib/ray'
 import { relativeTimestamp } from '@/lib/relative-time'
 import { useChatScroll } from '@/hooks/use-chat-scroll'
 import { cn } from '@/lib/utils'
@@ -75,93 +67,6 @@ const PAGE_VIEW_LABELS: Record<string, string> = {
   evals: 'Evals',
   copilot: RAY_NAME,
   other: 'Dashboard',
-}
-
-const outcomeLabel = (outcome: CopilotOutcomeStatus) => {
-  if (outcome === 'budget_exhausted') return 'Budget exhausted'
-  if (outcome === 'failed') return 'Turn failed'
-  return 'Completed'
-}
-
-const messageFromDetail = (detail: CopilotConversationDetail): CopilotLocalMessage[] => detail.messages.map((message) => (
-  message.role === 'copilot' ? { ...message, proposals: message.proposals ?? [] } : message
-))
-
-function ActivityLines({ activities, live = false }: { activities: CopilotActivityEvent[]; live?: boolean }) {
-  const [expanded, setExpanded] = useState(live)
-  const [prevLive, setPrevLive] = useState(live)
-  if (live !== prevLive) {
-    setPrevLive(live)
-    if (!live) setExpanded(false)
-  }
-  if (activities.length === 0) return null
-
-  if (!expanded) {
-    return (
-      <button
-        type="button"
-        className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/30 px-3 py-1 text-xs text-muted-foreground hover:bg-muted/50"
-        onClick={() => setExpanded(true)}
-      >
-        Looked at {activities.length} {activities.length === 1 ? 'source' : 'sources'}
-        <ChevronDown className="size-3 shrink-0" aria-hidden />
-      </button>
-    )
-  }
-
-  return (
-    <div className="space-y-1.5 rounded-md border border-border/70 bg-muted/20 p-3" aria-label="Ray activity">
-      {activities.map((activity, index) => (
-        <div className="flex items-center gap-2 text-xs text-muted-foreground" key={`${activity.toolCallId}-${index}`}>
-          <Wrench className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          <span className="min-w-0 flex-1 truncate">{activity.tool}</span>
-          {activity.stage === 'started' ? (
-            <span className="flex size-2 shrink-0" aria-label="In progress">
-              <span className="size-2 rounded-full bg-secondary animate-pulse" aria-hidden />
-            </span>
-          ) : (
-            <span className={activity.stage === 'failed' ? 'text-destructive' : 'text-muted-foreground'}>{activity.stage}</span>
-          )}
-        </div>
-      ))}
-      <button type="button" className="text-[11px] text-primary hover:underline" onClick={() => setExpanded(false)}>
-        Collapse activity
-      </button>
-      {live ? <p className="sr-only" role="status">Ray is running</p> : null}
-    </div>
-  )
-}
-
-function EntityChips({
-  activities,
-  entities,
-  onOpen,
-}: {
-  activities: CopilotActivityEvent[]
-  entities: readonly CopilotEntity[]
-  onOpen: (entity: CopilotEntityReference) => void
-}) {
-  const linked = activities
-    .map((activity) => activity.entity)
-    .filter((entity): entity is CopilotEntityReference => Boolean(entity))
-    .filter((entity, index, all) => all.findIndex((candidate) => candidate.type === entity.type && candidate.id === entity.id) === index)
-  if (linked.length === 0) return null
-
-  return (
-    <div className="flex flex-wrap items-center gap-2" aria-label="Read during this turn">
-      <span className="text-xs text-muted-foreground">Read during this turn</span>
-      {linked.map((entity) => (
-        <button
-          type="button"
-          key={`${entity.type}:${entity.id}`}
-          className="rounded-full border border-border px-2.5 py-1 text-xs hover:border-primary/60 hover:text-primary"
-          onClick={() => onOpen(entity)}
-        >
-          {resolveCopilotEntityLabel(entities, entity.type, entity.id)}
-        </button>
-      ))}
-    </div>
-  )
 }
 
 function ConversationList({
@@ -286,41 +191,16 @@ export function CopilotChatSurface({
   // let Ray's answer stream in below it (reuses the shared chat scroll manager).
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const messagesEndRef = useRef<HTMLDivElement | null>(null)
-  const scrollMessages = useMemo(
-    () => session.messages.map((message) => ({
-      id: message.id,
-      role: message.role === 'operator' ? 'user' : 'assistant',
-      status: message.role === 'copilot' && message.streaming ? 'streaming' : 'complete',
-    })),
-    [session.messages],
-  )
+  const scrollMessages = useMemo(() => scrollMessagesOf(session.messages), [session.messages])
   useChatScroll({ messages: scrollMessages, containerRef: scrollContainerRef, sentinelRef: messagesEndRef })
 
-  const updateSession = useCallback((update: (current: typeof session) => typeof session) => {
-    setSession(update)
-  }, [setSession])
-
-  const loadConversations = useCallback(async () => {
-    const response = await copilotApi.listConversations()
-    updateSession((current) => ({ ...current, conversations: response.conversations }))
-    return response.conversations
-  }, [updateSession])
-
-  const loadConversation = useCallback(async (conversationId: string) => {
-    updateSession((current) => ({ ...current, isLoadingConversation: true, error: null }))
-    try {
-      const detail = await copilotApi.getConversation(conversationId)
-      updateSession((current) => ({
-        ...current,
-        selectedConversationId: detail.id,
-        messages: messageFromDetail(detail),
-        conversationBusy: detail.status === 'running',
-        isLoadingConversation: false,
-      }))
-    } catch (loadError) {
-      updateSession((current) => ({ ...current, error: getApiErrorMessage(loadError, 'Could not load this Ray conversation.'), isLoadingConversation: false }))
-    }
-  }, [updateSession])
+  const thread = useCopilotThread({
+    state: session,
+    setState: setSession,
+    pageContext: () => buildCopilotPageContext(routeState, entities, session.selection),
+    listConversations: true,
+  })
+  const { loadConversations, loadConversation } = thread
 
   useEffect(() => {
     let disposed = false
@@ -328,7 +208,7 @@ export function CopilotChatSurface({
       try {
         const effectiveAvailability = initialAvailability ?? (await copilotApi.getAvailability())
         if (disposed) return
-        updateSession((current) => ({ ...current, availability: effectiveAvailability }))
+        setSession((current) => ({ ...current, availability: effectiveAvailability }))
         if (effectiveAvailability.available !== true) return
         const items = await loadConversations()
         if (disposed) return
@@ -337,11 +217,11 @@ export function CopilotChatSurface({
         }
       } catch (bootstrapError) {
         if (disposed) return
-        updateSession((current) => isCopilotApiErrorStatus(bootstrapError, 403)
+        setSession((current) => isCopilotApiErrorStatus(bootstrapError, 403)
           ? { ...current, permissionDenied: true, isLoading: false }
           : { ...current, error: getApiErrorMessage(bootstrapError, 'Could not load Ray.'), isLoading: false })
       } finally {
-        if (!disposed) updateSession((current) => ({ ...current, isLoading: false }))
+        if (!disposed) setSession((current) => ({ ...current, isLoading: false }))
       }
     }
     void bootstrap()
@@ -351,12 +231,12 @@ export function CopilotChatSurface({
   }, [])
 
   useEffect(() => {
-    if (initialAvailability) updateSession((current) => ({ ...current, availability: initialAvailability }))
-  }, [initialAvailability, updateSession])
+    if (initialAvailability) setSession((current) => ({ ...current, availability: initialAvailability }))
+  }, [initialAvailability, setSession])
 
   const startNewConversation = () => {
     if (session.isRunning) return
-    updateSession((current) => ({
+    setSession((current) => ({
       ...current,
       selectedConversationId: null,
       messages: [],
@@ -372,133 +252,15 @@ export function CopilotChatSurface({
     try {
       await copilotApi.deleteConversation(session.selectedConversationId)
       const remaining = session.conversations.filter((conversation) => conversation.id !== session.selectedConversationId)
-      updateSession((current) => ({ ...current, conversations: remaining }))
+      setSession((current) => ({ ...current, conversations: remaining }))
       if (remaining[0]) await loadConversation(remaining[0].id)
       else startNewConversation()
     } catch (deleteError) {
-      updateSession((current) => ({ ...current, error: getApiErrorMessage(deleteError, 'Could not delete this Ray conversation.') }))
+      setSession((current) => ({ ...current, error: getApiErrorMessage(deleteError, 'Could not delete this Ray conversation.') }))
     }
   }
 
-  const handleActivity = (assistantId: string, event: CopilotActivityEvent) => {
-    updateSession((current) => ({
-      ...current,
-      messages: current.messages.map((message) => message.id === assistantId && message.role === 'copilot'
-        ? { ...message, liveActivity: [...(message.liveActivity ?? []), event] }
-        : message),
-    }))
-  }
-
-  const handleProposal = (assistantId: string, event: CopilotProposalEvent) => {
-    const proposal: CopilotProposalSummary = {
-      id: event.proposalId,
-      targetType: event.targetType,
-      targetLabel: event.targetLabel,
-      summary: event.summary,
-      status: 'pending',
-      ...(event.evidence ? { evidence: event.evidence } : {}),
-      ...(event.removal ? { removal: true } : {}),
-      ...(event.reach ? { reach: true } : {}),
-      ...(event.presentation ? { presentation: event.presentation } : {}),
-    }
-    updateSession((current) => ({
-      ...current,
-      messages: current.messages.map((message) => message.id === assistantId && message.role === 'copilot'
-        ? { ...message, proposals: [...(message.proposals ?? []).filter((item) => item.id !== proposal.id), proposal] }
-        : message),
-    }))
-  }
-
-  const handleSubmit = async (event?: Pick<FormEvent, 'preventDefault'>, retryMessage?: string) => {
-    event?.preventDefault()
-    const trimmed = (retryMessage ?? session.input).trim()
-    if (!trimmed || session.isRunning || session.conversationBusy || session.availability?.available !== true) return
-
-    const turnPageContext = buildCopilotPageContext(routeState, entities, session.selection)
-    const operatorMessage: CopilotLocalMessage = {
-      id: `operator-${Date.now()}`,
-      role: 'operator',
-      content: trimmed,
-      createdAt: new Date().toISOString(),
-    }
-    const assistantId = `copilot-${Date.now()}`
-    const assistantMessage: CopilotLocalMessage = {
-      id: assistantId,
-      role: 'copilot',
-      content: '',
-      createdAt: new Date().toISOString(),
-      outcome: 'completed',
-      activity: [],
-      proposals: [],
-      streaming: true,
-      liveActivity: [],
-    }
-    updateSession((current) => ({
-      ...current,
-      messages: [...current.messages, operatorMessage, assistantMessage],
-      input: '',
-      selection: null,
-      error: null,
-      isRunning: true,
-      conversationBusy: true,
-    }))
-
-    try {
-      const result = await copilotApi.streamTurn({
-        conversationId: session.selectedConversationId,
-        message: trimmed,
-        pageContext: turnPageContext,
-      }, {
-        onConversation: (conversation) => updateSession((current) => ({ ...current, selectedConversationId: conversation.conversationId })),
-        onActivity: (activity) => handleActivity(assistantId, activity),
-        onProposal: (proposal) => handleProposal(assistantId, proposal),
-        onChunk: (chunk) => updateSession((current) => ({
-          ...current,
-          messages: current.messages.map((message) => message.id === assistantId && message.role === 'copilot'
-            ? { ...message, content: `${message.content}${chunk.text}` }
-            : message),
-        })),
-        onOutcome: (outcome) => updateSession((current) => ({
-          ...current,
-          messages: current.messages.map((message) => message.id === assistantId && message.role === 'copilot'
-            ? { ...message, outcome: outcome.status }
-            : message),
-        })),
-      })
-
-      updateSession((current) => ({
-        ...current,
-        messages: current.messages.map((message) => message.id === assistantId && message.role === 'copilot'
-          ? { ...message, content: result.answer || message.content, outcome: result.outcome ?? message.outcome, streaming: false }
-          : message),
-        isRunning: false,
-      }))
-      if (result.conversationId) {
-        await loadConversation(result.conversationId)
-      } else {
-        updateSession((current) => ({ ...current, conversationBusy: false }))
-      }
-      await loadConversations()
-    } catch (turnError) {
-      if (isCopilotApiErrorStatus(turnError, 409)) {
-        updateSession((current) => ({ ...current, error: 'This conversation is already running. Input is disabled until it finishes.', conversationBusy: true, isRunning: false, messages: current.messages.filter((message) => message.id !== assistantId && message.id !== operatorMessage.id) }))
-      } else if (isCopilotApiErrorStatus(turnError, 503)) {
-        updateSession((current) => ({ ...current, availability: { available: false, reason: 'no_llm_capability', canManage: current.availability?.canManage === true }, conversationBusy: false, isRunning: false, messages: current.messages.filter((message) => message.id !== assistantId && message.id !== operatorMessage.id) }))
-      } else {
-        updateSession((current) => ({
-          ...current,
-          error: getApiErrorMessage(turnError, "Ray couldn't finish that turn."),
-          messages: current.messages.map((message) => message.id === assistantId && message.role === 'copilot'
-            ? { ...message, content: message.content || "Ray couldn't complete this turn.", outcome: 'failed', streaming: false }
-            : message),
-          conversationBusy: false,
-          isRunning: false,
-        }))
-      }
-    } finally {
-      updateSession((current) => ({ ...current, isRunning: false }))
-    }
-  }
+  const handleSubmit = (retryMessage?: string) => thread.submit({ message: retryMessage ?? session.input })
 
   // Auto-send questions queued on the copilot context via askRay. Only the panel
   // surface consumes them, and consumePendingQuestion clears the queue atomically,
@@ -512,7 +274,7 @@ export function CopilotChatSurface({
     if (session.isRunning || session.conversationBusy || session.isLoadingConversation) return
     const question = consumePendingQuestion()
     if (!question) return
-    void handleSubmitRef.current(undefined, question)
+    void handleSubmitRef.current(question)
   }, [askToken, mode, session.availability?.available, session.isRunning, session.conversationBusy, session.isLoadingConversation, consumePendingQuestion])
 
   const openEntity = (entity: CopilotEntityReference, targetAgentId?: string) => {
@@ -633,7 +395,7 @@ export function CopilotChatSurface({
                     view={pageContext.view}
                     entities={entities}
                     workspaceId={activeWorkspaceId}
-                    onPickPrompt={(question) => updateSession((current) => ({ ...current, input: question }))}
+                    onPickPrompt={(question) => setSession((current) => ({ ...current, input: question }))}
                     onOpenHref={(href) => {
                       // Like every other handoff out of the panel: the step's screen is where the operator goes next, and a panel left open there would keep suggesting a step they are about to finish.
                       closePanel()
@@ -642,51 +404,17 @@ export function CopilotChatSurface({
                   />
                 ) : (
                   <>
-                    {session.messages.map((message, index) => {
-                      const previousOperatorMessage = [...session.messages.slice(0, index)].reverse().find((candidate) => candidate.role === 'operator')
-                      const activities = message.role === 'copilot'
-                        ? message.liveActivity?.length
-                          ? message.liveActivity
-                          : message.activity.map((entry, activityIndex) => ({ toolCallId: `${message.id}-${activityIndex}`, tool: entry.tool, stage: entry.outcome, entity: entry.entity }))
-                        : []
-                      const proposals = message.role === 'copilot' ? message.proposals ?? [] : []
-                      const footer = message.role === 'copilot' ? (
-                        <>
-                          {activities.length > 0 ? (
-                            <div className="space-y-2">
-                              <ActivityLines activities={activities} live={message.streaming} />
-                              <EntityChips activities={activities} entities={entities} onOpen={openEntity} />
-                            </div>
-                          ) : null}
-                          {proposals.length > 0 ? (
-                            <div className="mt-4 space-y-3">
-                              {proposals.map((proposal) => (
-                                <CopilotProposalCard key={proposal.id} proposal={proposal} canApply={(session.availability?.applyableProposalTargets ?? []).includes(proposal.targetType)} defaultAgentId={pageContext.agentId} onOpenEntity={openEntity} onOpenDashboardPath={openDashboardPath} />
-                              ))}
-                            </div>
-                          ) : null}
-                          {!message.streaming && (message.outcome === 'budget_exhausted' || message.outcome === 'failed') ? (
-                            <div className="mt-4 flex flex-wrap items-center gap-2">
-                              <Badge variant="outline" className="border-destructive/40 text-destructive">{outcomeLabel(message.outcome)}</Badge>
-                              {previousOperatorMessage?.role === 'operator' ? <Button type="button" variant="outline" size="sm" onClick={(event) => void handleSubmit(event, previousOperatorMessage.content)}>Retry</Button> : null}
-                            </div>
-                          ) : null}
-                        </>
-                      ) : undefined
-
-                      return message.role === 'operator' ? (
-                        <ChatTurn key={message.id} messageId={message.id} role="user" userVariant="quiet">{message.content}</ChatTurn>
-                      ) : (
-                        <ChatTurn key={message.id} messageId={message.id} role="assistant" avatar={<AssistantAvatar avatarUrl={RAY_AVATAR_URL} label={RAY_NAME} className="size-8 ring-2 ring-secondary/50 ring-offset-2 ring-offset-background" />} streaming={message.streaming} footer={footer}>
-                          {message.content ? (
-                            <div className="border-l-2 border-secondary/40 pl-4 text-[15px] leading-7 [&>*+*]:mt-3 [&_li::marker]:text-muted-foreground [&_li]:leading-7 [&_ol]:space-y-1.5 [&_p]:leading-7 [&_strong]:font-semibold [&_strong]:text-foreground [&_ul]:space-y-1.5">
-                              <AssistantMarkdownContent content={message.content} />
-                            </div>
-                          ) : undefined}
-                        </ChatTurn>
-                      )
-                    })}
-                    {session.isRunning ? <p className="flex items-center gap-2 text-xs text-muted-foreground" role="status"><span className="size-2 rounded-full bg-secondary animate-pulse" aria-hidden />Ray is looking into it…</p> : null}
+                    <CopilotThread
+                      messages={session.messages}
+                      isRunning={session.isRunning}
+                      entities={entities}
+                      applyableProposalTargets={session.availability?.applyableProposalTargets ?? []}
+                      defaultAgentId={pageContext.agentId}
+                      onOpenEntity={openEntity}
+                      onOpenDashboardPath={openDashboardPath}
+                      onRetry={(message) => void handleSubmit(message)}
+                      runningLabel="Ray is looking into it…"
+                    />
                   </>
                 )}
                 <div ref={messagesEndRef} aria-hidden />
@@ -695,7 +423,7 @@ export function CopilotChatSurface({
             <div className={cn('border-t border-border bg-background p-4', mode === 'page' && 'sm:p-6')}>
               <ChatComposer
                 value={session.input}
-                onChange={(value) => updateSession((current) => ({ ...current, input: value }))}
+                onChange={(value) => setSession((current) => ({ ...current, input: value }))}
                 onSubmit={() => void handleSubmit()}
                 placeholder="Ask Ray to shed light on an agent…"
                 ariaLabel="Ask Ray"

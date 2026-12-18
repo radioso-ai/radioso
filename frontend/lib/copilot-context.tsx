@@ -36,6 +36,8 @@ export type CopilotEntity = CopilotPageEntity
 export type CopilotLocalMessage = CopilotMessage & {
   streaming?: boolean
   liveActivity?: CopilotActivityEvent[]
+  /** On an operator message sent as a card's answer, before the server's read names it the card's receipt. */
+  answersCardId?: string
 }
 
 export interface CopilotSessionState {

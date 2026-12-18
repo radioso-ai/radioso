@@ -151,6 +151,16 @@ describe("adding sources", () => {
     expect(jobs.ofKind("onboarding.assemble")).toHaveLength(2);
   });
 
+  it("waits for the job description once the procedure is recorded, so the assembly that finishes offers it", async () => {
+    const { service, start, briefs } = setup();
+    const brief = await start();
+    await service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "procedure", skip: true } });
+    expect((await briefs.find({ workspaceId: WORKSPACE, briefId: brief.id }))?.observed.jobDescriptionAwaited).toBeUndefined();
+
+    await service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "procedure", text: "Ask for the name, then hand the case to us." } });
+    expect((await briefs.find({ workspaceId: WORKSPACE, briefId: brief.id }))?.observed.jobDescriptionAwaited).toBe(true);
+  });
+
   it("adds an uploaded file per document, and refuses a document the workspace does not have", async () => {
     const { service, start, progress, jobs } = setup();
     progress.documentsById.set(BROCHURE, { documentId: BROCHURE, title: "brochure.pdf", status: "processing", failure: null });

@@ -18,6 +18,8 @@ export interface WebsiteCrawlCheckpoint {
   linksDroppedAtLimit?: boolean;
   /** Set once any slice could not read the site's robots.txt or a sitemap it lists; the crawl then never saw the whole site. */
   sitemapUnread?: boolean;
+  /** Set when the plan's remaining documents, not the caller's request, set the crawl's page limit. */
+  limitedByPlan?: boolean;
 }
 
 export const DEFAULT_WEBSITE_CRAWL_POLICY: WebsiteCrawlPolicy = {
@@ -38,6 +40,7 @@ export const emptyWebsiteCrawlCheckpoint = (): WebsiteCrawlCheckpoint => ({
   lastProcessedAt: null,
   linksDroppedAtLimit: false,
   sitemapUnread: false,
+  limitedByPlan: false,
 });
 
 const MAX_PATTERNS = 50;
@@ -137,5 +140,6 @@ export const normalizeWebsiteCrawlCheckpoint = (value: unknown): WebsiteCrawlChe
     lastProcessedAt: typeof record.lastProcessedAt === "string" ? record.lastProcessedAt : null,
     linksDroppedAtLimit: record.linksDroppedAtLimit === true,
     sitemapUnread: record.sitemapUnread === true,
+    limitedByPlan: record.limitedByPlan === true,
   };
 };

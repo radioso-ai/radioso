@@ -245,8 +245,10 @@ export class EnterpriseUsageLimitService implements UsageLimitPolicy, DocumentCa
   }
 
   async getDocumentCapacityUsage(input: { accountId?: string | null; workspaceId: string }): Promise<DocumentCapacityUsage> {
-    if (!input.accountId) return { storedDocuments: { used: 0, limit: null }, storedIndexedBytes: { used: 0, limit: null }, monthlyIndexedBytes: { used: 0, limit: null } };
-    const usage = await this.getAccountUsage(input.accountId);
+    // A caller that knows only the workspace gets its account's usage.
+    const accountId = await this.resolveAccountId(input);
+    if (!accountId) return { storedDocuments: { used: 0, limit: null }, storedIndexedBytes: { used: 0, limit: null }, monthlyIndexedBytes: { used: 0, limit: null } };
+    const usage = await this.getAccountUsage(accountId);
     return { storedDocuments: usage.storedDocuments, storedIndexedBytes: usage.storedIndexedBytes, monthlyIndexedBytes: usage.monthlyIndexedBytes };
   }
 

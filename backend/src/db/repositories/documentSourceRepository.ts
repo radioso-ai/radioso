@@ -148,6 +148,17 @@ export class DocumentSourceRepository implements DocumentSourceRepositoryPort {
     return Number(row?.count ?? "0");
   }
 
+  async countDocumentsBySource(sourceId: string, workspaceId: string): Promise<number> {
+    const row = await this.db
+      .selectFrom("documents")
+      .select((eb) => eb.fn.countAll<string>().as("count"))
+      .where("workspace_id", "=", workspaceId)
+      .where("source_id", "=", sourceId)
+      .executeTakeFirst();
+
+    return Number(row?.count ?? "0");
+  }
+
   async listByKindAndExternalIdPrefix(input: {
     workspaceId: string;
     kind: DocumentOriginKind;
@@ -165,6 +176,18 @@ export class DocumentSourceRepository implements DocumentSourceRepositoryPort {
       .execute();
 
     return rows.map((row) => mapDocumentSource(row as DocumentSourceRow));
+  }
+
+  async findByExternalId(input: { workspaceId: string; kind: DocumentOriginKind; externalId: string }): Promise<DocumentSourceRecord | null> {
+    const row = await this.db
+      .selectFrom("document_sources")
+      .select(documentSourceColumns)
+      .where("workspace_id", "=", input.workspaceId)
+      .where("kind", "=", input.kind)
+      .where("external_id", "=", input.externalId)
+      .executeTakeFirst();
+
+    return row ? mapDocumentSource(row as DocumentSourceRow) : null;
   }
 
   async upsertByExternalId(input: {

@@ -4,20 +4,25 @@ import {
 } from "@radioso/workspace-invalidation-contract";
 
 import type {
+  SourceBoundWebsiteCrawlJobRecord,
   SourceCrawlJobAdmission,
   WebsiteCrawlJobRecord,
   WebsiteCrawlJobRepositoryPort,
   WebsiteCrawlJobStatus,
 } from "../../db/repositories/websiteCrawlJobRepository.js";
-import { conflict, notFound } from "../../shared/domain/errors.js";
+import { conflict, notFound, usageLimitExceeded } from "../../shared/domain/errors.js";
 import type { AppLogger } from "../../shared/observability/logger.js";
+import type { TelemetryService } from "../../shared/observability/telemetry/telemetryService.js";
 import type { WebsiteCrawlJobDispatcherPort } from "./jobDispatcher.js";
 import { normalizeBaseUrl } from "./pageUrls.js";
+import { capCrawlToAllowance, type CrawlCap, type CrawlDocumentAllowancePort } from "./planCap.js";
+import { normalizeSeedUrls, type CrawlScopePort } from "./seedUrls.js";
 import { assertPublicWebsiteUrl } from "./urlPolicy.js";
 import type { WebsiteCrawlerDocumentIngestionPort } from "./service.js";
 import type { CrawlTrigger } from "./recrawlSchedule.js";
 import {
   DEFAULT_WEBSITE_CRAWL_POLICY,
+  emptyWebsiteCrawlCheckpoint,
   normalizeWebsiteCrawlPolicy,
   type WebsiteCrawlPolicy,
 } from "./policy.js";
@@ -37,6 +42,8 @@ interface WebsiteCrawlJobSummary {
   failedPageCount: number | null;
   skippedPageCount: number | null;
   failures: CrawlPageFailure[];
+  /** The crawl stopped at a page limit the plan's documents set, with pages of the site left unread. */
+  limitedByPlan: boolean;
   lastError: string | null;
   createdAt: string;
   updatedAt: string;
@@ -96,6 +103,9 @@ const extractFailures = (result: Record<string, unknown> | null): CrawlPageFailu
     .map((entry) => ({ sourceUrl: entry.sourceUrl, reason: entry.reason }));
 };
 
+const extractLimitedByPlan = (result: Record<string, unknown> | null): boolean =>
+  (result as { limitedByPlan?: unknown } | null)?.limitedByPlan === true;
+
 const toJobSummary = (record: WebsiteCrawlJobRecord): WebsiteCrawlJobSummary => ({
   id: record.id,
   requestedUrl: record.requestedUrl,
@@ -106,6 +116,7 @@ const toJobSummary = (record: WebsiteCrawlJobRecord): WebsiteCrawlJobSummary => 
   failedPageCount: extractFailedPageCount(record.result),
   skippedPageCount: extractSkippedPageCount(record.result),
   failures: extractFailures(record.result),
+  limitedByPlan: extractLimitedByPlan(record.result),
   lastError: record.lastError,
   createdAt: record.createdAt.toISOString(),
   updatedAt: record.updatedAt.toISOString(),
@@ -122,6 +133,11 @@ export class WebsiteCrawlJobService {
     logger?: Pick<AppLogger, "warn">;
     assertCrawlUrlAllowed?: (url: string) => Promise<void>;
     publisher?: WorkspaceInvalidationPublisher;
+    /** The plan's documents, which cap every crawl this service starts. Without one, no crawl is capped. */
+    documentAllowance?: CrawlDocumentAllowancePort;
+    /** The crawl's own scope rule, which decides which seeds are pages of the site. Without it a seed must share the base URL's host. */
+    crawlScope?: CrawlScopePort;
+    telemetry?: Pick<TelemetryService, "emit">;
   }) {
     this.publisher = dependencies.publisher ?? createNoopWorkspaceInvalidationPublisher();
   }
@@ -132,11 +148,20 @@ export class WebsiteCrawlJobService {
     url: string;
     limit: number;
     policy?: Partial<WebsiteCrawlPolicy>;
+    /**
+     * Pages the crawl reads first, in order, before the base URL and the sitemap. Only a crawl this
+     * call starts takes them: a source already crawling is never reordered, and the result says so.
+     */
+    seedUrls?: readonly string[];
   }): Promise<{
     jobId: string;
     sourceId: string | null;
     requestedUrl: string;
     status: "queued";
+    /** The crawl was started with at least one seed. False when no seed was valid or the source was already crawling. */
+    seeded: boolean;
+    /** The plan's remaining documents set the crawl's page limit below what was asked. */
+    limitedByPlan: boolean;
   }> {
     const requestedUrl = normalizeBaseUrl(input.url);
     await (this.dependencies.assertCrawlUrlAllowed ?? assertPublicWebsiteUrl)(requestedUrl);
@@ -144,6 +169,21 @@ export class WebsiteCrawlJobService {
       ...DEFAULT_WEBSITE_CRAWL_POLICY,
       ...(input.policy ?? {}),
     });
+    const seeds = await normalizeSeedUrls(
+      input.seedUrls ?? [],
+      requestedUrl,
+      (candidate, base) => this.seedInScope(candidate, base),
+    );
+    // Read-only, so a start the plan refuses leaves no source behind.
+    const existing = await this.dependencies.documentIngestionService.findWebsiteSource?.({
+      workspaceId: input.workspaceId,
+      url: requestedUrl,
+    }) ?? null;
+    const cap = await this.capToPlan({ ...input, sourceId: existing?.id ?? null });
+    const limitedByPlan = cap.kind === "capped";
+    const checkpoint = seeds.urls.length > 0 || limitedByPlan
+      ? { ...emptyWebsiteCrawlCheckpoint(), queuedUrls: seeds.urls, limitedByPlan }
+      : null;
     const source = await this.dependencies.documentIngestionService.resolveSource?.({
       workspaceId: input.workspaceId,
       source: {
@@ -151,6 +191,8 @@ export class WebsiteCrawlJobService {
         url: requestedUrl,
         config: {
           url: requestedUrl,
+          // The operator's own request. The plan caps each job, never the saved setting, so a
+          // later recrawl is capped by what the plan holds then.
           limit: input.limit,
           policy,
         },
@@ -159,16 +201,109 @@ export class WebsiteCrawlJobService {
         },
       },
     }) ?? null;
-    const jobInput = { accountId: input.accountId, workspaceId: input.workspaceId, requestedUrl, limit: input.limit, policy, trigger: "manual" as const };
+    const jobInput = {
+      accountId: input.accountId,
+      workspaceId: input.workspaceId,
+      requestedUrl,
+      limit: cap.limit,
+      policy,
+      trigger: "manual" as const,
+      ...(checkpoint ? { checkpoint } : {}),
+    };
+    let started: { job: WebsiteCrawlJobRecord; created: boolean };
     if (!source) {
-      return this.publishAndDispatch(await this.dependencies.repository.create({ ...jobInput, sourceId: null }));
+      started = { job: await this.dependencies.repository.create({ ...jobInput, sourceId: null }), created: true };
+    } else {
+      // A URL that names an existing source shares that source's one-crawl-at-a-time rule.
+      const admission = await this.dependencies.repository.createForSource({ ...jobInput, sourceId: source.id });
+      if (!admission) {
+        throw notFound("Source not found");
+      }
+      started = admission;
     }
-    // A URL that names an existing source shares that source's one-crawl-at-a-time rule.
-    const admission = await this.dependencies.repository.createForSource({ ...jobInput, sourceId: source.id });
-    if (!admission) {
-      throw notFound("Source not found");
+    const result = started.created
+      ? await this.publishAndDispatch(started.job)
+      : await this.admit({ job: started.job as SourceBoundWebsiteCrawlJobRecord, created: false });
+    if (started.created) {
+      await this.reportStart({
+        workspaceId: input.workspaceId,
+        jobId: started.job.id,
+        seeds,
+        cap: cap.kind === "capped" ? { requested: input.limit, effective: cap.limit, remaining: cap.remaining } : null,
+      });
     }
-    return this.admit(admission);
+    return {
+      ...result,
+      seeded: started.created && seeds.urls.length > 0,
+      limitedByPlan: started.created && limitedByPlan,
+    };
+  }
+
+  /**
+   * The page limit the plan lets this crawl start with. A refusal when the plan has no room for a
+   * single page, so the crawl is never queued only to be stopped at its first one.
+   */
+  private async capToPlan(input: {
+    accountId?: string | null;
+    workspaceId: string;
+    sourceId: string | null;
+    limit: number;
+  }): Promise<Exclude<CrawlCap, { kind: "exhausted" }>> {
+    const allowance = await this.dependencies.documentAllowance?.documentAllowance({
+      accountId: input.accountId,
+      workspaceId: input.workspaceId,
+      sourceId: input.sourceId,
+    }) ?? null;
+    const cap = capCrawlToAllowance({ requested: input.limit, allowance });
+    if (cap.kind === "exhausted") {
+      throw usageLimitExceeded(
+        `The plan's document limit is reached: ${cap.used} of ${cap.limit} documents are stored, so there is no room to add pages. Remove documents or choose a plan with a higher limit.`,
+        { resource: "stored_documents", limit: cap.limit, used: cap.used },
+      );
+    }
+    return cap;
+  }
+
+  private async seedInScope(candidate: string, base: string): Promise<boolean> {
+    if (this.dependencies.crawlScope) return this.dependencies.crawlScope.isInScope(candidate, base);
+    return new URL(candidate).host === new URL(base).host;
+  }
+
+  /** Counts only, so an operator can see a crawl was seeded or held back by the plan without any page address. */
+  private async reportStart(input: {
+    workspaceId: string;
+    jobId: string;
+    seeds: { urls: string[]; dropped: number };
+    cap: { requested: number; effective: number; remaining: number } | null;
+  }): Promise<void> {
+    const telemetry = this.dependencies.telemetry;
+    if (!telemetry) return;
+    const correlation = { workspaceId: input.workspaceId, jobId: input.jobId };
+    try {
+      if (input.seeds.urls.length > 0 || input.seeds.dropped > 0) {
+        await telemetry.emit({
+          eventType: "website_crawl.seeded",
+          correlation,
+          metrics: { seedsAccepted: input.seeds.urls.length, seedsDropped: input.seeds.dropped },
+        });
+      }
+      if (input.cap) {
+        await telemetry.emit({
+          eventType: "website_crawl.limited_by_plan",
+          correlation,
+          metrics: {
+            requestedLimit: input.cap.requested,
+            effectiveLimit: input.cap.effective,
+            documentsRemaining: input.cap.remaining,
+          },
+        });
+      }
+    } catch (error) {
+      this.dependencies.logger?.warn(
+        { role: "website-crawl-job-service", jobId: input.jobId, workspaceId: input.workspaceId, err: error },
+        "Website crawl telemetry could not be recorded",
+      );
+    }
   }
 
   async enqueueForSource(input: {
@@ -192,19 +327,32 @@ export class WebsiteCrawlJobService {
       ...DEFAULT_WEBSITE_CRAWL_POLICY,
       ...(input.policy ?? {}),
     });
+    // The source's own pages count toward what it may hold, since a recrawl replaces them.
+    const cap = await this.capToPlan(input);
+    const limitedByPlan = cap.kind === "capped";
     const admission = await this.dependencies.repository.createForSource({
       accountId: input.accountId,
       workspaceId: input.workspaceId,
       sourceId: input.sourceId,
       requestedUrl,
-      limit: input.limit,
+      limit: cap.limit,
       policy,
       trigger: input.trigger ?? "manual",
+      ...(limitedByPlan ? { checkpoint: { ...emptyWebsiteCrawlCheckpoint(), limitedByPlan } } : {}),
     });
     if (!admission) {
       throw notFound("Source not found");
     }
-    return this.admit(admission);
+    const result = await this.admit(admission);
+    if (admission.created) {
+      await this.reportStart({
+        workspaceId: input.workspaceId,
+        jobId: admission.job.id,
+        seeds: { urls: [], dropped: 0 },
+        cap: cap.kind === "capped" ? { requested: input.limit, effective: cap.limit, remaining: cap.remaining } : null,
+      });
+    }
+    return result;
   }
 
   /**

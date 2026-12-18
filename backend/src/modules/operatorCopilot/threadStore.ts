@@ -20,6 +20,19 @@ export interface CopilotThreadHead {
   readonly status: CopilotConversation["status"];
 }
 
+/** A message the server writes into a thread outside a turn, with what it carries. */
+export interface CopilotPostedMessage {
+  readonly workspaceId: string;
+  readonly conversationId: string;
+  /** Derived from the event it reports, so a rerun of the same post finds the first one. */
+  readonly messageId: string;
+  /** May be empty: the card or proposal it carries then speaks for it. */
+  readonly content: string;
+  readonly attach?:
+    | { readonly card: { readonly cardId: string; readonly cardType: string; readonly cardRef: Readonly<Record<string, unknown>> } }
+    | { readonly proposal: { readonly proposalId: string } };
+}
+
 /**
  * Reads and writes on Ray's threads beyond a turn's own messages: the cards its messages carry,
  * the head an open view polls, and what the onboarding turn cap counts. Kept apart from
@@ -42,4 +55,9 @@ export interface CopilotThreadStore {
   /** Gives the claim back when the owner refused the answer, so the operator can answer again. */
   releaseCardAnswer(input: { workspaceId: string; cardId: string }): Promise<void>;
   recordCardAnswerMessage(input: { workspaceId: string; cardId: string; answerMessageId: string }): Promise<void>;
+  /**
+   * Writes a completed Ray message and its card or proposal in one transaction. `duplicate` when a
+   * message with this id is already there: the post happened, and nothing is written twice.
+   */
+  postMessage(input: CopilotPostedMessage): Promise<"posted" | "duplicate">;
 }

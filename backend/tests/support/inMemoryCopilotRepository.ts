@@ -9,6 +9,7 @@ import type {
   CopilotProposalClaim,
   CopilotRepositoryPort,
   CopilotRetentionPort,
+  CopilotPostedMessage,
   CopilotStoredCard,
   CopilotThreadHead,
   CopilotThreadStore,
@@ -157,6 +158,20 @@ export class InMemoryCopilotRepository implements CopilotRepositoryPort, Copilot
 
   async recordCardAnswerMessage(input: { workspaceId: string; cardId: string; answerMessageId: string }): Promise<void> {
     this.replaceCards((card) => card.id === input.cardId && card.workspaceId === input.workspaceId, (card) => ({ ...card, answerMessageId: input.answerMessageId }));
+  }
+
+  async postMessage(input: CopilotPostedMessage): Promise<"posted" | "duplicate"> {
+    if (this.messages.some((message) => message.id === input.messageId)) return "duplicate";
+    this.messages.push({ id: input.messageId, conversationId: input.conversationId, role: "copilot", content: input.content, outcome: "completed", activity: [], createdAt: new Date() });
+    if (input.attach && "card" in input.attach) {
+      const { cardId, cardType, cardRef } = input.attach.card;
+      this.cards.push({ id: cardId, workspaceId: input.workspaceId, conversationId: input.conversationId, messageId: input.messageId, cardType, cardRef, answeredAt: null, answerMessageId: null, createdAt: new Date() });
+    }
+    if (input.attach && "proposal" in input.attach) {
+      const { proposalId } = input.attach.proposal;
+      this.proposals = this.proposals.map((proposal) => (proposal.id === proposalId && proposal.conversationId === input.conversationId ? { ...proposal, messageId: input.messageId } : proposal));
+    }
+    return "posted";
   }
 
   private replaceCards(match: (card: CopilotStoredCard) => boolean, change: (card: CopilotStoredCard) => CopilotStoredCard): void {

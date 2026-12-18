@@ -89,4 +89,35 @@ describeIntegration("CopilotThreadRepository (Postgres)", () => {
     await conversations.deleteConversation({ id: conversation.id, workspaceId, operatorUserId });
     expect(await threads.listCards({ workspaceId, conversationId: conversation.id })).toEqual([]);
   });
+
+  it("posts a server-written message with its card once, however often the post runs", async () => {
+    const conversation = await conversations.createConversation({ workspaceId, operatorUserId, title: "Posted" });
+    const post = { workspaceId, conversationId: conversation.id, messageId: randomUUID(), content: "", attach: { card: { cardId: randomUUID(), cardType: "first_answer", cardRef: { briefId: randomUUID() } } } };
+
+    expect(await threads.postMessage(post)).toBe("posted");
+    expect(await threads.postMessage(post)).toBe("duplicate");
+
+    const messages = await conversations.listMessages({ conversationId: conversation.id });
+    expect(messages).toEqual([expect.objectContaining({ id: post.messageId, role: "copilot", content: "", outcome: "completed" })]);
+    expect(await threads.listCards({ workspaceId, conversationId: conversation.id })).toEqual([
+      expect.objectContaining({ id: post.attach.card.cardId, messageId: post.messageId, cardType: "first_answer", cardRef: post.attach.card.cardRef }),
+    ]);
+  });
+
+  it("puts a proposal the post carries on the posted message", async () => {
+    const conversation = await conversations.createConversation({ workspaceId, operatorUserId, title: "Posted proposal" });
+    const proposal = await conversations.createProposal({ workspaceId, operatorUserId, conversationId: conversation.id, targetType: "agent_setting", targetRef: { agentId: randomUUID(), settingKey: "retrievalEnabled" }, payload: { value: true }, versionToken: "v1", evidence: null });
+    const messageId = randomUUID();
+
+    expect(await threads.postMessage({ workspaceId, conversationId: conversation.id, messageId, content: "Ready for you to sign.", attach: { proposal: { proposalId: proposal.id } } })).toBe("posted");
+
+    const [message] = await conversations.listMessages({ conversationId: conversation.id });
+    expect(message?.proposals).toEqual([expect.objectContaining({ id: proposal.id })]);
+  });
+
+  it("refuses a post into a conversation of another workspace", async () => {
+    const conversation = await conversations.createConversation({ workspaceId: otherWorkspaceId, operatorUserId, title: "Elsewhere" });
+    await expect(threads.postMessage({ workspaceId, conversationId: conversation.id, messageId: randomUUID(), content: "No." })).rejects.toThrow();
+    expect(await conversations.listMessages({ conversationId: conversation.id })).toEqual([]);
+  });
 });

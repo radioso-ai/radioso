@@ -2,7 +2,7 @@ import type { BackgroundJobHandlerRegistration } from "../../shared/background-j
 
 /**
  * Every background job kind's handler, the list the runtime is built over: the ones the chat,
- * Slack and onboarding compositions return, the attribute classification, and the deletion jobs
+ * Slack and onboarding compositions return, Ray's proactive messages, the attribute classification, and the deletion jobs
  * whose handlers the dependency graph builds beside them.
  */
 export const backgroundJobHandlers = (input: {
@@ -13,6 +13,7 @@ export const backgroundJobHandlers = (input: {
   visitorImageObjectDeletion: BackgroundJobHandlerRegistration;
   workspaceEventDelivery: BackgroundJobHandlerRegistration;
   onboarding: readonly BackgroundJobHandlerRegistration[];
+  copilotProactiveMessage: BackgroundJobHandlerRegistration;
   workspaceStoragePurge: BackgroundJobHandlerRegistration;
 }): BackgroundJobHandlerRegistration[] => [
   ...input.chat,
@@ -27,6 +28,8 @@ export const backgroundJobHandlers = (input: {
   input.workspaceEventDelivery,
   // An onboarding brief's first read, page ranking, crawl start and first answer.
   ...input.onboarding,
+  // A line Ray posts into a thread outside a turn, such as the onboarding brief's first answer.
+  input.copilotProactiveMessage,
   // A deleted workspace's stored files: handed off by its deletion, or queued by an operator.
   input.workspaceStoragePurge,
 ];

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import type { CopilotStoredCard, CopilotThreadHead, CopilotThreadStore } from "../../modules/operatorCopilot/public.js";
+import type { CopilotPostedMessage, CopilotStoredCard, CopilotThreadHead, CopilotThreadStore } from "../../modules/operatorCopilot/public.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
 
 interface CardRow {
@@ -133,6 +133,42 @@ export class CopilotThreadRepository implements CopilotThreadStore {
       .where("id", "=", input.cardId)
       .where("workspace_id", "=", input.workspaceId)
       .execute();
+  }
+
+  async postMessage(input: CopilotPostedMessage): Promise<"posted" | "duplicate"> {
+    return this.db.transaction().execute(async (trx) => {
+      const conversation = await trx
+        .selectFrom("copilot_conversations")
+        .select(["id"])
+        .where("id", "=", input.conversationId)
+        .where("workspace_id", "=", input.workspaceId)
+        .executeTakeFirst();
+      if (!conversation) throw new Error("Copilot conversation not found for the posted message");
+      const inserted = await trx
+        .insertInto("copilot_messages")
+        .values({ id: input.messageId, conversation_id: input.conversationId, role: "copilot", content: input.content, outcome: "completed", activity: JSON.stringify([]) })
+        .onConflict((conflict) => conflict.column("id").doNothing())
+        .returning(["id"])
+        .executeTakeFirst();
+      if (!inserted) return "duplicate";
+      if (input.attach && "card" in input.attach) {
+        const { cardId, cardType, cardRef } = input.attach.card;
+        await trx
+          .insertInto("copilot_message_cards")
+          .values({ id: cardId, workspace_id: input.workspaceId, conversation_id: input.conversationId, message_id: input.messageId, card_type: cardType, card_ref: JSON.stringify(cardRef) })
+          .execute();
+      }
+      if (input.attach && "proposal" in input.attach) {
+        await trx
+          .updateTable("copilot_proposals")
+          .set({ message_id: input.messageId })
+          .where("id", "=", input.attach.proposal.proposalId)
+          .where("workspace_id", "=", input.workspaceId)
+          .where("conversation_id", "=", input.conversationId)
+          .execute();
+      }
+      return "posted";
+    });
   }
 
   async recordCardAnswerMessage(input: { workspaceId: string; cardId: string; answerMessageId: string }): Promise<void> {

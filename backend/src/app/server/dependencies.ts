@@ -79,7 +79,7 @@ import { ContextVariableService } from "../../modules/context-variables/public.j
 import { createAgentBundleServices } from "../composition/agentBundleComposition.js";
 import { buildAgentStarterPackServices } from "./builders/agentStarterPack.js";
 import { buildOnboardingServices } from "./builders/onboarding.js";
-import { buildOperatorCopilotService } from "./builders/operatorCopilot.js";
+import { buildOperatorCopilot } from "./builders/operatorCopilot.js";
 import { resolveWebsiteCrawlerConfig } from "../../modules/websiteCrawler/config.js";
 import { assertPublicWebsiteUrl, normalizeBaseUrl } from "../../modules/websiteCrawler/public.js";
 import { createRadiosoCrawlerUtilityProvider } from "../../modules/websiteCrawler/radiosoCrawlerProvider.js";
@@ -1083,7 +1083,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     logger,
   });
   const copilotContext = createCopilotContext({ workspaceSetupState: workspace.workspaceSummaryService, capabilityRunner: copilotCapabilityRunner, usageLimitPolicy: infrastructure.usageLimitPolicy, prompt: copilotPrompt, workspaceRouteKeyResolver: copilotWorkspaceRouteKeyResolver, logger });
-  const operatorCopilotService = buildOperatorCopilotService({
+  const { service: operatorCopilotService, proactiveMessageHandler: copilotProactiveMessageHandler } = buildOperatorCopilot({
     db: infrastructure.database.kysely,
     accountAccessService: access.accountAccessService,
     contextContributors: copilotContext.contributors,
@@ -1098,7 +1098,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     tools: copilotToolCatalog,
     probeBudgetPerTurn: env.COPILOT_PROBE_BUDGET_PER_TURN,
     appBaseUrl: env.APP_BASE_URL,
-    reviewedApprovalMetrics: infrastructure.metricsRegistry,
+    metricsRegistry: infrastructure.metricsRegistry,
     logger,
   });
   const retentionWorkers = buildRetentionWorkers({ env, infrastructure, logger, repositories });
@@ -1181,7 +1181,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     voiceRecordingErasure: voiceRecordings.erasureJobHandler,
     visitorImageObjectDeletion: visitorImages.objectDeletionJobHandler,
     workspaceEventDelivery: workspaceEventDelivery.jobHandler,
-    onboarding: onboarding.jobHandlers,
+    onboarding: onboarding.jobHandlers, copilotProactiveMessage: copilotProactiveMessageHandler,
     workspaceStoragePurge: workspaceStoragePurgeHandler({
       storage: documents.documentStorage,
       owners: repositories.documentStorageOwnerRepository,

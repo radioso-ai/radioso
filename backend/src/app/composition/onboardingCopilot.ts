@@ -29,14 +29,13 @@ export const onboardingBundleProposals = (proposals: Parameters<typeof findPendi
 
 /**
  * The brief's thread on Ray's side: a new Ray conversation for the operator, Ray's line about a
- * brief event posted into it, and the job description offered there as Ray's proposal. The poster
- * is bound once Ray's card registry exists, because the registry holds the onboarding cards, whose
- * owner is the service these messages are handed to.
+ * brief event posted into it, and a drafted job description offered there as Ray's proposal. The
+ * poster is bound once Ray's card registry exists, because the registry holds the onboarding cards,
+ * whose owner is the service these messages are handed to.
  */
 export const createOnboardingThreadMessages = (
   conversations: { createConversation(input: { workspaceId: string; operatorUserId: string; title: string | null }): Promise<{ readonly id: string }> },
   jobDescriptions: {
-    readonly draft: OnboardingBundle["draft"];
     readonly proposals: Parameters<typeof createOnboardingBundleProposal>[0];
     readonly accountOf: (workspaceId: string) => Promise<string | null>;
   },
@@ -52,27 +51,16 @@ export const createOnboardingThreadMessages = (
       post: async ({ card, ...message }) => {
         await bound().post({ ...message, attach: { card } });
       },
-      postJobDescription: async ({ briefId, ...target }) => {
+      offerJobDescription: async ({ draft, ...message }) => {
         const posting = bound();
-        const draft = await jobDescriptions.draft({ workspaceId: target.workspaceId, briefId });
-        if (draft.state !== "ready") return "not_ready";
-        const accountId = await jobDescriptions.accountOf(target.workspaceId);
+        const accountId = await jobDescriptions.accountOf(message.workspaceId);
         if (!accountId) throw new Error("The brief's workspace no longer exists");
         const { proposalId } = await createOnboardingBundleProposal(
           jobDescriptions.proposals,
-          { workspaceId: target.workspaceId, accountId, operatorUserId: target.operatorUserId, conversationId: target.conversationId, surface: "dashboard" },
-          { state: "ready", briefId, payload: draft.payload, versionToken: draft.versionToken },
+          { workspaceId: message.workspaceId, accountId, operatorUserId: message.operatorUserId, conversationId: message.conversationId, surface: "dashboard" },
+          { state: "ready", ...draft },
         );
-        await posting.post({
-          ...target,
-          eventId: `onboarding.job_description_ready:${proposalId}`,
-          event: {
-            kind: "onboarding.job_description_ready",
-            facts: { items: draft.payload.items.length, excludable: draft.payload.items.filter((item) => item.excludable).length, agentPublished: draft.payload.presentation.agentPublished },
-          },
-          attach: { proposal: { proposalId } },
-        });
-        return "posted";
+        await posting.post({ ...message, attach: { proposal: { proposalId } } });
       },
     },
     bind: (bound) => {

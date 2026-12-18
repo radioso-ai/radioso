@@ -1,4 +1,5 @@
 import type { BackgroundJobFailureContext } from "../../../shared/background-jobs/index.js";
+import type { JobDescriptionPayload } from "./jobDescription.js";
 import type { SlotKey, SlotOrigin, SlotSourceRef, SlotStatus } from "./slots.js";
 import type { SetupOutcomeId, SetupOutcomeState } from "./setupOutcomes.js";
 
@@ -109,8 +110,19 @@ export interface OnboardingMessages {
     language: string | null;
     card: { cardType: string; cardRef: Readonly<Record<string, string>> };
   }): Promise<void>;
-  /** Offers the brief's job description in its thread as Ray's proposal; `not_ready` when it still waits, and nothing is posted. */
-  postJobDescription(input: { workspaceId: string; conversationId: string; operatorUserId: string; briefId: string; language: string | null }): Promise<"posted" | "not_ready">;
+  /**
+   * Offers a drafted job description in its thread as Ray's proposal, once per event id and thread.
+   * The proposal pending there at the same version is offered again rather than a second one.
+   */
+  offerJobDescription(input: {
+    workspaceId: string;
+    conversationId: string;
+    operatorUserId: string;
+    language: string | null;
+    eventId: string;
+    event: { kind: string; facts: Readonly<Record<string, string | number | boolean | null>> };
+    draft: { briefId: string; payload: JobDescriptionPayload; versionToken: string };
+  }): Promise<void>;
 }
 
 /** What a card answer met on the brief: the first answer to the card, the same answer again, or another one. */

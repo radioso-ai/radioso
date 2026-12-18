@@ -64,7 +64,7 @@ describeIntegration("the onboarding brief's Ray thread (Postgres)", () => {
     const outcomes: SetupOutcomesReader = { read: async () => ({ agentId, briefId: snapshot.briefId, onboardingState: "open", hasProductionConversation: false, outcomes: [] }) };
     const websites = { crawlingEnabled: false, register: async () => { throw new Error("no site in this test"); } };
     const jobDescription = draftingJobDescription(briefs);
-    const threadMessages = createOnboardingThreadMessages(conversations, { draft: (scope) => jobDescription.draft(scope), proposals: { proposalRepository: conversations, auditService: { record: async () => {} } }, accountOf: async () => accountId });
+    const threadMessages = createOnboardingThreadMessages(conversations, { proposals: { proposalRepository: conversations, auditService: { record: async () => {} } }, accountOf: async () => accountId });
     const service = new OnboardingService({ briefs, progress: material, websites, documents: { createText: async () => ({ documentId }) }, jobs, outcomes, messages: threadMessages.messages });
     const interview = new OnboardingInterview({ briefs, progress: material, outcomes, service, answers: { readAnswer: async () => ANSWER }, websites, jobDescription, proposals: onboardingBundleProposals(conversations) });
     const copilot = buildOnboardingCopilot({ interview, jobDescription, threads, queue: jobs, messages: threadMessages });

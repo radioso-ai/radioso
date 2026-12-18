@@ -11,6 +11,7 @@ export { createRankPagesJobHandler } from "./rankPagesJob.js";
 export { createStartCrawlJobHandler } from "./startCrawlJob.js";
 export { createFirstAnswerJobHandler } from "./firstAnswerJob.js";
 export { createAssembleJobHandler } from "./assembleJob.js";
+export { createJobDescriptionOffer } from "./jobDescriptionOffer.js";
 export { firstAnswerClosedReasons, sourceReadingStates } from "./domain/firstAnswerGate.js";
 export { slotOrigins, slotStatuses } from "./contracts/slots.js";
 export * from "./contracts/jobDescription.js";

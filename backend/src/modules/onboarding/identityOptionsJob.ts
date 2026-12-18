@@ -3,8 +3,8 @@ import { z } from "zod";
 import { backgroundJobHandler, type BackgroundJobHandlerRegistration } from "../../shared/background-jobs/index.js";
 import { renderPromptTemplate } from "../../shared/infra/prompts/promptLoader.js";
 import { slotOf } from "./briefFacts.js";
-import type { BriefRecord, BriefSlotRecord, BriefStore, OnboardingMessages } from "./contracts/briefs.js";
-import { offerAwaitedJobDescription } from "./jobDescriptionOffer.js";
+import type { BriefRecord, BriefSlotRecord, BriefStore } from "./contracts/briefs.js";
+import type { JobDescriptionOffer } from "./jobDescriptionOffer.js";
 import type { DraftAnswerProbe, OnboardingModelCalls } from "./contracts/reading.js";
 import { NAME_MAX_LENGTH, VOICE_LINE_MAX_LENGTH, VOICE_STYLE_MAX_LENGTH, type SlotSkipReason, type SlotValue } from "./contracts/slots.js";
 import { identityOptionsJob, questionDigest } from "./jobs.js";
@@ -34,8 +34,8 @@ interface IdentityOptionsJobDependencies extends OnboardingObservability {
   readonly briefs: BriefStore;
   readonly answers: Pick<DraftAnswerProbe, "readAnswer">;
   readonly models: OnboardingModelCalls;
-  /** The brief's thread, where a job description Ray waited for is offered once the options land. */
-  readonly messages?: OnboardingMessages | null;
+  /** Offers the job description the brief waited for once the options land. */
+  readonly offer?: JobDescriptionOffer | null;
 }
 
 type Payload = { workspaceId: string; briefId: string; questionDigest: string | null };
@@ -164,7 +164,7 @@ export const createIdentityOptionsJobHandler = (deps: IdentityOptionsJobDependen
     identityOptionsJob,
     (payload, context) => runOnboardingJob(deps, { kind: identityOptionsJob.kind, ...payload }, context, async () => {
       const result = await identityOptions(deps, payload, context.signal);
-      await offerAwaitedJobDescription(deps, payload);
+      await deps.offer?.(payload);
       return result;
     }),
     {
@@ -176,7 +176,7 @@ export const createIdentityOptionsJobHandler = (deps: IdentityOptionsJobDependen
         if (!current || current.record.status === "skipped") {
           await deps.briefs.writeSlot({ briefId: payload.briefId, key: "voice_options", value: { skipReason: "options_failed" }, origin: "generated", status: "skipped", sourceRef: null });
         }
-        await offerAwaitedJobDescription(deps, payload);
+        await deps.offer?.(payload);
       },
     },
   );

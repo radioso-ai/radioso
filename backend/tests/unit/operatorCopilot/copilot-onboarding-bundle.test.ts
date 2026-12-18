@@ -243,38 +243,43 @@ describe("propose_job_description", () => {
 });
 
 describe("the job description offered once its wait ends", () => {
-  const target = { workspaceId: WORKSPACE, conversationId: THREAD, operatorUserId: OPERATOR, briefId: BRIEF, language: "de" };
-  const threadOver = (draft: OnboardingBundle["draft"]) => {
+  const offered = {
+    workspaceId: WORKSPACE, conversationId: THREAD, operatorUserId: OPERATOR, language: "de",
+    eventId: `onboarding.job_description_ready:${BRIEF}:jd1.a.b.c`,
+    event: { kind: "onboarding.job_description_ready", facts: { items: 6, excludable: 3, agentPublished: false } },
+    draft: { briefId: BRIEF, payload, versionToken: "jd1.a.b.c" },
+  };
+  const threadOver = () => {
     const repository = new InMemoryCopilotRepository();
     const audit = { record: vi.fn(async () => undefined) };
-    const poster = { post: vi.fn(async () => undefined) };
-    const thread = createOnboardingThreadMessages(repository, { draft, proposals: { proposalRepository: repository, auditService: audit }, accountOf: async () => ACCOUNT });
+    const poster = { post: vi.fn(async (_input: unknown) => undefined) };
+    const thread = createOnboardingThreadMessages(repository, { proposals: { proposalRepository: repository, auditService: audit }, accountOf: async () => ACCOUNT });
     thread.bind(poster);
     return { messages: thread.messages, repository, audit, poster };
   };
 
-  it("drafts it as Ray's proposal and posts it into the thread, keyed by the proposal", async () => {
-    const { messages, repository, audit, poster } = threadOver(async () => ({ state: "ready", payload, versionToken: "jd1.a.b.c" }));
+  it("stores it as Ray's proposal and posts it into the thread under the event the brief names", async () => {
+    const { messages, repository, audit, poster } = threadOver();
 
-    await expect(messages.postJobDescription(target)).resolves.toBe("posted");
+    await messages.offerJobDescription(offered);
 
     const [proposal] = repository.proposals;
     expect(proposal).toMatchObject({ targetType: "onboarding_bundle", targetRef: { briefId: BRIEF }, conversationId: THREAD, versionToken: "jd1.a.b.c", payload: { name: "Mira" } });
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ accountId: ACCOUNT, eventType: "copilot.proposal.created" }));
-    expect(poster.post).toHaveBeenCalledWith({
-      workspaceId: WORKSPACE, conversationId: THREAD, operatorUserId: OPERATOR, language: "de",
-      eventId: `onboarding.job_description_ready:${proposal.id}`,
-      event: { kind: "onboarding.job_description_ready", facts: { items: 6, excludable: 3, agentPublished: false } },
-      attach: { proposal: { proposalId: proposal.id } },
-    });
+    const { draft: _draft, ...post } = offered;
+    expect(poster.post).toHaveBeenCalledWith({ ...post, attach: { proposal: { proposalId: proposal.id } } });
   });
 
-  it("posts nothing while the description still waits", async () => {
-    const { messages, repository, poster } = threadOver(async () => ({ state: "not_ready", waitingFor: ["identity_options"] }));
+  it("offers the same proposal under the same event when a retried job offers it again", async () => {
+    const { messages, repository, audit, poster } = threadOver();
 
-    await expect(messages.postJobDescription(target)).resolves.toBe("not_ready");
+    await messages.offerJobDescription(offered);
+    await messages.offerJobDescription(offered);
 
-    expect(repository.proposals).toEqual([]);
-    expect(poster.post).not.toHaveBeenCalled();
+    expect(repository.proposals).toHaveLength(1);
+    expect(audit.record).toHaveBeenCalledTimes(1);
+    const [first, second] = poster.post.mock.calls.map(([input]) => input);
+    expect(second).toEqual(first);
   });
 });
+

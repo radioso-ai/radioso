@@ -11,6 +11,7 @@ import {
   createFirstAnswerJobHandler,
   createFirstReadJobHandler,
   createIdentityOptionsJobHandler,
+  createJobDescriptionOffer,
   createNotesIngestJobHandler,
   createRankPagesJobHandler,
   createStartCrawlJobHandler,
@@ -241,6 +242,10 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
     proposals: input.jobDescriptionProposals,
     telemetry: input.telemetry ?? null,
   });
+  // Offered only into the brief's Ray thread, and only between the interview's cards.
+  const offer = input.messages
+    ? createJobDescriptionOffer({ ...observability, briefs, messages: input.messages, jobDescription: input.jobDescription, openCard: (ref) => interview.openCard(ref) })
+    : null;
   return {
     service,
     interview,
@@ -249,9 +254,9 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
       createRankPagesJobHandler({ ...observability, briefs, progress: material, discovery, languages, models, jobs: input.queue }),
       createStartCrawlJobHandler({ ...observability, briefs, progress: material, websites, discovery, jobs: input.queue }),
       createFirstAnswerJobHandler({ ...observability, briefs, progress: material, probe: answers, excerpts: material, jobs: input.queue, messages: input.messages ?? null }),
-      createIdentityOptionsJobHandler({ ...observability, briefs, answers, models, messages: input.messages ?? null }),
+      createIdentityOptionsJobHandler({ ...observability, briefs, answers, models, offer }),
       createNotesIngestJobHandler({ ...observability, briefs, documents }),
-      createAssembleJobHandler({ ...observability, briefs, packs: packDrafter(input.starterPackDraftService), models, messages: input.messages ?? null }),
+      createAssembleJobHandler({ ...observability, briefs, packs: packDrafter(input.starterPackDraftService), models, offer }),
     ],
   };
 };

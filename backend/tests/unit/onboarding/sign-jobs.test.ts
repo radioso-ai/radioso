@@ -155,21 +155,20 @@ describe("onboarding.identity_options", () => {
     expect(budget(unasked.models)).toBeGreaterThanOrEqual(3 * (80 + 200 + 599 + 500) + 3 * (200 + 300));
   });
 
-  it("offers the job description Ray waited for once the options land, or once the job gives up", async () => {
+  it("offers the job description the brief waits for once the options land, or once the job gives up", async () => {
     const offered = async (finish: (w: Awaited<ReturnType<typeof world>>, handler: ReturnType<typeof handlerFor>["handler"]) => Promise<unknown>) => {
       const w = await world();
       await seed(w);
-      await w.briefs.bindConversation({ briefId: w.brief.id, conversationId: SESSION });
-      const bound = w.briefs.briefs.get(w.brief.id)!;
-      await w.briefs.replaceObserved({ briefId: w.brief.id, expected: bound.observed, next: { ...bound.observed, jobDescriptionAwaited: true } });
-      const messages = { openThread: vi.fn(), post: vi.fn(), postJobDescription: vi.fn(async () => "posted" as const) };
-      const handler = createIdentityOptionsJobHandler({ ...w.observability, briefs: w.briefs, answers: { readAnswer: async () => null }, models: { complete: async () => modelOutput() }, messages });
+      const offer = vi.fn(async () => undefined);
+      const handler = createIdentityOptionsJobHandler({ ...w.observability, briefs: w.briefs, answers: { readAnswer: async () => null }, models: { complete: async () => modelOutput() }, offer });
       await finish(w, handler);
-      return messages.postJobDescription;
+      return { offer, briefId: w.brief.id };
     };
 
-    expect(await offered((w, handler) => handler.run({ workspaceId: WORKSPACE, briefId: w.brief.id, questionDigest: questionDigest(QUESTION) }, context()))).toHaveBeenCalledTimes(1);
-    expect(await offered((w, handler) => handler.onDeadLetter!({ workspaceId: WORKSPACE, briefId: w.brief.id, questionDigest: null }, { jobId: "job", attempt: 3, error: new Error("x") } as never))).toHaveBeenCalledTimes(1);
+    const ran = await offered((w, handler) => handler.run({ workspaceId: WORKSPACE, briefId: w.brief.id, questionDigest: questionDigest(QUESTION) }, context()));
+    expect(ran.offer).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: WORKSPACE, briefId: ran.briefId }));
+    const gaveUp = await offered((w, handler) => handler.onDeadLetter!({ workspaceId: WORKSPACE, briefId: w.brief.id, questionDigest: null }, { jobId: "job", attempt: 3, error: new Error("x") } as never));
+    expect(gaveUp.offer).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: WORKSPACE, briefId: gaveUp.briefId }));
   });
 
   it("retries an answer out of shape, and leaves the options skipped once it gives up", async () => {

@@ -173,6 +173,12 @@ export class OnboardingInterview {
     };
   }
 
+  /** The card the interview asks now; null between cards, once the brief is signed, and for a brief that is gone. */
+  async openCard(input: { workspaceId: string; briefId: string }): Promise<InterviewCard | null> {
+    const brief = await this.deps.briefs.find(input);
+    return brief ? this.plan(await readBriefFacts(this.deps, brief)).openCard : null;
+  }
+
   /** A site, pasted text or "I'll tell you myself", given in the thread. */
   async addSource(scope: OnboardingThreadScope, source: Exclude<AddSourceInput, { kind: "file" }>): Promise<{ sourceId: string; kind: BriefSourceKind; state: SourceReadingState }> {
     const brief = await this.requireThreadBrief(scope);

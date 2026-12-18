@@ -213,12 +213,19 @@ first, with no lock held. It then takes the agent's draft lock and its row lock
 Ray proposes the description as one `onboarding_bundle` proposal
 (`operatorCopilot/onboardingBundleProposalAdapter.ts`), whose token is read through
 `versionToken` on every card load, and signs it by applying that proposal with the
-item keys the operator unticked. When Ray asks for it while it still waits,
-`jobDescriptionOffer.ts` marks the wait on `observed.jobDescriptionAwaited`; the
-assemble and identity-options jobs, finishing or giving up, claim the mark and offer
-the description in the thread through `OnboardingMessages.postJobDescription`
-(`onboarding.job_description_ready`). A description still waiting, or an offer that
-fails, puts the mark back for the next job, and a failed offer never fails the job.
+item keys the operator unticked. A proposal pending in the thread at the same
+version is handed back rather than drafted twice. Recording the procedure, or Ray
+asking while the description still waits, marks the wait on
+`observed.jobDescriptionAwaited` (`jobDescriptionOffer.ts`). The assemble and
+identity-options jobs, finishing or giving up, run `createJobDescriptionOffer`,
+which composition wires: it claims the mark, drafts the description, and offers it
+through `OnboardingMessages.offerJobDescription` only between cards (the
+interview's `openCard` is null), under the event
+`onboarding.job_description_ready:<briefId>:<versionToken>`, so a retried job posts
+the same proposal once. A description still waiting, a card still open, or an offer
+that fails puts the mark back for the next job or Ray's next turn, and a failed
+offer never fails the job. A description that was not ready is drafted once more
+after the mark is back, since a job that ended the wait meanwhile found no mark.
 
 A failure anywhere rolls all of it back. A name the agent took after the
 description was drafted refuses the signing with `name_taken`, and nothing is
@@ -307,7 +314,7 @@ its answer is `radioso_onboarding_first_answer_seconds`. Telemetry events
 `onboarding.card_answered`) carry ids, counts and enums:
 never page or document text, a prompt, a completion, an answer or a slot value. An
 offered job description counts `radioso_onboarding_job_description_offers_total{outcome}`
-(`posted`, `not_ready`, `failed`), and a failed offer logs
+(`posted`, `not_ready`, `card_open`, `failed`), and a failed offer logs
 `onboarding_job_description_offer_failed` with the error's class.
 
 ## Public Surfaces

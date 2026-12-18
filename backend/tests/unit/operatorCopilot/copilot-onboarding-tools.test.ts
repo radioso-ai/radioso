@@ -214,7 +214,7 @@ const composed = (runtimeReply = "Your assistant is reading your site.") => {
   const outcomes = outcomesReader(snapshot);
   const websites = { crawlingEnabled: true, register: vi.fn(async ({ url }: { url: string }) => ({ documentSourceId: SESSION, url })) };
   const jobDescription = draftingJobDescription(briefs);
-  const threadMessages = createOnboardingThreadMessages(repository, { draft: (scope) => jobDescription.draft(scope), proposals: { proposalRepository: repository, auditService: { record: async () => {} } }, accountOf: async () => ACCOUNT });
+  const threadMessages = createOnboardingThreadMessages(repository, { proposals: { proposalRepository: repository, auditService: { record: async () => {} } }, accountOf: async () => ACCOUNT });
   const service = new OnboardingService({ briefs, progress, websites, documents: { createText: async () => ({ documentId: SESSION }) }, jobs, outcomes, messages: threadMessages.messages });
   const answers = { readAnswer: vi.fn(async (): Promise<string | null> => "Yes: twelve spaces behind the barn.") };
   const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers, websites, jobDescription, proposals: onboardingBundleProposals(repository) });

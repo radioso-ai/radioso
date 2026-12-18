@@ -37,7 +37,7 @@ const world = (drafts?: Pick<OnboardingBundle, "draft">, proposals: JobDescripti
   const messages = {
     openThread: vi.fn(async () => ({ conversationId: threads.shift() ?? "no-more-threads" })),
     post: vi.fn<OnboardingMessages["post"]>(async () => undefined),
-    postJobDescription: vi.fn<OnboardingMessages["postJobDescription"]>(async () => "posted"),
+    offerJobDescription: vi.fn<OnboardingMessages["offerJobDescription"]>(async () => undefined),
   };
   const snapshot: { briefId: string | null } = { briefId: null };
   const setupOutcomes: SetupOutcomesReader = {

@@ -50,7 +50,6 @@ export const buildOnboardingServices = (input: {
   });
   const accounts = createCopilotWorkspaceAccountResolver({ workspaceRepository: repositories.workspaceRepository });
   const threadMessages = createOnboardingThreadMessages(repositories.copilotRepository, {
-    draft: (scope) => jobDescription.draft(scope),
     proposals: { proposalRepository: repositories.copilotRepository, auditService: infrastructure.auditService },
     accountOf: (workspaceId) => accounts.resolveAccountId(workspaceId),
   });

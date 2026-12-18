@@ -95,6 +95,12 @@ describe("the job description's items", () => {
     ]);
   });
 
+  it("words a rule by what it says, never by the machine name of its directive", () => {
+    const { payload } = ready();
+    const rules = payload.items.filter((item) => item.kind === "rule");
+    expect(rules.map((item) => item.line)).toEqual(["Never confirm a price; point to the booking page.", "Never agree to a refund."]);
+  });
+
   it("takes the first voice and the business name as assumed when the operator chose neither", () => {
     const { payload } = ready();
     expect(payload.items.find((item) => item.itemKey === "name")).toMatchObject({ line: "Stillwater Retreat", origin: "assumed" });

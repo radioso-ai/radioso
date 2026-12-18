@@ -80,13 +80,10 @@ export const slotValueSchemas = {
 
 export type SlotKey = keyof typeof slotValueSchemas;
 export type SlotValue<K extends SlotKey> = z.infer<(typeof slotValueSchemas)[K]>;
-export const slotKeys = Object.keys(slotValueSchemas) as SlotKey[];
 
 /** The slots an operator answers through the answers route. */
 export const answerableSlotKeys = ["first_question", "procedure", "notes"] as const satisfies readonly SlotKey[];
 export type AnswerableSlotKey = (typeof answerableSlotKeys)[number];
-
-export const isSlotKey = (key: string): key is SlotKey => key in slotValueSchemas;
 
 /** A stored value read back through its key's schema; null when it no longer matches. */
 export const readSlotValue = <K extends SlotKey>(key: K, value: unknown): SlotValue<K> | null => {

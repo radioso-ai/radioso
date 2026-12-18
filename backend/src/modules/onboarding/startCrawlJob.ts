@@ -11,12 +11,12 @@ import { completed, runOnboardingJob, skipped, type OnboardingJobResult, type On
  * Documents the plan keeps free during setup: a crawl stops this far short of the plan's room, so
  * the operator can still upload files and notes while the site is read.
  */
-export const UPLOAD_RESERVE = 10;
+const UPLOAD_RESERVE = 10;
 
 /** The crawler takes at most this many seeds. */
 const MAX_SEEDS = 50;
 
-export interface StartCrawlJobDependencies extends OnboardingObservability {
+interface StartCrawlJobDependencies extends OnboardingObservability {
   readonly briefs: BriefStore;
   readonly progress: SourceProgress;
   readonly websites: Pick<WebsiteSources, "room" | "pageLimit" | "startCrawl">;

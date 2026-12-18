@@ -8,7 +8,7 @@ import { completed, runOnboardingJob, skipped, type OnboardingJobResult, type On
 
 const MAX_CITED = 5;
 
-export interface FirstAnswerJobDependencies extends OnboardingObservability {
+interface FirstAnswerJobDependencies extends OnboardingObservability {
   readonly briefs: BriefStore;
   readonly progress: SourceProgress;
   readonly probe: DraftAnswerProbe;

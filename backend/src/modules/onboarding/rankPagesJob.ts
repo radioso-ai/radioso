@@ -9,13 +9,13 @@ import { onboardingJobRequests, rankPagesJob } from "./jobs.js";
 import { completed, logModelFailure, runOnboardingJob, skipped, type OnboardingJobResult, type OnboardingObservability } from "./observability.js";
 import { serializeForPrompt } from "./promptData.js";
 
-export const RANK_PAGES_PROMPT_PATH = "onboarding/rank-pages.md";
+const RANK_PAGES_PROMPT_PATH = "onboarding/rank-pages.md";
 
 /** Ranking reads paths, not pages, so a long candidate list costs little; it stops here. */
 const MAX_CANDIDATES = 150;
 const MAX_PICKS = 3;
 
-export interface RankPagesJobDependencies extends OnboardingObservability {
+interface RankPagesJobDependencies extends OnboardingObservability {
   readonly briefs: BriefStore;
   readonly progress: SourceProgress;
   readonly discovery: SiteUrlDiscovery;

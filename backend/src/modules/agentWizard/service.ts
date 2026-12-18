@@ -12,7 +12,7 @@ import {
   type CrawlerPort,
 } from "./keyPages.js";
 
-export { AgentWizardError, type AgentWizardErrorCode, type AgentWizardProgressEvent, type CrawlerPort } from "./keyPages.js";
+export { AgentWizardError, type AgentWizardProgressEvent, type CrawlerPort } from "./keyPages.js";
 
 interface AgentWizardAgentServicePort {
   create(workspaceId: string, input: {

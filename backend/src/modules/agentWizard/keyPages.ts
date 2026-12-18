@@ -43,7 +43,7 @@ export interface CrawlerPort {
   isBrowserTransportAvailable(): Promise<boolean>;
 }
 
-export type AgentWizardErrorCode =
+type AgentWizardErrorCode =
   | "site_unreachable"
   | "authentication_required"
   | "analysis_timeout"
@@ -213,7 +213,7 @@ export const assertSafeWebsiteUrl = async (policy: (url: string) => Promise<void
 };
 
 /** A page as the key-page read saw it. */
-export interface KeyPage {
+interface KeyPage {
   url: string;
   title: string | null;
   text: string;
@@ -223,7 +223,7 @@ export interface KeyPage {
 type FetchedHomepage = Awaited<ReturnType<CrawlerPort["fetchPageWithScreenshot"]>>;
 type CrawledPage = Awaited<ReturnType<CrawlerPort["crawlSite"]>>[number];
 
-export interface KeyPagesRead {
+interface KeyPagesRead {
   homepage: FetchedHomepage;
   /** The homepage first, then each key page that loaded with text. */
   pages: KeyPage[];

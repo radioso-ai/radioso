@@ -16,7 +16,7 @@ const ANSWER_MAX_CHARS = 4_000;
 const FILES_PER_REQUEST = 10;
 
 /** The open brief syncs while something moves; one operator's tabs share this budget. */
-export const ONBOARDING_SYNC_RATE_LIMIT = { scope: "onboarding.sync", limit: 40, windowMs: 60_000, blockMs: 30_000 } as const;
+const ONBOARDING_SYNC_RATE_LIMIT = { scope: "onboarding.sync", limit: 40, windowMs: 60_000, blockMs: 30_000 } as const;
 
 export const startOnboardingBriefSchema = z.object({
   agentId: z.string().uuid().optional().describe("The agent to set up; the workspace's default agent when omitted."),

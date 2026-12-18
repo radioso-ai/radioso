@@ -10,7 +10,7 @@ import { firstReadJob } from "./jobs.js";
 import { completed, logModelFailure, runOnboardingJob, skipped, type OnboardingJobResult, type OnboardingObservability } from "./observability.js";
 import { serializeForPrompt } from "./promptData.js";
 
-export const FIRST_READ_PROMPT_PATH = "onboarding/first-read.md";
+const FIRST_READ_PROMPT_PATH = "onboarding/first-read.md";
 
 const CHUNKS_PER_DOCUMENT = 12;
 const PAGE_TEXT_LIMIT = 1_500;
@@ -19,7 +19,7 @@ const NOTE_TEXT_LIMIT = 1_000;
 const EXCERPTS_TEXT_BUDGET = 24_000;
 const LANGUAGE_SAMPLE_LENGTH = 2_000;
 
-export interface FirstReadJobDependencies extends OnboardingObservability {
+interface FirstReadJobDependencies extends OnboardingObservability {
   readonly briefs: BriefStore;
   readonly progress: SourceProgress;
   readonly keyPages: KeyPageReader;

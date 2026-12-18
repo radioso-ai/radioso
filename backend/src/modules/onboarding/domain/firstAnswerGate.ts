@@ -1,7 +1,7 @@
 import type { CrawlProgress, DocumentProgress, RankedPageState } from "../contracts/reading.js";
 
 /** With nothing ranked, the first answer waits for this many ready pages, or the end of the crawl. */
-export const FIRST_ANSWER_PAGES_WITHOUT_RANKING = 20;
+const FIRST_ANSWER_PAGES_WITHOUT_RANKING = 20;
 
 export type QuestionState =
   | { readonly kind: "missing" }

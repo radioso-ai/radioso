@@ -361,6 +361,8 @@ const declarations: readonly PolicyDeclaration[] = [
     ["GET", "/api/v1/agents/:agentId/skills", "workspace.agents.read"],
     // Names the team's recipient emails, which are personal data: workspace members only.
     ["GET", "/api/v1/agents/:agentId/operator-notice-destinations", "workspace.agents.read"],
+    // Mails (and may post to a webhook), and its answer names the team's addresses: workspace sessions only.
+    ["POST", "/api/v1/agents/:agentId/operator-notice-destinations/test", "workspace.agents.manage"],
     ["GET", "/api/v1/agents/:agentId/skills/:skillId/notification-recipients", "workspace.agents.read"],
     ["POST", "/api/v1/agents/:agentId/notification-recipient-confirmations/resend", "workspace.notification_recipients.manage"],
     // Names the address each notice went to, which is personal data: workspace members only.

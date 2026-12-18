@@ -418,6 +418,29 @@ describe("mail service", () => {
     }));
   });
 
+  it("redacts a test notice even when its copy carries no unsubscribe link, so its receipt token never reaches a log", async () => {
+    const spies = consoleSpies();
+    const driver = driverOf(createMailService({ MAIL_DRIVER: "log" }));
+    const address = "maya@stillwater.example";
+    const receiptToken = "receipt-token-that-must-not-be-logged";
+
+    const result = await driver.send({
+      to: address,
+      from: { email: "noreply@example.com" },
+      kind: "operator_notice_test",
+      subject: "Test: Mira's hand-offs reach you here",
+      text: `Confirm it reached you: https://api.example.com/api/v1/notice-receipts?token=${receiptToken}`,
+      idempotencyKey: "notice-test:private",
+    });
+
+    expect(result).toMatchObject({ dispatched: false, driver: "log" });
+    const logged = everythingLogged(spies);
+    expect(logged).not.toContain(address);
+    expect(logged).not.toContain(receiptToken);
+    expect(logged).not.toContain("notice-receipts");
+    expect(spies[0]).toHaveBeenCalledWith("email.send", expect.objectContaining({ kind: "operator_notice_test", toBytes: Buffer.byteLength(address, "utf8") }));
+  });
+
   it("logs only redacted facts about an alert that names a recipient address", async () => {
     const spies = consoleSpies();
     const driver = driverOf(createMailService({ MAIL_DRIVER: "log" }));

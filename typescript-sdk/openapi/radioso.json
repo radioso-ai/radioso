@@ -27629,9 +27629,10 @@
               "contact_request",
               "approval",
               "handoff",
-              "completion"
+              "completion",
+              "test"
             ],
-            "description": "What raised the notice: a contact request, an approval, or a routine ending's hand-off or completion."
+            "description": "What raised the notice: a contact request, an approval, a routine ending's hand-off or completion, or a test notice an operator sent."
           },
           "channel": {
             "type": "string",
@@ -27668,6 +27669,14 @@
             ],
             "description": "`sent`: the mail provider accepted it. `skipped_unconfirmed`: the address has not confirmed. `skipped_revoked`: its owner stopped notifications. `skipped_suppressed`: an earlier mail bounced or was reported as spam. `skipped_cap`: a daily or per-conversation limit stopped it. `not_dispatched`: the deployment records mail without sending it. `failed`: the mail was attempted and did not go out, or the address's state could not be read. A webhook row reads `sent` or `failed` only."
           },
+          "receivedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a person confirmed a test notice's copy through its link. Null until then, and always null for any other kind."
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -27688,6 +27697,7 @@
           "recipientEmail",
           "webhookHost",
           "outcome",
+          "receivedAt",
           "createdAt",
           "updatedAt"
         ]
@@ -58310,6 +58320,179 @@
           },
           "404": {
             "description": "Agent not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agents/{agentId}/operator-notice-destinations/test": {
+      "post": {
+        "tags": [
+          "Agent Skills"
+        ],
+        "summary": "Send a test notice to where hand-offs go",
+        "description": "Sends one test notice to the destination this agent's next hand-off would use, so a person can check that it arrives. Each address gets its own copy, which carries a link; opening the link and pressing its button records the copy as received. A test is recorded in the delivery log with kind `test`, posts to no Slack channel, never falls back to the workspace's administrators, and does not count against the plan's daily notice allowance. A workspace may send three tests per UTC day, and an agent five calls in ten minutes. The answer names recipient addresses, so this route accepts workspace sessions only.",
+        "operationId": "sendOperatorNoticeTest",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "agentId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "skillName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 120
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The test notice was handled; each delivery says what happened to it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "requestId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "description": "This test's id; every row it leaves in the delivery log carries it."
+                    },
+                    "deliveries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "channel": {
+                            "type": "string",
+                            "enum": [
+                              "email",
+                              "webhook"
+                            ]
+                          },
+                          "recipientEmail": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "The address, normalized. Null on a webhook."
+                          },
+                          "webhookHost": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "The webhook URL's host, never the URL. Null on an email."
+                          },
+                          "outcome": {
+                            "type": "string",
+                            "enum": [
+                              "sent",
+                              "skipped_unconfirmed",
+                              "skipped_revoked",
+                              "skipped_suppressed",
+                              "skipped_cap",
+                              "not_dispatched",
+                              "failed"
+                            ],
+                            "description": "What happened to this address or webhook. `not_dispatched`: the deployment records mail without sending it."
+                          }
+                        },
+                        "required": [
+                          "channel",
+                          "recipientEmail",
+                          "webhookHost",
+                          "outcome"
+                        ]
+                      }
+                    },
+                    "mailDispatched": {
+                      "type": "boolean",
+                      "description": "At least one copy left through a real mail transport."
+                    }
+                  },
+                  "required": [
+                    "requestId",
+                    "deliveries",
+                    "mailDispatched"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Agent manage permission required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Agent not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`no_destination` (the agent has nowhere to send a hand-off notice) or `test_in_progress` (another test for the workspace is being sent)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`test_notice_limit` (the workspace's three tests for today are used; `details.resetsAt` says when the next can go) or the route's rate limit",
             "content": {
               "application/json": {
                 "schema": {

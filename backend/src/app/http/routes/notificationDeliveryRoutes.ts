@@ -31,6 +31,7 @@ const presentNotificationDelivery = (record: NotificationDeliveryRecord) => ({
   recipientEmail: record.recipientEmail,
   webhookHost: record.webhookHost,
   outcome: record.outcome,
+  receivedAt: record.receivedAt?.toISOString() ?? null,
   createdAt: record.createdAt.toISOString(),
   updatedAt: record.updatedAt.toISOString(),
 });

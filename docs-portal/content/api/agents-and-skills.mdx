@@ -764,6 +764,37 @@ Radioso also tells a person when a conversation needs one, or when a routine fin
 
 An owner or admin can call `POST /api/v1/agents/{agentId}/notification-recipient-confirmations/resend` with `{ "email": "support@example.com" }`. The address must be the agent's default destination or a recipient of one of its notify skills. A `202` response returns `{ "sent": true }` when the confirmation was admitted, or `false` when confirmation is disabled, the recipient is already confirmed, stopped notifications, or is suppressed, the address was asked within the last 24 hours, or the daily confirmation allowance is exhausted.
 
+### Send a test notice
+
+A test notice shows whether a hand-off would reach someone before a visitor needs it. `POST /api/v1/agents/{agentId}/operator-notice-destinations/test` sends one to the destination the agent's next hand-off would use right now, resolved the same way a real hand-off resolves it: the notify skill the body names, then `contact_human`, then the agent's delivery setting, then the workspace owner. The body is `{ "skillName": "notify_bookings" }`, or `{}` to test the default destination. It needs `workspace.agents.manage` and a workspace session; a machine API token gets `401`, because the answer names recipient emails.
+
+```json
+{
+  "requestId": "...",
+  "deliveries": [
+    { "channel": "email", "recipientEmail": "maya@stillwater.example", "webhookHost": null, "outcome": "sent" },
+    { "channel": "webhook", "recipientEmail": null, "webhookHost": "hooks.example", "outcome": "sent" }
+  ],
+  "mailDispatched": true
+}
+```
+
+Each address gets its own copy, and each copy ends with a link: `Confirm it reached you: https://…/api/v1/notice-receipts?token=…`. Opening the link shows a page with one button, **Yes, I got it**, and pressing the button records the copy as received. A mail scanner or a link preview that follows the link records nothing. The receipt shows as `receivedAt` on that copy's [delivery log](#delivery-log) entry. Pressing the button a second time changes nothing, and a link that is older than 7 days, forged, or no longer matches an entry shows the same "This link is no longer active" page. `mailDispatched` is `false` when no copy left through a real mail transport, as under the `log` driver, where each entry reads `not_dispatched`.
+
+A test follows the same recipient rules as a real notice, with three differences. An address that has not confirmed is skipped and reads `skipped_unconfirmed`; the notice is never redirected to the workspace's owners and admins. The account's Slack channel gets nothing. And a test does not count against the plan's daily email allowance, because it has its own limits: a workspace sends 3 tests per UTC day (a test whose every copy was skipped or not dispatched does not use one), only one test per workspace runs at a time, and an agent takes 5 test calls in 10 minutes. The tests of one day appear in the delivery log with kind `test` and no conversation.
+
+| Status | Code | Meaning |
+|---|---|---|
+| `200` | | The test was handled. Read each entry's `outcome`. |
+| `409` | `no_destination` | The agent has no address and no webhook to send a hand-off to, or `contact_human` is turned off. |
+| `409` | `test_in_progress` | Another test for the workspace is being sent. Retry in a moment. |
+| `429` | `test_notice_limit` | The workspace used its 3 tests for the UTC day. `error.details.resetsAt` says when the next can go. |
+| `429` | | The agent's 5 calls in 10 minutes are used. Retry after the `Retry-After` header. |
+
+A configured webhook gets a post signed as described under [Webhook payload](#webhook-payload). Its body is the hand-off notice's, with `"test": true`, `"reason": "test"`, `"conversationId": null`, `"routine": null` and `"collected": {}`, plus `workspaceId`, `agentId`, `subject`, `intro` and `requestId`. It carries no receipt link, so a webhook counts as delivered when it answers with a success status, which the delivery log records as `sent`.
+
+Ray runs the same test as `send_test_notice`. Operator MCP does not offer it.
+
 ### Delivery log
 
 The notify skills' recipient list tells you who a notice is meant for. The delivery log tells you what happened to it: one entry for each address of each contact request or operator notice, and one for its webhook when it has one, whichever skill or default destination it went through.
@@ -782,6 +813,7 @@ The notify skills' recipient list tells you who a notice is meant for. The deliv
       "recipientEmail": "front-desk@example.com",
       "webhookHost": null,
       "outcome": "skipped_unconfirmed",
+      "receivedAt": null,
       "createdAt": "2026-11-07T10:00:00.000Z",
       "updatedAt": "2026-11-07T10:00:00.000Z"
     },
@@ -794,6 +826,7 @@ The notify skills' recipient list tells you who a notice is meant for. The deliv
       "recipientEmail": null,
       "webhookHost": "hooks.example",
       "outcome": "sent",
+      "receivedAt": null,
       "createdAt": "2026-11-07T10:00:00.000Z",
       "updatedAt": "2026-11-07T10:00:00.000Z"
     }
@@ -802,7 +835,7 @@ The notify skills' recipient list tells you who a notice is meant for. The deliv
 }
 ```
 
-`kind` says what raised the notice: `contact_request`, `approval`, `handoff`, or `completion`. `channel` is `email` for an address of the notice and `webhook` for its webhook. An email entry names its `recipientEmail` and has a `null` `webhookHost`; a webhook entry names the `webhookHost` and has a `null` `recipientEmail`. The host is the webhook URL's hostname in lowercase: the path, query and port stay out, because the full URL is the webhook's signing secret. A notice has at most one webhook entry, and an email-only notice has none. For an email entry, `outcome` is one of:
+`kind` says what raised the notice: `contact_request`, `approval`, `handoff`, `completion`, or `test` for a [test notice](#send-a-test-notice). A `test` entry has a `null` `conversationId`, and its `receivedAt` is the time its recipient confirmed the copy through the link in it; every other entry reads `null` there. `channel` is `email` for an address of the notice and `webhook` for its webhook. An email entry names its `recipientEmail` and has a `null` `webhookHost`; a webhook entry names the `webhookHost` and has a `null` `recipientEmail`. The host is the webhook URL's hostname in lowercase: the path, query and port stay out, because the full URL is the webhook's signing secret. A notice has at most one webhook entry, and an email-only notice has none. For an email entry, `outcome` is one of:
 
 | Outcome | What happened |
 |---|---|
@@ -816,7 +849,7 @@ The notify skills' recipient list tells you who a notice is meant for. The deliv
 
 A webhook entry reads `sent` when the receiver answered with a success status, and `failed` when the post errored or the receiver refused it. A notice whose conversation hit its dispatch allowance posts nothing, so it has no webhook entry. Filtering by `outcome=sent` returns the webhook entries that went out along with the emails.
 
-A retry of the same notice updates its entries rather than adding new ones, so an address that failed and then went out reads `sent`; an entry that reads `sent` is never changed afterwards. A notice for a conversation with no agent, or whose agent has since been deleted, has `agentId` set to `null`. Entries go with their conversation, so [deleting a conversation](/operators/deleting-conversation-data), or a retention window erasing it, deletes them too.
+A retry of the same notice updates its entries rather than adding new ones, so an address that failed and then went out reads `sent`; an entry that reads `sent` is never changed afterwards. A notice for a conversation with no agent, or whose agent has since been deleted, has `agentId` set to `null`. Entries go with their conversation, so [deleting a conversation](/operators/deleting-conversation-data), or a retention window erasing it, deletes them too. A test entry has no conversation and goes with its workspace.
 
 In the dashboard, the same entries show under **Recent notifications** at the bottom of the agent's Skills page, with a link to the conversation and, for an address that has not confirmed, **Resend confirmation**. Ray reads them with `list_notification_deliveries`, and so does an Operator MCP client.
 
@@ -1034,6 +1067,7 @@ POST   /api/v1/agents/bundle
 GET    /api/v1/agents/bundle/imports/{importId}
 GET    /api/v1/agents/{agentId}/skill-capabilities
 GET    /api/v1/agents/{agentId}/operator-notice-destinations
+POST   /api/v1/agents/{agentId}/operator-notice-destinations/test
 GET    /api/v1/agents/{agentId}/directives
 POST   /api/v1/agents/{agentId}/directives
 POST   /api/v1/agents/{agentId}/directives/draft

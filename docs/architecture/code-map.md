@@ -1044,7 +1044,15 @@ Public surfaces and key files:
   receive, and the line their copy opens with; composed in `app/composition/contactDelivery.ts`)
 - `backend/src/modules/operatorNotifications/notificationDeliveryLog.ts`,
   `undeliveredRecipientAlert.ts` (the record's writer and reader, and the throttled alert)
+- `backend/src/modules/operatorNotifications/noticeTest.ts` (`NoticeTestService`, a test notice sent below
+  the dispatcher through the agent's real destination, with `TestDestinationResolver` as its one port),
+  `noticeTestAdmission.ts` (the 3-a-day cap, counted from the log), `noticeTestText.ts`,
+  `noticeReceiptToken.ts`, `signedToken.ts` (the HMAC helper the receipt and recipient signers share) and
+  `noticeReceipts.ts` (the receipt, recorded once); composed in `app/composition/noticeTest.ts`
+- `backend/src/app/http/routes/noticeReceiptRoutes.ts` (the public `/api/v1/notice-receipts` page),
+  the test route in `agentSkillRoutes.ts`, and `backend/src/modules/operatorCopilot/tools/noticeTest.ts` (`send_test_notice`)
 - `backend/src/db/repositories/notificationDeliveryRepository.ts`,
+  `testNoticeRepository.ts` (the test cap's count and the receipt's one-time write),
   `undeliveredRecipientAlertRepository.ts` (the alert's throttle),
   `notificationAdministratorRepository.ts` (the one owners-and-admins query the alert and the
   fallback share, behind `NotificationAdministratorReader`)
@@ -1054,7 +1062,7 @@ Public surfaces and key files:
 
 Focused checks:
 
-- `cd backend && pnpm exec vitest run tests/unit/operator-notifications tests/contract/notification-deliveries.contract.test.ts`
+- `cd backend && pnpm exec vitest run tests/unit/operator-notifications tests/contract/notification-deliveries.contract.test.ts tests/contract/notice-test.contract.test.ts tests/contract/notice-receipts.contract.test.ts tests/unit/operatorCopilot/notice-test-tool.test.ts`
 - `cd backend && pnpm exec vitest run tests/integration/notification-delivery-log.integration.test.ts tests/integration/notification-delivery-channels-migration.integration.test.ts --no-file-parallelism`
 - `cd frontend && pnpm exec playwright test tests/e2e/notification-deliveries.spec.ts`
 

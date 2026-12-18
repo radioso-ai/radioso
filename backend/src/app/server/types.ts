@@ -155,6 +155,8 @@ import type { ModelInferencePipeline } from "../../shared/infra/llm/modelInferen
 import type { LlmCapabilityResolver } from "../../shared/infra/llm/capabilityResolver.js";
 import type { EmailService } from "../../modules/mail/public.js";
 import type {
+  NoticeReceipts,
+  NoticeTestService,
   NotificationDeliveryReaderPort,
   NotificationRecipientPolicyPort,
   NotificationSuppressionStore,
@@ -478,6 +480,10 @@ export interface AppDependencies {
   workspaceEventLog: Pick<WorkspaceEventLog, "list">;
   /** Event subscriptions (#1852): URLs the log's events are pushed to, created and removed by their clients. */
   workspaceEventSubscriptions: Pick<EventSubscriptionService, "create" | "list" | "get" | "delete">;
+  /** Sends a test notice to where the agent's hand-offs go; its answer names addresses, so it serves workspace sessions only. */
+  noticeTests: Pick<NoticeTestService, "send">;
+  /** Records that a person followed a test copy's link; reached by the public receipt page. */
+  noticeReceipts: Pick<NoticeReceipts, "isValid" | "confirm">;
   notificationRecipientPolicy: NotificationRecipientPolicyPort;
   notificationRecipientSuppressions: NotificationSuppressionStore;
   agentService: AgentService;

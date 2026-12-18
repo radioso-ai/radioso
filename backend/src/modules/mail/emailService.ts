@@ -11,8 +11,9 @@ import type { RfcMessageId } from "./emailHeaderValues.js";
  * bounce and complaint rates can be read per email type rather than for the account as a whole.
  * Values are provider tag names: ASCII letters, numbers and underscores only.
  *
- * `channel_reply` contains a customer's conversation. Recipient-confirmation messages and any
- * notice carrying an unsubscribe URL contain signed recipient tokens. A `notification_alert` names
+ * `channel_reply` contains a customer's conversation. Recipient-confirmation messages, any
+ * notice carrying an unsubscribe URL, and a test notice (whose receipt link is a token) contain
+ * signed tokens. A `notification_alert` names
  * the recipient address a notice could not reach. No driver logs identifying or token-bearing
  * fields for those messages (FR-045).
  */
@@ -23,6 +24,7 @@ export type EmailKind =
   | "conversation_transfer"
   | "contact_notification"
   | "operator_notice"
+  | "operator_notice_test"
   | "recipient_confirmation"
   | "usage_alert"
   | "billing_notice"
@@ -180,6 +182,7 @@ class LogEmailDriver implements EmailDriver {
       message.kind === "channel_reply"
       || message.kind === "recipient_confirmation"
       || message.kind === "notification_alert"
+      || message.kind === "operator_notice_test"
       || Boolean(message.listUnsubscribeUrl)
     ) {
       console.info("email.send", redactedSensitiveMail(message));

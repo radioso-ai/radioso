@@ -61,6 +61,12 @@ The repository's `.env.example` sets `MAIL_DRIVER=log`. That value writes verifi
 
 The Resend driver reads `RESEND_MAIL_API_KEY`; the Lettermint driver reads `LETTERMINT_PROJECT_TOKEN`. Both read `MAIL_FROM_EMAIL` and `MAIL_FROM_NAME`. Each delivers over its own HTTPS API; SMTP host, port, username, and password settings are outside this mail configuration surface.
 
+## Test where hand-off notices go
+
+Ask Ray to "send a test notice" for an agent, or call `POST /api/v1/agents/{agentId}/operator-notice-destinations/test`. The test goes to the address or webhook the agent's next hand-off would use, and each address's copy ends with a link. Opening the link and pressing **Yes, I got it** records that the copy arrived, which the agent's **Recent notifications** list shows as **Received** with the time. A workspace can send 3 tests per UTC day, and they do not use the plan's notice allowance. The [API reference](/api/agents-and-skills#send-a-test-notice) has the rules.
+
+Under `MAIL_DRIVER=log` or `noop`, a test records each address as not sent and nothing is mailed, so nobody can press the button. The `log` driver writes only the size of the copy to the backend log, never the address, the text or the link, because the link carries a token. To see a test arrive, set `MAIL_DRIVER=resend` or `MAIL_DRIVER=lettermint` first.
+
 ## Verify the sender and diagnose delivery
 
 Send a teammate invitation from **Members**. The invitation dialog reports **Emailed to** when the provider accepts it and keeps a backup acceptance URL either way. The API reports the same fact as `emailDelivered`.

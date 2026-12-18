@@ -152,7 +152,8 @@ import { ConversationOwnershipService, HeldReplyService, OperatorIdentityResolve
 import { HeldReplyRepository } from "../../db/repositories/heldReplyRepository.js";
 import { DeliveryFailureDecisions } from "../../modules/customerReplyDelivery/public.js";
 import { buildConversationLinkResolver } from "../composition/conversationLinkResolver.js";
-import { buildNotificationDeliveryReader, buildNotificationRecipientPolicy, buildOperatorNoticeDestinationsReader } from "../composition/contactDelivery.js";
+import { buildNotificationRecipientPolicy } from "../composition/contactDelivery.js";
+import { buildNoticeServices } from "../composition/noticeTest.js";
 import { resolveWorkspaceManagedLlmModels } from "../../shared/infra/llm/workspaceManagedModels.js";
 import { NotificationRecipientStateRepository } from "../../db/repositories/notificationRecipientStateRepository.js";
 import { createAccountAdministratorDirectory } from "../composition/accountAdministratorDirectory.js";
@@ -277,8 +278,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     webhookDestinations,
     webhookSkillDefinitionService,
   } = integrations;
-  const notificationDeliveries = buildNotificationDeliveryReader(infrastructure.database);
-  const operatorNoticeDestinations = buildOperatorNoticeDestinationsReader(infrastructure.database, notificationRecipientPolicy, infrastructure.usageLimitPolicy);
+  const { noticeTests, noticeReceipts, copilotNoticeTests, notificationDeliveries, operatorNoticeDestinations } = buildNoticeServices({ infrastructure, env, logger, assertPublicUrl: assertPublicWebsiteUrl, recipientPolicy: notificationRecipientPolicy, states: notificationRecipientSuppressions });
   const documentRetrievalGraph = buildDocumentRetrievalGraph({
     composition,
     env,
@@ -1029,7 +1029,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     documentSourceStatusService: documents.documentIngestionService,
     agentSkillsService,
     skillCapabilityRegistry,
-    operatorNoticeDestinations: { read: (input) => operatorNoticeDestinations.read(input) },
+    operatorNoticeDestinations: { read: (input) => operatorNoticeDestinations.read(input) }, noticeTests: copilotNoticeTests,
     notificationDeliveries,
     eventSubscriptions: workspaceEventDelivery.subscriptions,
     contextVariables: contextVariableService, contextVariableUsers: repositories.agentRevisionRepository, conversationAttributeEdits,
@@ -1370,8 +1370,7 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     skillAuthoringCatalog,
     skillCapabilityRegistry,
     agentSkillsService,
-    operatorNoticeDestinations,
-    notificationDeliveries,
+    operatorNoticeDestinations, notificationDeliveries, noticeTests, noticeReceipts,
     workspaceEventLog: infrastructure.workspaceEventLog,
     workspaceEventSubscriptions: workspaceEventDelivery.subscriptions,
     notificationRecipientPolicy,

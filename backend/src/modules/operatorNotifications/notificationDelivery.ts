@@ -2,8 +2,11 @@ import { isUndispatchedMailResult, mailDeliverySkipReason } from "../../shared/d
 import type { NotificationEmailPlan, PlannedSkip, PlannedSkipReason } from "./notificationEmailPlan.js";
 import type { OperatorNotificationSinkOutcome } from "./operatorNotification.js";
 
-/** What raised a notice: the contact routine's request, an approval, or a routine ending's hand-off or completion. */
-export type NotificationKind = "contact_request" | "approval" | "handoff" | "completion";
+/**
+ * What raised a notice: the contact routine's request, an approval, a routine ending's hand-off or
+ * completion, or an operator's test of where hand-offs go (which has no conversation).
+ */
+export type NotificationKind = "contact_request" | "approval" | "handoff" | "completion" | "test";
 
 /**
  * What happened to one address for one notice: a configured address, or an administrator the notice
@@ -25,6 +28,11 @@ export const RECIPIENT_DELIVERY_OUTCOMES = [
 export type RecipientDeliveryOutcome = (typeof RECIPIENT_DELIVERY_OUTCOMES)[number];
 
 export interface RecipientDelivery {
+  /**
+   * The row's id, when the sender chose it before sending so the copy could name its own row (a test
+   * notice's receipt link does). Absent, the log assigns one.
+   */
+  id?: string;
   /** The normalized address. */
   email: string;
   outcome: RecipientDeliveryOutcome;
@@ -72,6 +80,13 @@ interface NotificationEmail {
 interface NoticeCopy {
   email: NotificationEmail;
   via?: RecipientDelivery["via"];
+  deliveryId?: string;
+}
+
+/** What one address's copy carries that no other copy does: the id of its own row and a closing line. */
+interface NoticeCopyIdentity {
+  deliveryId: string;
+  footer: string;
 }
 
 /** The request one notice belongs to; a retry of the same request updates its rows instead of adding. */
@@ -124,16 +139,21 @@ const attempt = async <T>(run: () => Promise<T>): Promise<T> => run();
 const noticeCopies = (
   plan: Extract<NotificationEmailPlan, { dispatchAllowed: true }>,
   message: { subject: string; text: string; idempotencyKey: string },
+  copyFor: ((email: string) => NoticeCopyIdentity) | undefined,
 ): NoticeCopy[] => {
-  const configured = plan.recipients.map(({ email, listUnsubscribeUrl }): NoticeCopy => ({
-    email: {
-      to: email,
-      subject: message.subject,
-      text: message.text,
-      ...(listUnsubscribeUrl ? { listUnsubscribeUrl } : {}),
-      idempotencyKey: `${message.idempotencyKey}:email:${encodeURIComponent(email)}`,
-    },
-  }));
+  const configured = plan.recipients.map(({ email, listUnsubscribeUrl }): NoticeCopy => {
+    const identity = copyFor?.(email);
+    return {
+      ...(identity ? { deliveryId: identity.deliveryId } : {}),
+      email: {
+        to: email,
+        subject: message.subject,
+        text: identity ? `${message.text}\n\n${identity.footer}` : message.text,
+        ...(listUnsubscribeUrl ? { listUnsubscribeUrl } : {}),
+        idempotencyKey: `${message.idempotencyKey}:email:${encodeURIComponent(email)}`,
+      },
+    };
+  });
   const fallback = plan.administratorFallback;
   if (!fallback) return configured;
   return [
@@ -168,6 +188,11 @@ export const deliverNotification = async (input: {
   recorder: NotificationDeliveryRecorderPort | undefined;
   /** What every copy says, and the key each copy's idempotency key is built from. */
   message: { subject: string; text: string; idempotencyKey: string };
+  /**
+   * Gives one address's copy its own row id and closing line. A sender that needs each copy to name
+   * its own row (a test notice's receipt link) chooses the ids here; the rows are recorded under them.
+   */
+  copyFor?: (email: string) => NoticeCopyIdentity;
   /** Sends one copy through the sender's transport, which adds what it owns (mail kind, reply-to). */
   sendEmail: (email: NotificationEmail) => Promise<unknown>;
   /**
@@ -195,7 +220,7 @@ export const deliverNotification = async (input: {
     return { disposition: "skipped", reason: plan.reason };
   }
 
-  const copies = noticeCopies(plan, input.message);
+  const copies = noticeCopies(plan, input.message, input.copyFor);
   const emailCount = copies.length;
   const settled = await Promise.allSettled([
     ...copies.map((copy) => attempt(() => input.sendEmail(copy.email))),
@@ -209,6 +234,7 @@ export const deliverNotification = async (input: {
   await record([
     ...skippedDeliveries(plan.skipped),
     ...copies.map((copy, index) => ({
+      ...(copy.deliveryId ? { id: copy.deliveryId } : {}),
       email: copy.email.to,
       outcome: emailOutcome(emailResults[index]),
       ...(copy.via ? { via: copy.via } : {}),

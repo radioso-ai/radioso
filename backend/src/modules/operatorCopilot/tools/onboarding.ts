@@ -8,11 +8,11 @@ import type { CopilotBriefAnswer, CopilotModeContribution, CopilotOnboardingThre
 import { findOpenCopilotCard } from "../messageCards.js";
 import { copilotToolRefusal, copilotToolRefusalSchema, type CopilotToolRefusal } from "../toolRefusal.js";
 import { createOnboardingBundleProposal } from "../onboardingBundleProposalAdapter.js";
-import type { CopilotPendingProposalLookup, CopilotRepositoryPort } from "../service.js";
+import type { CopilotVersionedProposals } from "../service.js";
 import { proposalOutputSchema, type CopilotProposalToolDependencies } from "./shared.js";
 
 type OnboardingCopilotToolDependencies = CopilotModeContribution["tools"] & Pick<CopilotProposalToolDependencies, "auditService"> & {
-  readonly proposalRepository: Pick<CopilotRepositoryPort, "createProposal"> & CopilotPendingProposalLookup;
+  readonly proposalRepository: CopilotVersionedProposals;
 };
 
 /** The onboarding tools run in the onboarding mode, on the dashboard thread the brief is bound to. */
@@ -117,6 +117,7 @@ const proposeJobDescriptionInput = z.object({}).strict();
 const proposeJobDescriptionOutput = z.union([
   proposalOutputSchema,
   z.object({ status: z.literal("not_ready"), waitingFor: z.array(z.enum(jobDescriptionWaits)) }).strict(),
+  z.object({ status: z.literal("already_proposed"), proposalId: z.string().uuid() }).strict(),
   copilotToolRefusalSchema,
 ]);
 /** Signing writes the agent's drafts and turns the notes into a document. */
@@ -128,6 +129,7 @@ const PROPOSE_JOB_DESCRIPTION_DESCRIPTION = "Call this before replying whenever 
   + "Returns the proposal, whose card appears with your reply, so your reply introduces it in a sentence; tell the operator only what the card holds. "
   + "status not_ready: waitingFor names what the brief still needs (procedure: the hand-off answer; assemble: the drafts being written; purpose_missing: what the assistant is for; identity_options: the voices and names being drafted; name: the operator's choice of name). "
   + "The card is offered when it is ready, so tell the operator it is on its way. "
+  + "status already_proposed: the same job description's card is already in this thread, so your reply points the operator to it. "
   + "This call is the turn's last tool call: make any read, such as product_docs, and record any answer before it. "
   + "A brief that is signed already returns refused, with a code and the reason.";
 
@@ -224,7 +226,9 @@ export const createOnboardingCopilotTools = (deps: OnboardingCopilotToolDependen
         if (isRefusal(draft)) return draft;
         if (draft.state === "not_ready") return { status: "not_ready" as const, waitingFor: [...draft.waitingFor] };
         await requireCurrentCopilotPermissions(context, [...SIGNING_PERMISSIONS]);
-        return createOnboardingBundleProposal(deps, { ...threadOf(context), accountId: context.accountId, surface: context.surface }, draft);
+        const { card, shown } = await createOnboardingBundleProposal(deps, { ...threadOf(context), accountId: context.accountId, surface: context.surface }, draft);
+        // A card already in the thread stays on its message; the reply points to it.
+        return shown ? { status: "already_proposed" as const, proposalId: card.proposalId } : card;
       },
     }),
   },

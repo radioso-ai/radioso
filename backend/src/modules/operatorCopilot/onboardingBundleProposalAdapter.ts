@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import type { CopilotAuditPort, CopilotOnboardingBundleProposalAdapter, CopilotProposal, CopilotSurface } from "./contracts.js";
 import type { CopilotJobDescriptionDraft, CopilotOnboardingBundlePort } from "./contracts/onboardingAuthoring.js";
-import type { CopilotPendingProposalLookup, CopilotRepositoryPort } from "./service.js";
+import type { CopilotVersionedProposals } from "./service.js";
 import { boundedSummary, recordProposalCreated } from "./tools/shared.js";
 
 const targetRefSchema = z.object({ briefId: z.string().uuid() });
@@ -49,34 +49,39 @@ export const createOnboardingBundleProposalAdapter = (deps: { readonly bundle: C
   canRetryAfterInterruptedApply: () => true,
 });
 
-type BundleProposals = Pick<CopilotRepositoryPort, "createProposal"> & CopilotPendingProposalLookup;
+type BundleProposals = CopilotVersionedProposals;
 
-/** The brief's job description pending in its thread at this version, if Ray proposed it there already. */
-export const findPendingOnboardingBundleProposal = (
-  proposals: CopilotPendingProposalLookup,
+/** The latest job description proposal for the brief in its thread at one version, whatever its status. */
+export const latestOnboardingBundleProposal = (
+  proposals: Pick<CopilotVersionedProposals, "findLatestProposal">,
   input: { readonly workspaceId: string; readonly operatorUserId: string; readonly conversationId: string; readonly briefId: string; readonly versionToken: string },
 ): Promise<CopilotProposal | null> => {
   const { briefId, ...scope } = input;
-  return proposals.findPendingProposal({ ...scope, targetType: "onboarding_bundle", targetRef: { briefId } });
+  return proposals.findLatestProposal({ ...scope, targetType: "onboarding_bundle", targetRef: { briefId } });
 };
+
+/** A drafted job description as Ray's proposal: its card, and whether a message in the thread carries it already. */
+interface OnboardingBundleProposal {
+  readonly card: { readonly proposalId: string; readonly targetType: "onboarding_bundle"; readonly targetLabel: string; readonly summary: string };
+  /** A pending proposal handed back that a message already carries: its card stays there, so it is neither streamed nor posted again. */
+  readonly shown: boolean;
+}
 
 /**
  * Stores a drafted job description as a proposal on the brief's thread and audits it, for the
  * propose tool and for the post that offers it once the brief stops waiting. A proposal pending
  * there at the same version is handed back instead, so asking again, or a retried offer, drafts no
- * second card. The card's name and sentence are the payload's own, so the card a turn streams is
- * the one a reload shows.
+ * second card; the store serializes the two on the brief, so they cannot both draft one. The
+ * card's name and sentence are the payload's own, so the card a turn streams is the one a reload
+ * shows.
  */
 export const createOnboardingBundleProposal = async (
   deps: { readonly proposalRepository: BundleProposals; readonly auditService: CopilotAuditPort },
   scope: { readonly workspaceId: string; readonly accountId: string; readonly operatorUserId: string; readonly conversationId: string; readonly surface: CopilotSurface },
   draft: Extract<CopilotJobDescriptionDraft, { state: "ready" }>,
-): Promise<{ readonly proposalId: string; readonly targetType: "onboarding_bundle"; readonly targetLabel: string; readonly summary: string }> => {
+): Promise<OnboardingBundleProposal> => {
   const summary = boundedSummary(draft.payload.summary);
-  const proposed = { targetType: "onboarding_bundle", targetLabel: draft.payload.name, summary } as const;
-  const pending = await findPendingOnboardingBundleProposal(deps.proposalRepository, { ...scope, briefId: draft.briefId, versionToken: draft.versionToken });
-  if (pending) return { proposalId: pending.id, ...proposed };
-  const proposal = await deps.proposalRepository.createProposal({
+  const { proposal, created } = await deps.proposalRepository.createProposalUnlessPending({
     workspaceId: scope.workspaceId,
     operatorUserId: scope.operatorUserId,
     conversationId: scope.conversationId,
@@ -86,6 +91,6 @@ export const createOnboardingBundleProposal = async (
     versionToken: draft.versionToken,
     evidence: null,
   });
-  await recordProposalCreated(deps.auditService, scope, proposal);
-  return { proposalId: proposal.id, ...proposed };
+  if (created) await recordProposalCreated(deps.auditService, scope, proposal);
+  return { card: { proposalId: proposal.id, targetType: "onboarding_bundle", targetLabel: draft.payload.name, summary }, shown: !created && proposal.messageId !== null };
 };

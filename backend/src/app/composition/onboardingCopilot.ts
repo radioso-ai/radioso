@@ -12,7 +12,7 @@ import {
   createCopilotCardRegistry,
   createCopilotProactiveMessages,
   createOnboardingBundleProposal,
-  findPendingOnboardingBundleProposal,
+  latestOnboardingBundleProposal,
   type CopilotCardType,
   type CopilotModeContribution,
 } from "../../modules/operatorCopilot/public.js";
@@ -21,8 +21,8 @@ import type { BackgroundJobQueue } from "../../shared/background-jobs/index.js";
 type ProactiveMessages = ReturnType<typeof createCopilotProactiveMessages>;
 
 /** The brief's job description as Ray's proposals hold it: pending in its thread at a version, or not. */
-export const onboardingBundleProposals = (proposals: Parameters<typeof findPendingOnboardingBundleProposal>[0]): JobDescriptionProposals => ({
-  pendingAt: async (input) => (await findPendingOnboardingBundleProposal(proposals, input)) !== null,
+export const onboardingBundleProposals = (proposals: Parameters<typeof latestOnboardingBundleProposal>[0]): JobDescriptionProposals => ({
+  pendingAt: async (input) => (await latestOnboardingBundleProposal(proposals, input))?.status === "pending",
 });
 
 /**
@@ -53,12 +53,14 @@ export const createOnboardingThreadMessages = (
         const posting = bound();
         const accountId = await jobDescriptions.accountOf(message.workspaceId);
         if (!accountId) throw new Error("The brief's workspace no longer exists");
-        const { proposalId } = await createOnboardingBundleProposal(
+        const { card, shown } = await createOnboardingBundleProposal(
           jobDescriptions.proposals,
           { workspaceId: message.workspaceId, accountId, operatorUserId: message.operatorUserId, conversationId: message.conversationId, surface: "dashboard" },
           { state: "ready", ...draft },
         );
-        await posting.post({ ...message, attach: { proposal: { proposalId } } });
+        // Ray proposed it on a reply first: the card is in the thread already.
+        if (shown) return;
+        await posting.post({ ...message, attach: { proposal: { proposalId: card.proposalId } } });
       },
     },
     bind: (bound) => {

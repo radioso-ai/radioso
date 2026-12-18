@@ -228,6 +228,19 @@ describe("propose_job_description", () => {
     expect(repository.proposals).toHaveLength(2);
   });
 
+  it("says a pending proposal already in the thread is there, so its card neither streams again nor moves", async () => {
+    const { invoke, repository } = toolOver(async () => ({ state: "ready", briefId: BRIEF, payload, versionToken: "jd1.a.b.c" }));
+    const first = await invoke() as { proposalId: string };
+    const reply = await repository.createMessage({ conversationId: THREAD, role: "copilot", content: "Here it is." });
+    await repository.attachProposalsToMessage({ proposalIds: [first.proposalId], messageId: reply.id, conversationId: THREAD });
+
+    const again = await invoke();
+
+    expect(again).toEqual({ status: "already_proposed", proposalId: first.proposalId });
+    expect(proposalCardFromTrace({ kind: "tool_call_completed", callId: "call", toolName: "propose_job_description", output: again } as never)).toBeNull();
+    expect(repository.proposals).toHaveLength(1);
+  });
+
   it("says what the job description still waits for, and drafts nothing", async () => {
     const { invoke, repository } = toolOver(async () => ({ state: "not_ready", waitingFor: ["assemble", "identity_options"] }));
 
@@ -280,6 +293,18 @@ describe("the job description offered once its wait ends", () => {
     expect(audit.record).toHaveBeenCalledTimes(1);
     const [first, second] = poster.post.mock.calls.map(([input]) => input);
     expect(second).toEqual(first);
+  });
+
+  it("posts nothing once the proposal is on a message, such as Ray's reply that proposed it first", async () => {
+    const { messages, repository, poster } = threadOver();
+    const { proposal } = await repository.createProposalUnlessPending({ workspaceId: WORKSPACE, operatorUserId: OPERATOR, conversationId: THREAD, targetType: "onboarding_bundle", targetRef: { briefId: BRIEF }, payload, versionToken: "jd1.a.b.c", evidence: null });
+    const reply = await repository.createMessage({ conversationId: THREAD, role: "copilot", content: "Here it is." });
+    await repository.attachProposalsToMessage({ proposalIds: [proposal.id], messageId: reply.id, conversationId: THREAD });
+
+    await messages.offerJobDescription(offered);
+
+    expect(poster.post).not.toHaveBeenCalled();
+    expect(repository.proposals).toHaveLength(1);
   });
 });
 

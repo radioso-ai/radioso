@@ -119,6 +119,19 @@ describeIntegration("CopilotThreadRepository (Postgres)", () => {
     expect(message?.proposals).toEqual([expect.objectContaining({ id: proposal.id })]);
   });
 
+  it("posts nothing for a proposal already on a message, so the card stays where it was shown", async () => {
+    const conversation = await conversations.createConversation({ workspaceId, operatorUserId, title: "Shown proposal" });
+    const proposal = await conversations.createProposal({ workspaceId, operatorUserId, conversationId: conversation.id, targetType: "agent_setting", targetRef: { agentId: randomUUID(), settingKey: "retrievalEnabled" }, payload: { value: true }, versionToken: "v1", evidence: null });
+    const reply = await conversations.createMessage({ conversationId: conversation.id, role: "copilot", content: "Here it is." });
+    await conversations.attachProposalsToMessage({ proposalIds: [proposal.id], messageId: reply.id, conversationId: conversation.id });
+
+    expect(await threads.postMessage({ workspaceId, conversationId: conversation.id, messageId: randomUUID(), content: "Ready for you to sign.", whileTurnRuns: "wait", attach: { proposal: { proposalId: proposal.id } } })).toBe("duplicate");
+
+    const messages = await conversations.listMessages({ conversationId: conversation.id });
+    expect(messages.map((message) => message.id)).toEqual([reply.id]);
+    expect(messages[0]?.proposals).toEqual([expect.objectContaining({ id: proposal.id })]);
+  });
+
   it("finds no conversation of another workspace to post into", async () => {
     const conversation = await conversations.createConversation({ workspaceId: otherWorkspaceId, operatorUserId, title: "Elsewhere" });
     const post = { workspaceId, conversationId: conversation.id, messageId: randomUUID(), content: "No.", whileTurnRuns: "post" as const };

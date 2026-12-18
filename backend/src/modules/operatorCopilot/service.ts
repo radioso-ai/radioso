@@ -221,9 +221,24 @@ export interface CopilotRepositoryPort {
   >;
 }
 
-/** Finds a proposal pending in a conversation at one version, so proposing the same target again hands it back. */
-export interface CopilotPendingProposalLookup {
-  findPendingProposal(input: { workspaceId: string; operatorUserId: string; conversationId: string; targetType: CopilotStoredProposalTargetType; targetRef: unknown; versionToken: string }): Promise<CopilotProposal | null>;
+/** One target's proposals in a Ray conversation at one version of the target. */
+interface CopilotProposalAtVersion {
+  readonly workspaceId: string;
+  readonly operatorUserId: string;
+  readonly conversationId: string;
+  readonly targetType: CopilotStoredProposalTargetType;
+  readonly targetRef: unknown;
+  readonly versionToken: string;
+}
+
+/**
+ * A target's proposals in a conversation at one version: the latest whatever its status, so a
+ * dismissed one is known, and a create that hands back the one pending there instead of drafting
+ * a second. The create is serialized on the target, so callers asking at once still make one.
+ */
+export interface CopilotVersionedProposals {
+  findLatestProposal(input: CopilotProposalAtVersion): Promise<CopilotProposal | null>;
+  createProposalUnlessPending(input: CopilotProposalDraft & { readonly conversationId: string; readonly reviewDigest?: never }): Promise<{ readonly proposal: CopilotProposal; readonly created: boolean }>;
 }
 
 interface OperatorCopilotServiceDeps extends CopilotTurnRunnerDeps {

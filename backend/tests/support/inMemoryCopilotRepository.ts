@@ -7,7 +7,7 @@ import type {
   CopilotProposalDraft,
   CopilotProposalApplyClaimGuard,
   CopilotProposalClaim,
-  CopilotPendingProposalLookup,
+  CopilotVersionedProposals,
   CopilotRepositoryPort,
   CopilotRetentionPort,
   CopilotPostState,
@@ -22,7 +22,7 @@ import type {
  * app, the service unit tests, and the Ray eval suite. The collections are public so a test can
  * assert on what a turn persisted without going through the port.
  */
-export class InMemoryCopilotRepository implements CopilotRepositoryPort, CopilotPendingProposalLookup, CopilotRetentionPort, CopilotThreadStore {
+export class InMemoryCopilotRepository implements CopilotRepositoryPort, CopilotVersionedProposals, CopilotRetentionPort, CopilotThreadStore {
   conversations: CopilotConversation[] = [];
   messages: CopilotMessage[] = [];
   cards: CopilotStoredCard[] = [];
@@ -166,6 +166,9 @@ export class InMemoryCopilotRepository implements CopilotRepositoryPort, Copilot
     const conversation = this.conversations.find((candidate) => candidate.id === input.conversationId && candidate.workspaceId === input.workspaceId);
     if (!conversation) return "conversation_gone";
     if (this.messages.some((message) => message.id === input.messageId)) return "duplicate";
+    const carriedId = input.attach && "proposal" in input.attach ? input.attach.proposal.proposalId : null;
+    const carried = this.proposals.find((proposal) => proposal.id === carriedId);
+    if (carried?.messageId && carried.messageId !== input.messageId) return "duplicate";
     if (conversation.status === "running" && input.whileTurnRuns === "wait") return "turn_running";
     this.messages.push({ id: input.messageId, conversationId: input.conversationId, role: "copilot", content: input.content, outcome: "completed", activity: [], createdAt: new Date() });
     if (input.attach && "card" in input.attach) {
@@ -174,7 +177,7 @@ export class InMemoryCopilotRepository implements CopilotRepositoryPort, Copilot
     }
     if (input.attach && "proposal" in input.attach) {
       const { proposalId } = input.attach.proposal;
-      this.proposals = this.proposals.map((proposal) => (proposal.id === proposalId && proposal.conversationId === input.conversationId ? { ...proposal, messageId: input.messageId } : proposal));
+      this.proposals = this.proposals.map((proposal) => (proposal.id === proposalId && proposal.conversationId === input.conversationId && proposal.messageId === null ? { ...proposal, messageId: input.messageId } : proposal));
     }
     return "posted";
   }
@@ -203,10 +206,19 @@ export class InMemoryCopilotRepository implements CopilotRepositoryPort, Copilot
     return proposal;
   }
 
-  async findPendingProposal(input: Parameters<CopilotPendingProposalLookup["findPendingProposal"]>[0]): Promise<CopilotProposal | null> {
-    return [...this.proposals].reverse().find((proposal) => proposal.workspaceId === input.workspaceId && proposal.operatorUserId === input.operatorUserId
-      && proposal.conversationId === input.conversationId && proposal.targetType === input.targetType && proposal.versionToken === input.versionToken
-      && proposal.status === "pending" && JSON.stringify(proposal.targetRef) === JSON.stringify(input.targetRef)) ?? null;
+  async findLatestProposal(input: Parameters<CopilotVersionedProposals["findLatestProposal"]>[0]): Promise<CopilotProposal | null> {
+    return [...this.proposals].reverse().find((proposal) => this.atVersion(proposal, input)) ?? null;
+  }
+
+  async createProposalUnlessPending(input: Parameters<CopilotVersionedProposals["createProposalUnlessPending"]>[0]): ReturnType<CopilotVersionedProposals["createProposalUnlessPending"]> {
+    const pending = [...this.proposals].reverse().find((proposal) => this.atVersion(proposal, input) && proposal.status === "pending");
+    if (pending) return { proposal: pending, created: false };
+    return { proposal: await this.createProposal(input), created: true };
+  }
+
+  private atVersion(proposal: CopilotProposal, input: Parameters<CopilotVersionedProposals["findLatestProposal"]>[0]): boolean {
+    return proposal.workspaceId === input.workspaceId && proposal.operatorUserId === input.operatorUserId && proposal.conversationId === input.conversationId
+      && proposal.targetType === input.targetType && proposal.versionToken === input.versionToken && JSON.stringify(proposal.targetRef) === JSON.stringify(input.targetRef);
   }
 
   async findProposal(input: { id: string; workspaceId: string; operatorUserId: string }): Promise<CopilotProposal | null> {
@@ -272,7 +284,7 @@ export class InMemoryCopilotRepository implements CopilotRepositoryPort, Copilot
   }
 
   async attachProposalsToMessage(input: { proposalIds: ReadonlyArray<string>; messageId: string; conversationId: string }): Promise<void> {
-    this.proposals = this.proposals.map((proposal) => input.proposalIds.includes(proposal.id) && proposal.conversationId === input.conversationId ? { ...proposal, messageId: input.messageId, updatedAt: new Date() } : proposal);
+    this.proposals = this.proposals.map((proposal) => input.proposalIds.includes(proposal.id) && proposal.conversationId === input.conversationId && proposal.messageId === null ? { ...proposal, messageId: input.messageId, updatedAt: new Date() } : proposal);
   }
 
   async updateProposalOutcome(input: { id: string; workspaceId: string; operatorUserId: string; status: CopilotProposal["status"]; appliedRef?: unknown; reason?: string | null; applyClaimGuard: CopilotProposalApplyClaimGuard }): Promise<CopilotProposal | null> {

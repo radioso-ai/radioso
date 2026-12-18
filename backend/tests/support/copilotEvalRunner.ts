@@ -54,7 +54,7 @@ import type {
 import { createCopilotToolDescriptors } from "../../src/modules/operatorCopilot/tools/index.js";
 import { InMemoryCopilotRepository } from "./inMemoryCopilotRepository.js";
 import { draftingJobDescription, FakeSourceProgress, InMemoryBriefStore, RecordingJobQueue } from "./inMemoryOnboarding.js";
-import type { CopilotPendingProposalLookup, CopilotRepositoryPort } from "../../src/modules/operatorCopilot/public.js";
+import type { CopilotVersionedProposals, CopilotRepositoryPort } from "../../src/modules/operatorCopilot/public.js";
 import type {
   CopilotEvalBriefState,
   CopilotEvalCase,
@@ -134,7 +134,7 @@ const evalRoutine = {
  */
 const openEvalBrief = async (
   state: CopilotEvalBriefState,
-  scope: { readonly workspaceId: string; readonly operatorUserId: string; readonly conversations: Pick<CopilotRepositoryPort, "createConversation" | "createProposal"> & CopilotPendingProposalLookup },
+  scope: { readonly workspaceId: string; readonly operatorUserId: string; readonly conversations: Pick<CopilotRepositoryPort, "createConversation" | "createProposal"> & CopilotVersionedProposals },
 ): Promise<{ readonly mode: CopilotModeContribution; readonly conversationId: string }> => {
   const briefs = new InMemoryBriefStore();
   briefs.agentsByWorkspace.set(scope.workspaceId, { defaultAgentId: COPILOT_EVAL_AGENT_ID, agentIds: [COPILOT_EVAL_AGENT_ID] });
@@ -199,7 +199,7 @@ const openEvalBrief = async (
  * composed and governed; only the ports behind them are the brief's, the way the catalog builds them
  * from the mode it is handed. A live run's catalog is the app's, so it cannot be rebuilt here.
  */
-const callingBrief = (tools: ReadonlyArray<CopilotToolDescriptor>, mode: CopilotModeContribution, proposalRepository: CopilotProposalToolDependencies["proposalRepository"] & CopilotPendingProposalLookup): ReadonlyArray<CopilotToolDescriptor> => {
+const callingBrief = (tools: ReadonlyArray<CopilotToolDescriptor>, mode: CopilotModeContribution, proposalRepository: CopilotProposalToolDependencies["proposalRepository"] & CopilotVersionedProposals): ReadonlyArray<CopilotToolDescriptor> => {
   const bound = new Map(createOnboardingCopilotTools({ ...mode.tools, proposalRepository, auditService: { record: async () => {} } }).map((descriptor) => [descriptor.name, descriptor]));
   return tools.map((descriptor) => {
     const own = bound.get(descriptor.name);
@@ -250,7 +250,7 @@ export interface CopilotTurnObservationDependencies {
    * through the composed one and a proposal keyed to an in-memory conversation id would not
    * satisfy the foreign key it is stored under.
    */
-  readonly repository?: CopilotRepositoryPort & CopilotPendingProposalLookup;
+  readonly repository?: CopilotRepositoryPort & CopilotVersionedProposals;
 }
 
 const toolCallsFromTrace = (events: ReadonlyArray<AgentTraceEvent>): CopilotObservedToolCall[] => {
@@ -796,8 +796,8 @@ callerKind: "human" as const,
       },
       agentVersion: { get: async () => ({ updatedAt: agent.updatedAt }) },
     },
-    proposalRepository: {
-      createProposal: async (input: CopilotProposalDraft): Promise<CopilotProposal> => ({
+    proposalRepository: (() => {
+      const createProposal = async (input: CopilotProposalDraft): Promise<CopilotProposal> => ({
         ...input,
         origin: input.origin ?? { type: "conversation", conversationId: input.conversationId },
         conversationId: input.conversationId ?? (input.origin?.type === "conversation" ? input.origin.conversationId : null),
@@ -813,9 +813,9 @@ callerKind: "human" as const,
         reason: input.reason ?? null,
         createdAt: evalDate(REFERENCE_NOW),
         updatedAt: evalDate(REFERENCE_NOW),
-      }),
-      findPendingProposal: async () => null,
-    },
+      });
+      return { createProposal, findLatestProposal: async () => null, createProposalUnlessPending: async (input: CopilotProposalDraft) => ({ proposal: await createProposal(input), created: true }) };
+    })(),
     proposalAdapters: [...copilotProposalTargetTypes.filter((targetType) => targetType !== "privacy_setting" && targetType !== "time_zone_setting").map((targetType) => ({
       targetType,
       draft: async (_workspaceId: string, _targetRef: unknown, input: unknown) => {

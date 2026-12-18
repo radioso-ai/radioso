@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
 import { OnboardingBriefRepository } from "../../db/repositories/onboardingBriefRepository.js";
 import { OnboardingMaterialRepository } from "../../db/repositories/onboardingMaterialRepository.js";
@@ -21,7 +21,7 @@ import {
   type SiteUrlDiscovery,
   type WebsiteSources,
 } from "../../modules/onboarding/public.js";
-import type { TestExecutionService } from "../../modules/test-execution/public.js";
+import { createKeyedTestTurns, type KeyedTestTurns } from "../../modules/test-execution/public.js";
 import type { WorkspaceRepositoryPort } from "../../modules/workspace/contracts/workspaceRepository.js";
 import type { WebsiteCrawlJobService } from "../../modules/websiteCrawler/jobService.js";
 import { DEFAULT_WEBSITE_CRAWL_POLICY } from "../../modules/websiteCrawler/policy.js";
@@ -46,13 +46,6 @@ type AccountOf = (workspaceId: string) => Promise<string | null>;
 
 const accountResolver = (workspaces: Pick<WorkspaceRepositoryPort, "findById">): AccountOf =>
   async (workspaceId) => (await workspaces.findById(workspaceId))?.accountId ?? null;
-
-/** A stable UUID for a stable key, so a retried job sends the same Test Chat turn. */
-const uuidFrom = (key: string): string => {
-  const hex = createHash("sha256").update(key).digest("hex");
-  const variant = ((Number.parseInt(hex.charAt(16), 16) & 0x3) | 0x8).toString(16);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-};
 
 const keyPageReader = (dependencies: KeyPageReaderDependencies): KeyPageReader => ({
   read: async ({ url, signal }) => (await readKeyPages(dependencies, { url, signal })).pages.map((page) => ({ url: page.url, title: page.title, text: page.text })),
@@ -102,33 +95,18 @@ const documentIntake = (documents: Pick<OnboardingDocumentIngestion, "ingest">, 
   },
 });
 
-type DraftExecutions = Pick<TestExecutionService, "start" | "send" | "retry" | "turn" | "transcript" | "detail">;
-
-/**
- * The draft's answer through Test Chat: one test per key, one turn per key, skill effects
- * suppressed. A retried job replays the stored turn, and retries it when it failed.
- */
-const draftAnswerProbe = (executions: DraftExecutions, accountOf: AccountOf): DraftAnswerProbe => ({
+/** The draft's answer through Test Chat, one keyed turn per question, skill effects suppressed. */
+const draftAnswerProbe = (turns: KeyedTestTurns, accountOf: AccountOf): DraftAnswerProbe => ({
   ask: async ({ workspaceId, agentId, question, idempotencyKey, signal }): Promise<DraftAnswer> => {
-    const accountId = await accountOf(workspaceId);
-    const execution = await executions.start({ workspaceId, agentId, accountId, mode: "single", testValues: [], idempotencyKey, skillEffects: "suppressed" });
-    const turnId = uuidFrom(`${idempotencyKey}:turn`);
-    const turnInput = { workspaceId, agentId, accountId, executionId: execution.id, generation: execution.generation, turnId, attemptId: randomUUID(), signal };
-    const side = (await executions.transcript({ workspaceId, agentId, executionId: execution.id })).sides[0];
-    const stored = side?.turns.find((turn) => turn.turnId === turnId);
-    const read = side && stored?.state === "failed"
-      ? (await executions.retry({ ...turnInput, sideId: side.id }), await executions.turn({ workspaceId, agentId, executionId: execution.id, turnId }))
-      : await executions.send({ ...turnInput, message: question });
-    if (read.turn.failureCode === USAGE_LIMIT_EXCEEDED_CODE) return { outcome: "usage_limit" };
-    if (read.turn.state !== "completed") return { outcome: "failed", failureCode: read.turn.failureCode };
-    const detail = await executions.detail({ workspaceId, agentId, executionId: execution.id });
-    const answer = detail.execution.sides[0]?.history.find((entry) => entry.role === "assistant" && entry.turnId === turnId);
+    const turn = await turns.ask({ workspaceId, agentId, accountId: await accountOf(workspaceId), message: question, key: idempotencyKey, skillEffects: "suppressed", signal });
+    if (turn.state === "in_progress") return { outcome: "in_progress" };
+    if (turn.state === "failed") return turn.failureCode === USAGE_LIMIT_EXCEEDED_CODE ? { outcome: "usage_limit" } : { outcome: "failed", failureCode: turn.failureCode };
     return {
       outcome: "answered",
-      testSessionId: execution.id,
-      turnId,
-      attemptId: answer?.attemptId ?? turnInput.attemptId,
-      citations: (answer?.citations ?? []).map((citation) => ({ documentId: citation.documentId, chunkId: citation.chunkId, title: citation.title, sourceUrl: citation.sourceUrl ?? null })),
+      testSessionId: turn.executionId,
+      turnId: turn.turnId,
+      attemptId: turn.attemptId,
+      citations: turn.citations.map((citation) => ({ documentId: citation.documentId, chunkId: citation.chunkId, title: citation.title, sourceUrl: citation.sourceUrl ?? null })),
     };
   },
 });
@@ -172,7 +150,7 @@ export interface OnboardingCompositionInput extends OnboardingObservability {
   readonly keyPages: KeyPageReaderDependencies;
   readonly discovery: SiteUrlDiscoveryPort;
   readonly crawlerLimits: { readonly defaultLimit: number; readonly maxLimit: number };
-  readonly executions: DraftExecutions;
+  readonly executions: Parameters<typeof createKeyedTestTurns>[0];
   readonly inference: ReturnType<typeof createRewriteTierStructuredInferenceFactory>;
   readonly languageDetector: ResponseLanguageDetector;
   readonly setupOutcomes: SetupOutcomesReader;
@@ -203,7 +181,7 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
       createFirstReadJobHandler({ ...observability, briefs, progress: material, keyPages: keyPageReader(input.keyPages), excerpts: material, languages, models }),
       createRankPagesJobHandler({ ...observability, briefs, progress: material, discovery, languages, models, jobs: input.queue }),
       createStartCrawlJobHandler({ ...observability, briefs, progress: material, websites, discovery }),
-      createFirstAnswerJobHandler({ ...observability, briefs, progress: material, probe: draftAnswerProbe(input.executions, accountOf), excerpts: material }),
+      createFirstAnswerJobHandler({ ...observability, briefs, progress: material, probe: draftAnswerProbe(createKeyedTestTurns(input.executions), accountOf), excerpts: material }),
     ],
   };
 };

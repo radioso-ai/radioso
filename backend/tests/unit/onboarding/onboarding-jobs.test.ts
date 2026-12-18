@@ -4,7 +4,7 @@ import type { BriefRecord } from "../../../src/modules/onboarding/contracts/brie
 import type { DraftAnswer, OnboardingModelCalls, WebsiteSources } from "../../../src/modules/onboarding/contracts/reading.js";
 import { createFirstAnswerJobHandler } from "../../../src/modules/onboarding/firstAnswerJob.js";
 import { createFirstReadJobHandler } from "../../../src/modules/onboarding/firstReadJob.js";
-import { questionDigest } from "../../../src/modules/onboarding/jobs.js";
+import { firstAnswerJob, questionDigest } from "../../../src/modules/onboarding/jobs.js";
 import { createRankPagesJobHandler } from "../../../src/modules/onboarding/rankPagesJob.js";
 import { createStartCrawlJobHandler } from "../../../src/modules/onboarding/startCrawlJob.js";
 import { AppError } from "../../../src/shared/domain/errors.js";
@@ -334,6 +334,13 @@ describe("onboarding.first_answer", () => {
     await w.ask("Do you have a sauna?");
     await expect(w.handler.run(w.payload, context())).resolves.toEqual({ skipped: "stale_question" });
     expect(w.probe.ask).not.toHaveBeenCalled();
+  });
+
+  it("waits for a turn another run is still on, and retries only once Test Chat's lease has run out", async () => {
+    const w = await ready({ outcome: "in_progress" });
+    await expect(w.handler.run(w.payload, context())).rejects.toThrow();
+    expect(w.briefs.slotValue(w.brief.id, "first_answer")).toBeUndefined();
+    expect(firstAnswerJob.policy.retryDelaysSeconds?.every((seconds) => seconds > 300)).toBe(true);
   });
 
   it("stops without an answer when the plan refuses the turn, and retries a failed turn", async () => {

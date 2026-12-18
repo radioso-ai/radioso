@@ -124,13 +124,16 @@ export type DraftAnswer =
     readonly attemptId: string;
     readonly citations: readonly DraftAnswerCitation[];
   }
+  /** Another run of the job is still waiting on the turn. */
+  | { readonly outcome: "in_progress" }
   | { readonly outcome: "usage_limit" }
   | { readonly outcome: "failed"; readonly failureCode: string | null };
 
 /**
  * One Test Chat turn on the agent's default test revision, skill effects suppressed: the real
- * draft-agent pipeline over the ingested chunks. The same key returns the same session and its
- * answered turn, so a retried job never asks twice.
+ * draft-agent pipeline over the ingested chunks. The same key names the same session and turn: a
+ * retried job reads the stored answer back, waits on a running turn, or retries a failed one, and
+ * never asks twice.
  */
 export interface DraftAnswerProbe {
   ask(input: { workspaceId: string; agentId: string; question: string; idempotencyKey: string; signal: AbortSignal }): Promise<DraftAnswer>;

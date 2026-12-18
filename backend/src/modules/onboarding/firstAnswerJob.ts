@@ -15,6 +15,13 @@ interface FirstAnswerJobDependencies extends OnboardingObservability {
   readonly excerpts: DocumentExcerpts;
 }
 
+class FirstAnswerTurnRunningError extends Error {
+  constructor() {
+    super("The first answer's Test Chat turn is still running");
+    this.name = "FirstAnswerTurnRunningError";
+  }
+}
+
 class FirstAnswerTurnFailedError extends Error {
   constructor(readonly failureCode: string | null) {
     super("The first answer's Test Chat turn did not complete");
@@ -67,6 +74,7 @@ const firstAnswer = async (
     idempotencyKey: `${firstAnswerJob.kind}:${brief.id}:${payload.questionDigest}`,
     signal,
   });
+  if (answer.outcome === "in_progress") throw new FirstAnswerTurnRunningError();
   if (answer.outcome === "usage_limit") return skipped("usage_limit");
   if (answer.outcome === "failed") throw new FirstAnswerTurnFailedError(answer.failureCode);
 

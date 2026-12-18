@@ -75,6 +75,12 @@ returns the settled outcome of its own attempt. When that attempt went stale or
 its outcome could not be saved, the turn reads `failed` with the event's code
 (`stale_attempt`, `persistence_failed`), even though the store may still show
 another attempt running it.
+`keyedTestTurn.ts` (`createKeyedTestTurns`, exported from `public.ts`) is one
+single test and one turn per key, for a caller that runs more than once, such
+as a retried background job. The key derives the test's idempotency key, the
+turn id and the first attempt id. Asking again reads a completed turn back
+without sending, reports a running one `in_progress`, and retries a failed one
+under a fresh attempt id, so the message is never sent twice.
 `summaries` returns a list page with each execution's turn count and opening
 message, read by `summarizeTurns` from what the seed copied in (recorded at
 `start` as `seeded_turn_count` and `seeded_first_message`) plus the turns the

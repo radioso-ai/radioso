@@ -24,7 +24,7 @@ const setup = (options: { now?: Date } = {}) => {
   briefs.agentsByWorkspace.set(WORKSPACE, { defaultAgentId: AGENT, agentIds: [AGENT] });
   const progress = new FakeSourceProgress();
   const jobs = new RecordingJobQueue();
-  const websites = { register: vi.fn(async ({ url }: { workspaceId: string; url: string }) => ({ documentSourceId: SITE_SOURCE, url })) };
+  const websites = { register: vi.fn(async ({ url }: { workspaceId: string; url: string; reserveDocuments: number }) => ({ documentSourceId: SITE_SOURCE, url })) };
   const documents = { createText: vi.fn(async () => ({ documentId: PRICES })) };
   const telemetry = { emit: vi.fn(async () => null) };
   const outcomes = outcomesReader();
@@ -63,13 +63,22 @@ describe("adding sources", () => {
     const brief = await start();
     const result = await service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "website", url: "https://stillwater.example" } });
 
-    expect(websites.register).toHaveBeenCalledWith({ workspaceId: WORKSPACE, url: "https://stillwater.example" });
+    expect(websites.register).toHaveBeenCalledWith({ workspaceId: WORKSPACE, url: "https://stillwater.example", reserveDocuments: 10 });
     expect(result.brief.sources).toEqual([expect.objectContaining({ kind: "website", state: "waiting_to_start", beforeFirstQuestion: true })]);
     expect(jobs.kinds()).toEqual(["onboarding.first_read", "onboarding.start_crawl"]);
     const [timer] = jobs.ofKind("onboarding.start_crawl");
     expect(timer?.payload).toMatchObject({ trigger: "timer", sourceId: result.sourceIds[0] });
     expect(timer?.runAfter).toEqual(new Date(Date.parse("2026-12-18T10:00:00.000Z") + CRAWL_WAITS_FOR_QUESTION_MS));
     expect(telemetry.emit).toHaveBeenCalledWith(expect.objectContaining({ eventType: "onboarding.source_added", metadata: expect.objectContaining({ sourceKind: "website" }) }));
+  });
+
+  it("adds no source, and starts nothing, when the plan has no page left for a new site", async () => {
+    const { service, start, websites, briefs, jobs } = setup();
+    websites.register.mockRejectedValueOnce(new AppError(429, "usage_limit_exceeded", "The plan's document limit is reached"));
+    const brief = await start();
+    await expectAppError(service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "website", url: "https://stillwater.example" } }), 429);
+    expect(await briefs.listSources(brief.id)).toEqual([]);
+    expect(jobs.requests).toEqual([]);
   });
 
   it("keeps one source for a site given twice, so it gets one crawl", async () => {

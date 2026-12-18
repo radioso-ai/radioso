@@ -16,7 +16,7 @@ const harness = async () => {
   const briefs = new InMemoryBriefStore();
   const progress = new FakeSourceProgress();
   const jobs = new RecordingJobQueue();
-  const register = vi.fn(async ({ url }: { workspaceId: string; url: string }) => ({ documentSourceId: SITE_SOURCE, url }));
+  const register = vi.fn(async ({ url }: { workspaceId: string; url: string; reserveDocuments: number }) => ({ documentSourceId: SITE_SOURCE, url }));
   const createText = vi.fn(async () => ({ documentId: PASTED }));
   const onboardingService = inMemoryOnboardingService({ briefs, progress, jobs, websites: { register }, documents: { createText } });
   const { app, dependencies } = createTestApp({ onboardingService });
@@ -50,7 +50,7 @@ describe("onboarding brief routes", () => {
     const briefId = (await h.start()).body.brief.id as string;
     const site = await request(h.app).post(`/api/v1/onboarding/briefs/${briefId}/sources`).set(h.headers).send({ kind: "website", url: "https://stillwater.example" });
     expect(site.status).toBe(201);
-    expect(h.register).toHaveBeenCalledWith({ workspaceId: h.session.workspaceId, url: "https://stillwater.example" });
+    expect(h.register).toHaveBeenCalledWith({ workspaceId: h.session.workspaceId, url: "https://stillwater.example", reserveDocuments: 10 });
     const text = await request(h.app).post(`/api/v1/onboarding/briefs/${briefId}/sources`).set(h.headers).send({ kind: "text", text: "Check-in is from three." });
     expect(text.status).toBe(201);
     expect(text.body.brief.sources.map((source: { kind: string }) => source.kind)).toEqual(["website", "text"]);

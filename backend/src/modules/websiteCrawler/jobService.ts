@@ -11,6 +11,7 @@ import type {
   WebsiteCrawlJobStatus,
 } from "../../db/repositories/websiteCrawlJobRepository.js";
 import { conflict, notFound, usageLimitExceeded } from "../../shared/domain/errors.js";
+import { WebsiteCrawlerUnavailableError } from "./errors.js";
 import type { AppLogger } from "../../shared/observability/logger.js";
 import type { TelemetryService } from "../../shared/observability/telemetry/telemetryService.js";
 import type { WebsiteCrawlJobDispatcherPort } from "./jobDispatcher.js";
@@ -242,6 +243,38 @@ export class WebsiteCrawlJobService {
       seeded: started.created && seeds.urls.length > 0,
       limitedByPlan: started.created && limitedByPlan,
     };
+  }
+
+  /**
+   * Registers a site as a document source and starts no crawl, in the order a start takes: the
+   * address is checked, a source the site already has is returned untouched (its saved limit and
+   * policy stay), and a new one is created only once the plan has a page for it after
+   * `reserveDocuments`, so a refusal leaves no empty source behind.
+   */
+  async registerSource(input: {
+    accountId?: string | null;
+    workspaceId: string;
+    url: string;
+    limit: number;
+    reserveDocuments?: number;
+  }): Promise<{ sourceId: string; requestedUrl: string; created: boolean }> {
+    const requestedUrl = normalizeBaseUrl(input.url);
+    await (this.dependencies.assertCrawlUrlAllowed ?? assertPublicWebsiteUrl)(requestedUrl);
+    const ingestion = this.dependencies.documentIngestionService;
+    const existing = await ingestion.findWebsiteSource?.({ workspaceId: input.workspaceId, url: requestedUrl }) ?? null;
+    if (existing) return { sourceId: existing.id, requestedUrl, created: false };
+    await this.capToPlan({ ...input, sourceId: null, reserve: input.reserveDocuments ?? 0 });
+    const source = await ingestion.resolveSource?.({
+      workspaceId: input.workspaceId,
+      source: {
+        kind: "website",
+        url: requestedUrl,
+        config: { url: requestedUrl, limit: input.limit, policy: normalizeWebsiteCrawlPolicy(DEFAULT_WEBSITE_CRAWL_POLICY) },
+        metadata: { requestedUrl },
+      },
+    });
+    if (!source) throw new WebsiteCrawlerUnavailableError("Document sources are not configured");
+    return { sourceId: source.id, requestedUrl, created: true };
   }
 
   /**

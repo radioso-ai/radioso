@@ -608,6 +608,64 @@ describe("website crawl job service", () => {
     });
   });
 
+  describe("registering a site as a source without a crawl", () => {
+    const workspaceId = "22222222-2222-4222-8222-222222222222";
+    const sourceId = "33333333-3333-4333-8333-333333333333";
+
+    const harness = (options: { existing?: boolean; allowance?: { limit: number | null; used: number; sourceDocuments: number }; urlAllowed?: boolean } = {}) => {
+      const findWebsiteSource = vi.fn().mockResolvedValue(options.existing ? { id: sourceId } : null);
+      const resolveSource = vi.fn().mockResolvedValue({ id: sourceId });
+      const create = vi.fn();
+      const assertCrawlUrlAllowed = vi.fn(async () => { if (options.urlAllowed === false) throw new Error("Not a public website"); });
+      const service = new WebsiteCrawlJobService({
+        repository: { create, createForSource: create } as never,
+        dispatcher: { dispatch: vi.fn() },
+        documentIngestionService: { findWebsiteSource, resolveSource } as never,
+        assertCrawlUrlAllowed,
+        documentAllowance: { documentAllowance: async () => options.allowance ?? { limit: 300, used: 0, sourceDocuments: 0 } },
+      });
+      return { service, findWebsiteSource, resolveSource, create };
+    };
+
+    it("returns the source a site already has, leaving its saved limit and policy as they are", async () => {
+      const { service, resolveSource, create } = harness({ existing: true, allowance: { limit: 300, used: 300, sourceDocuments: 0 } });
+      await expect(service.registerSource({ workspaceId, url: "https://stillwater.example/", limit: 500, reserveDocuments: 10 }))
+        .resolves.toEqual({ sourceId, requestedUrl: "https://stillwater.example", created: false });
+      expect(resolveSource).not.toHaveBeenCalled();
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it("creates a new site's source with the requested limit and the default policy, and starts no crawl", async () => {
+      const { service, resolveSource, create } = harness();
+      await expect(service.registerSource({ workspaceId, url: "https://stillwater.example/", limit: 500, reserveDocuments: 10 }))
+        .resolves.toEqual({ sourceId, requestedUrl: "https://stillwater.example", created: true });
+      expect(resolveSource).toHaveBeenCalledWith({
+        workspaceId,
+        source: {
+          kind: "website",
+          url: "https://stillwater.example",
+          config: { url: "https://stillwater.example", limit: 500, policy: { includeUrlPatterns: [], excludeUrlPatterns: [], preserveContentLinks: true } },
+          metadata: { requestedUrl: "https://stillwater.example" },
+        },
+      });
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it("refuses a new site the plan has no page for once the reserve is held back, and leaves no source behind", async () => {
+      const { service, resolveSource } = harness({ allowance: { limit: 300, used: 295, sourceDocuments: 0 } });
+      await expect(service.registerSource({ workspaceId, url: "https://stillwater.example", limit: 500, reserveDocuments: 10 }))
+        .rejects.toMatchObject({ code: "usage_limit_exceeded" });
+      expect(resolveSource).not.toHaveBeenCalled();
+    });
+
+    it("checks the address against the public-website policy before it reads any source", async () => {
+      const { service, findWebsiteSource, resolveSource } = harness({ urlAllowed: false });
+      await expect(service.registerSource({ workspaceId, url: "https://stillwater.example", limit: 500 })).rejects.toThrow("Not a public website");
+      expect(findWebsiteSource).not.toHaveBeenCalled();
+      expect(resolveSource).not.toHaveBeenCalled();
+    });
+  });
+
   describe("capping a crawl at the plan's documents", () => {
     const workspaceId = "22222222-2222-4222-8222-222222222222";
     const accountId = "44444444-4444-4444-8444-444444444444";

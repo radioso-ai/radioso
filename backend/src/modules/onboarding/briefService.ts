@@ -7,7 +7,7 @@ import type { BriefObserved, BriefRecord, BriefSourceRecord, BriefStore } from "
 import type { DocumentIntake, SourceProgress, WebsiteSources } from "./contracts/reading.js";
 import type { SetupOutcome, SetupOutcomesReader } from "./contracts/setupOutcomes.js";
 import type { AnswerableSlotKey } from "./contracts/slots.js";
-import { CRAWL_WAITS_FOR_QUESTION_MS, onboardingJobRequests, questionDigest } from "./jobs.js";
+import { CRAWL_WAITS_FOR_QUESTION_MS, onboardingJobRequests, questionDigest, UPLOAD_RESERVE } from "./jobs.js";
 import { presentBrief, type OnboardingBriefView } from "./briefView.js";
 
 /** The site read fetches up to ten pages, and no HTTP limit covers a service call, so a brief reads at most this many sites an hour. */
@@ -167,7 +167,7 @@ export class OnboardingService {
         if (await this.deps.briefs.countWebsiteSourcesSince({ briefId: brief.id, since }) >= WEBSITE_SOURCES_PER_HOUR) {
           throw tooManyRequests(`A brief reads at most ${WEBSITE_SOURCES_PER_HOUR} sites an hour. Try again later, or upload files or paste text meanwhile.`);
         }
-        const site = await this.deps.websites.register({ workspaceId: brief.workspaceId, url: source.url });
+        const site = await this.deps.websites.register({ workspaceId: brief.workspaceId, url: source.url, reserveDocuments: UPLOAD_RESERVE });
         const known = existing.find((row) => row.kind === "website" && row.documentSourceId === site.documentSourceId);
         if (known) return [known.id];
         const added = await add({ kind: "website", documentSourceId: site.documentSourceId });

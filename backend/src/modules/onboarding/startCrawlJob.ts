@@ -4,14 +4,8 @@ import { USAGE_LIMIT_EXCEEDED_CODE } from "../../shared/domain/usageLimitPolicy.
 import { slotOf } from "./briefFacts.js";
 import type { BriefStore } from "./contracts/briefs.js";
 import type { SiteUrlDiscovery, SourceProgress, WebsiteSources } from "./contracts/reading.js";
-import { startCrawlJob, type CrawlStartTrigger } from "./jobs.js";
+import { startCrawlJob, UPLOAD_RESERVE, type CrawlStartTrigger } from "./jobs.js";
 import { completed, runOnboardingJob, skipped, type OnboardingJobResult, type OnboardingObservability } from "./observability.js";
-
-/**
- * Documents the plan keeps free during setup: the crawler stops a first crawl this far short of
- * the plan's room, so the operator can still upload files and notes while the site is read.
- */
-const UPLOAD_RESERVE = 10;
 
 /** The crawler takes at most this many seeds. */
 const MAX_SEEDS = 50;

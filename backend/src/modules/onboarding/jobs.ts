@@ -12,6 +12,13 @@ import { backgroundJobRequest, defineBackgroundJob, type BackgroundJobRequest } 
 /** A site's crawl waits this long for the first question before it starts unseeded. */
 export const CRAWL_WAITS_FOR_QUESTION_MS = 60_000;
 
+/**
+ * Documents the plan keeps free during setup: a site is registered, and its first crawl started,
+ * only with this many of the plan's documents held back, so the operator can still upload files
+ * and notes while the site is read.
+ */
+export const UPLOAD_RESERVE = 10;
+
 const briefPayload = z.object({ workspaceId: z.string().uuid(), briefId: z.string().uuid() });
 const sourcePayload = briefPayload.extend({ sourceId: z.string().uuid() });
 

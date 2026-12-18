@@ -22,20 +22,19 @@ import {
 } from "../../modules/onboarding/public.js";
 import { createKeyedTestTurns, type KeyedTestTurns } from "../../modules/test-execution/public.js";
 import type { WorkspaceRepositoryPort } from "../../modules/workspace/contracts/workspaceRepository.js";
-import type { WebsiteCrawlJobService } from "../../modules/websiteCrawler/jobService.js";
-import { DEFAULT_WEBSITE_CRAWL_POLICY } from "../../modules/websiteCrawler/policy.js";
-import { assertPublicWebsiteUrl, normalizeBaseUrl, type SiteUrlDiscoveryPort } from "../../modules/websiteCrawler/public.js";
+import type { SiteUrlDiscoveryPort, WebsiteCrawlJobService } from "../../modules/websiteCrawler/public.js";
 import type { BackgroundJobHandlerRegistration, BackgroundJobQueue } from "../../shared/background-jobs/index.js";
 import { USAGE_LIMIT_EXCEEDED_CODE } from "../../shared/domain/usageLimitPolicy.js";
 import type { createRewriteTierStructuredInferenceFactory } from "../../shared/infra/llm/contextualGateways.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
 import type { ResponseLanguageDetector } from "../../shared/services/responseLanguageDetector.js";
 
-/** The two ingestion calls onboarding makes: pasted text as a document, and a site as a source. */
+/** The one ingestion call onboarding makes: pasted text, stored as a document. */
 interface OnboardingDocumentIngestion {
   ingest(input: { workspaceId: string; accountId: string | null; title: string; content: string }): Promise<{ documentId: string }>;
-  resolveSource(input: { workspaceId: string; source: { kind: "website"; url: string; config: Record<string, unknown>; metadata: Record<string, unknown> } }): Promise<{ id: string }>;
 }
+
+type OnboardingCrawls = Pick<WebsiteCrawlJobService, "enqueue" | "registerSource">;
 
 /** The usage surface every onboarding model call is recorded under. */
 const ONBOARDING_SURFACE = "onboarding";
@@ -54,23 +53,17 @@ const siteUrlDiscovery = (discovery: SiteUrlDiscoveryPort): SiteUrlDiscovery => 
 });
 
 const websiteSources = (input: {
-  documents: Pick<OnboardingDocumentIngestion, "resolveSource">;
-  crawls: Pick<WebsiteCrawlJobService, "enqueue">;
+  crawls: OnboardingCrawls;
   crawlerLimits: { readonly defaultLimit: number; readonly maxLimit: number };
   accountOf: AccountOf;
 }): WebsiteSources => {
   const pageLimit = Math.max(1, Math.min(input.crawlerLimits.defaultLimit, input.crawlerLimits.maxLimit));
   return {
     pageLimit,
-    register: async ({ workspaceId, url }) => {
-      const requestedUrl = normalizeBaseUrl(url);
-      await assertPublicWebsiteUrl(requestedUrl);
-      // The same source a crawl of this address resolves, so the crawl started later finds it.
-      const source = await input.documents.resolveSource({
-        workspaceId,
-        source: { kind: "website", url: requestedUrl, config: { url: requestedUrl, limit: pageLimit, policy: DEFAULT_WEBSITE_CRAWL_POLICY }, metadata: { requestedUrl } },
-      });
-      return { documentSourceId: source.id, url: requestedUrl };
+    register: async ({ workspaceId, url, reserveDocuments }) => {
+      // The source a crawl of this address resolves, so the crawl started later finds it.
+      const source = await input.crawls.registerSource({ accountId: await input.accountOf(workspaceId), workspaceId, url, limit: pageLimit, reserveDocuments });
+      return { documentSourceId: source.sourceId, url: source.requestedUrl };
     },
     startCrawl: async ({ workspaceId, url, limit, seedUrls, reserveDocuments }) => {
       const started = await input.crawls.enqueue({ accountId: await input.accountOf(workspaceId), workspaceId, url, limit, seedUrls, reserveDocuments });
@@ -79,7 +72,7 @@ const websiteSources = (input: {
   };
 };
 
-const documentIntake = (documents: Pick<OnboardingDocumentIngestion, "ingest">, accountOf: AccountOf): DocumentIntake => ({
+const documentIntake = (documents: OnboardingDocumentIngestion, accountOf: AccountOf): DocumentIntake => ({
   createText: async ({ workspaceId, title, content }) => {
     const { documentId } = await documents.ingest({ workspaceId, accountId: await accountOf(workspaceId), title, content });
     return { documentId };
@@ -135,7 +128,7 @@ export interface OnboardingCompositionInput extends OnboardingObservability {
   readonly queue: Pick<BackgroundJobQueue, "enqueue">;
   readonly workspaces: Pick<WorkspaceRepositoryPort, "findById">;
   readonly documents: OnboardingDocumentIngestion;
-  readonly crawls: Pick<WebsiteCrawlJobService, "enqueue">;
+  readonly crawls: OnboardingCrawls;
   readonly keyPages: KeyPageReaderDependencies;
   readonly discovery: SiteUrlDiscoveryPort;
   readonly crawlerLimits: { readonly defaultLimit: number; readonly maxLimit: number };

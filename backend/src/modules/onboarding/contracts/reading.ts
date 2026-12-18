@@ -90,8 +90,13 @@ export interface SiteUrlDiscovery {
 
 /** Registers a site as a document source and starts its crawl; the crawler caps the start at the plan. */
 export interface WebsiteSources {
-  /** Checks the URL against the public-website policy and registers the site; no crawl starts. */
-  register(input: { workspaceId: string; url: string }): Promise<{ documentSourceId: string; url: string }>;
+  /**
+   * Checks the URL against the public-website policy and registers the site; no crawl starts. A
+   * site the workspace already has keeps its source as it is. A new one is refused with
+   * `usage_limit_exceeded`, and nothing is registered, when the plan has no page left once
+   * `reserveDocuments` are held back.
+   */
+  register(input: { workspaceId: string; url: string; reserveDocuments: number }): Promise<{ documentSourceId: string; url: string }>;
   /** The deployment's crawl size for a first read. */
   readonly pageLimit: number;
   /**

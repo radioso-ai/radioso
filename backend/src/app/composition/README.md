@@ -44,8 +44,8 @@ composition calls them and assembles the result.
   and an entry to its list, and `dependencies.ts` passes the module's handler
   as that argument. See `backend/src/shared/background-jobs/README.md`.
 - `onboarding.ts`: the onboarding brief's service and its four job handlers. It
-  adapts the wizard's `readKeyPages`, the crawler's discovery and crawl start, the
-  plan's document room, pasted-text ingestion, Test Chat and the rewrite-tier model
+  adapts the wizard's `readKeyPages`, the crawler's discovery, source registration
+  and crawl start, pasted-text ingestion, Test Chat's keyed turns and the rewrite-tier model
   onto the ports in `modules/onboarding/contracts/reading.ts`;
   `app/server/builders/onboarding.ts` hands it the app's instances.
 - `conversationErasure.ts` and `conversationRetention.ts`: every module's eraser

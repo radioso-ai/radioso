@@ -2266,12 +2266,16 @@ guarded fetch, wired into the crawl worker in
 or keeps them (`POST .../held-pages/remove|keep`). The plan's ceiling
 is the catalog's `fastestRecrawlCadence`, read by the EE usage limit service's
 `getFastestRecrawlCadence`. A crawl a URL starts takes optional `seedUrls`
-(`seedUrls.ts`, written into its first checkpoint) and is capped at the plan's
-remaining documents (`planCap.ts`; the account's stored documents come from the registered
+(`seedUrls.ts`, written into its first checkpoint) and an optional `reserveDocuments`,
+and is capped at the plan's remaining documents less that reserve (`planCap.ts`; the
+source keeps the limit it was given; the account's stored documents come from the registered
 `DocumentCapacityReadPort`, the source's from
 `DocumentSourceRepository.countDocumentsBySource`, joined in
 `app/composition/websiteCrawlAllowance.ts`), which the job and its result report
 as `limitedByPlan`; a plan refusal mid-crawl ends the crawl the same way.
+`WebsiteCrawlJobService.registerSource` registers a site's document source without
+crawling it: a source the workspace already has comes back untouched, and a new one
+is refused before it is created when the plan has no room past the reserve.
 `createRadiosoSiteUrlDiscovery` in `radiosoCrawlerProvider.ts` over
 `packages/crawler/src/transport/discoverSiteUrls.ts` lists a site's candidate
 pages without crawling it. The dashboard's controls are
@@ -2727,14 +2731,16 @@ text, tell-myself), the typed slots the interview settles, and the draft's first
 answer. Four background jobs read the material: `onboarding.first_read` turns the
 first excerpts into proposed slots, `onboarding.rank_pages` picks the pages that
 answer the first question, `onboarding.start_crawl` starts a site's seeded crawl
-below the plan's room, and `onboarding.first_answer` runs the question through Test
-Chat. `app/composition/onboarding.ts` adapts the wizard's key-page read, the
-crawler, documents, Test Chat and the rewrite-tier model onto the module's ports.
+with ten of the plan's documents held back, and `onboarding.first_answer` runs the
+question through a keyed Test Chat turn (`createKeyedTestTurns` in
+`test-execution/keyedTestTurn.ts`). `app/composition/onboarding.ts` adapts the
+wizard's key-page read, the crawler, documents, Test Chat and the rewrite-tier model
+onto the module's ports.
 See the module brief in `backend/src/modules/onboarding/README.md`.
 
 Public surfaces and contracts:
 
-- `backend/src/modules/onboarding/public.ts`, `backend/src/modules/onboarding/contracts/` (`setupOutcomes.ts`, `briefs.ts`, `reading.ts`)
+- `backend/src/modules/onboarding/public.ts`, `backend/src/modules/onboarding/contracts/` (`setupOutcomes.ts`, `briefs.ts`, `reading.ts`, `slots.ts`)
 - `backend/src/db/repositories/setupOutcomeFactsRepository.ts`, `onboardingBriefRepository.ts`, `onboardingMaterialRepository.ts`
 - `backend/src/app/composition/setupOutcomes.ts`, `backend/src/app/composition/onboarding.ts`, `backend/src/app/server/builders/onboarding.ts`
 - `backend/src/modules/workspace/services/workspaceSummaryService.ts` (setup fields on the summary)

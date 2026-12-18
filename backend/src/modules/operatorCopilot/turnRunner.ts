@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
 
 import type { AgenticCapabilityRunner, AgentTool, AgentTraceEvent } from "../../shared/agent-runtime/index.js";
-import type { UsageLimitPolicy } from "../../shared/domain/usageLimitPolicy.js";
+import { usageLimitExceeded } from "../../shared/domain/errors.js";
+import type { AnswerUsageKind, UsageLimitPolicy, UsageLimitReservation } from "../../shared/domain/usageLimitPolicy.js";
+import { setTraceAttributes, traceAsyncIterable } from "../../shared/observability/tracing/operations.js";
 import {
   withCopilotActor,
   type CopilotActor,
   type CopilotAuditPort,
   type CopilotCurrentAuthorizationPort,
   type CopilotEntityReference,
+  type CopilotMode,
   type CopilotPageContext,
   type CopilotProposalCard,
   type CopilotSseEvent,
@@ -16,14 +19,16 @@ import {
   type CopilotTurnOutcome,
   type CopilotWorkspaceRouteKeyResolver,
 } from "./contracts.js";
-import { hasAllCopilotToolPermissions, hasCurrentCopilotToolPermissions } from "./catalog.js";
+import { hasAllCopilotToolPermissions, hasCurrentCopilotToolPermissions, isCopilotToolInMode } from "./catalog.js";
 import { collectCopilotContext, type CopilotContextContributor } from "./context/contributor.js";
+import type { CopilotTurnMode, CopilotTurnModePort } from "./contracts/onboardingAuthoring.js";
 import { CopilotConflictError, CopilotNotFoundError } from "./errors.js";
 import { COPILOT_PROBE_BUDGET_PER_TURN_DEFAULT, createCopilotProbeBudget, meteredCopilotTool, type CopilotProbeBudget } from "./probeBudget.js";
 import { proposalCardFromTrace } from "./proposalCard.js";
 import type { ResolvedCopilotProposalContributions } from "./proposalContribution.js";
 import type { CopilotConversation, CopilotRepositoryPort } from "./service.js";
 import { mapCopilotTraceEvent, outcomeFromTerminatedReason } from "./sse.js";
+import type { CopilotThreadStore } from "./threadStore.js";
 import { COPILOT_TURN_BUDGET } from "./turnBudget.js";
 import { buildCopilotSystemPrompt, buildCopilotTurnInput } from "./turnPrompt.js";
 
@@ -34,6 +39,11 @@ const HISTORY_MESSAGE_LIMIT = 12;
 const HISTORY_MESSAGE_CHARS = 2_000;
 
 type TurnActivity = Array<{ tool: string; outcome: "completed" | "failed"; entity?: CopilotEntityReference }>;
+
+const DEFAULT_MODE: CopilotTurnMode = { mode: "default" };
+
+/** What prices a turn in each mode: onboarding is free on every plan, bounded by its own turn cap. */
+const MODE_USAGE: Readonly<Record<CopilotMode, AnswerUsageKind>> = { default: "copilot_turn", onboarding: "onboarding" };
 
 export interface CopilotTurnInput {
   readonly workspaceId: string;
@@ -53,12 +63,26 @@ export interface CopilotTurnRunnerDeps {
   readonly auditService: CopilotAuditPort;
   readonly workspaceRouteKeyResolver: CopilotWorkspaceRouteKeyResolver;
   readonly prompt: string;
+  /** The section each mode adds between the system prompt and the context; the default mode has none. */
+  readonly modePrompts?: Readonly<Partial<Record<CopilotMode, string>>>;
+  /** Decides each turn's mode from its conversation. Without it every turn runs in the default mode. */
+  readonly modes?: CopilotTurnModePort;
+  /** Counts the turns the onboarding cap bounds. Without it the cap is not enforced. */
+  readonly threads?: CopilotThreadStore;
   readonly tools: ReadonlyArray<CopilotToolDescriptor>;
+  /** Facts the runtime reads for Ray on every turn, so they hold in every answer. */
   readonly contextContributors?: ReadonlyArray<CopilotContextContributor>;
+  /** Existing workspace authorization is mandatory for every protected Ray hook. */
   readonly currentAuthorization: CopilotCurrentAuthorizationPort;
+  /** The assembled target-type set with the contributed adapters behind it, one input so the two cannot disagree. */
   readonly contributedProposals: ResolvedCopilotProposalContributions;
+  /** Probe calls one turn may spend; see {@link COPILOT_PROBE_BUDGET_PER_TURN_DEFAULT}. */
   readonly probeBudgetPerTurn?: number;
   readonly now?: () => Date;
+  /**
+   * Records the owner error behind a reviewed MCP execution answered `uncertain`; the proposal and
+   * its audit carry no error, so this is where support finds it.
+   */
   readonly logger?: { warn(fields: Record<string, unknown>, message: string): void };
 }
 
@@ -71,18 +95,21 @@ export class CopilotTurnRunner {
   constructor(private readonly deps: CopilotTurnRunnerDeps) {}
 
   async *run(input: CopilotTurnInput): AsyncGenerator<CopilotSseEvent> {
+    yield* traceAsyncIterable({
+      name: "copilot.turn",
+      attributes: { "radioso.workspace_id": input.workspaceId, "copilot.surface": input.surface },
+      createIterable: () => this.runInSpan(input),
+    });
+  }
+
+  private async *runInSpan(input: CopilotTurnInput): AsyncGenerator<CopilotSseEvent> {
     const conversation = await this.openConversation(input);
     if (conversation === "running") throw new CopilotConflictError();
     if (conversation === null) throw new CopilotNotFoundError();
     const turnId = randomUUID();
     const now = this.deps.now ?? (() => new Date());
     const startedAt = now();
-    const reservation = await this.deps.usageLimitPolicy.reserveAnswer({
-      accountId: input.accountId,
-      workspaceId: input.workspaceId,
-      surface: "operator_copilot",
-      usage: "copilot_turn",
-    });
+    const { mode, reservation } = await this.admit(input, conversation.id);
     let terminalPersisted = false;
     const activity: TurnActivity = [];
     const labels = new Map(this.deps.tools.map((tool) => [tool.name, tool.uiLabel]));
@@ -99,24 +126,24 @@ export class CopilotTurnRunner {
       // Resolved after the operator message exists, not before: a tool that reads or records
       // through usage (document_search's retrieval pipeline) needs this turn's own message id on
       // its invocation context the same way the turn's own model calls already carry it.
-      const tools = this.resolveTools({ ...input, copilotConversationId: conversation.id, copilotMessageId: operatorMessage.id }, probeBudget);
+      const tools = this.resolveTools({ ...input, copilotConversationId: conversation.id, copilotMessageId: operatorMessage.id }, mode, probeBudget);
       await this.audit(input, {
         accountId: input.accountId,
         workspaceId: input.workspaceId,
         eventType: "copilot.turn.started",
         eventStatus: "success",
-        metadata: { conversationId: conversation.id, turnId },
+        metadata: { conversationId: conversation.id, turnId, mode: mode.mode },
       });
       yield { event: "conversation", data: { conversationId: conversation.id, turnId } };
       const workspaceKey = await this.deps.workspaceRouteKeyResolver.resolveWorkspaceKey(input.workspaceId);
       const context = await collectCopilotContext(
         this.deps.contextContributors ?? [],
-        { workspaceId: input.workspaceId, workspaceKey, permissions: input.permissions },
+        { workspaceId: input.workspaceId, workspaceKey, permissions: input.permissions, conversationId: conversation.id, mode },
         (contributorId, error) => this.deps.logger?.warn({ err: error, contributorId, workspaceId: input.workspaceId }, "operator_copilot_context_contributor_failed"),
       );
       const stream = this.deps.capabilityRunner.runStreaming(
         {
-          systemPrompt: buildCopilotSystemPrompt(this.deps.prompt, workspaceKey, context),
+          systemPrompt: buildCopilotSystemPrompt(this.deps.prompt, workspaceKey, context, this.deps.modePrompts?.[mode.mode] ?? null),
           userMessage: buildCopilotTurnInput(input.pageContext, priorTranscript, input.message),
           usageContext: {
             workspaceId: input.workspaceId,
@@ -168,14 +195,14 @@ export class CopilotTurnRunner {
       await this.persistTerminal(conversation, result.finalMessage ?? "", outcome, activity, proposals);
       terminalPersisted = true;
       await reservation.commit();
-      await this.recordTerminal(input, conversation.id, turnId, outcome, startedAt, now(), activity);
+      await this.recordTerminal(input, { conversationId: conversation.id, turnId, mode }, outcome, startedAt, now(), activity);
       yield { event: "outcome", data: { status: outcome } };
     } catch {
       if (!terminalPersisted) {
         await this.persistTerminal(conversation, "", "failed", activity, proposals);
         terminalPersisted = true;
         await reservation.commit();
-        await this.recordTerminal(input, conversation.id, turnId, "failed", startedAt, now(), activity);
+        await this.recordTerminal(input, { conversationId: conversation.id, turnId, mode }, "failed", startedAt, now(), activity);
       }
       yield { event: "outcome", data: { status: "failed" } };
     } finally {
@@ -183,6 +210,39 @@ export class CopilotTurnRunner {
       await this.deps.repository.finishTurn({ id: conversation.id, workspaceId: input.workspaceId, operatorUserId: input.operatorUserId });
       yield { event: "done", data: {} };
     }
+  }
+
+  /**
+   * What a turn settles before it streams: its mode, the onboarding cap and the answer reservation.
+   * A refusal here reaches the operator as the request's error, so the conversation is freed first;
+   * a held lock would answer every later turn on it with a conflict.
+   */
+  private async admit(input: CopilotTurnInput, conversationId: string): Promise<{ mode: CopilotTurnMode; reservation: UsageLimitReservation }> {
+    try {
+      const mode = this.deps.modes
+        ? await this.deps.modes.modeFor({ workspaceId: input.workspaceId, operatorUserId: input.operatorUserId, conversationId })
+        : DEFAULT_MODE;
+      setTraceAttributes({ "copilot.mode": mode.mode, "radioso.copilot_conversation_id": conversationId });
+      if (mode.mode === "onboarding") await this.assertOnboardingRoom(input, conversationId, mode.threadIds);
+      const reservation = await this.deps.usageLimitPolicy.reserveAnswer({
+        accountId: input.accountId,
+        workspaceId: input.workspaceId,
+        surface: "operator_copilot",
+        usage: MODE_USAGE[mode.mode],
+      });
+      return { mode, reservation };
+    } catch (error) {
+      await this.deps.repository.finishTurn({ id: conversationId, workspaceId: input.workspaceId, operatorUserId: input.operatorUserId });
+      throw error;
+    }
+  }
+
+  /** Onboarding turns are free, so the plan bounds them by count: the operator turns across the workspace's onboarding threads. */
+  private async assertOnboardingRoom(input: CopilotTurnInput, conversationId: string, threadIds: readonly string[]): Promise<void> {
+    const limit = await this.deps.usageLimitPolicy.getOnboardingTurnLimit?.({ accountId: input.accountId, workspaceId: input.workspaceId });
+    if (limit === null || limit === undefined || !this.deps.threads) return;
+    const used = await this.deps.threads.countOperatorMessages({ workspaceId: input.workspaceId, conversationIds: [...new Set([conversationId, ...threadIds])] });
+    if (used >= limit) throw usageLimitExceeded("This workspace has used its onboarding turns.", { resource: "onboarding_turns", limit, used });
   }
 
   private async audit(actor: CopilotActor, event: { accountId: string; workspaceId: string; eventType: string; eventStatus: "success" | "failure"; metadata: Record<string, unknown> }): Promise<void> {
@@ -237,10 +297,11 @@ export class CopilotTurnRunner {
     return this.deps.repository.acquireTurn({ id: conversation.id, workspaceId: input.workspaceId, operatorUserId: input.operatorUserId });
   }
 
-  private resolveTools(input: CopilotTurnInput & { copilotConversationId: string; copilotMessageId: string }, probeBudget: CopilotProbeBudget): ReadonlyArray<AgentTool> {
+  private resolveTools(input: CopilotTurnInput & { copilotConversationId: string; copilotMessageId: string }, mode: CopilotTurnMode, probeBudget: CopilotProbeBudget): ReadonlyArray<AgentTool> {
     return this.deps.tools
       .filter((descriptor) => hasAllCopilotToolPermissions(descriptor.requiredPermissions, input.permissions))
       .filter((descriptor) => !descriptor.surfaces || descriptor.surfaces.includes(input.surface))
+      .filter((descriptor) => isCopilotToolInMode(descriptor, mode.mode))
       .map((descriptor) => meteredCopilotTool(
         descriptor.createTool({ workspaceId: input.workspaceId, accountId: input.accountId, operatorUserId: input.operatorUserId, surface: input.surface, copilotConversationId: input.copilotConversationId, copilotMessageId: input.copilotMessageId, permissions: input.permissions, currentAuthorization: this.deps.currentAuthorization, pageContext: input.pageContext }),
         // Bound to its descriptor, not handed over bare: the contract declares a method, so a
@@ -268,13 +329,13 @@ export class CopilotTurnRunner {
     if (proposals.length > 0) await this.deps.repository.attachProposalsToMessage({ proposalIds: proposals.map((proposal) => proposal.id), messageId: message.id, conversationId: conversation.id });
   }
 
-  private async recordTerminal(input: { workspaceId: string; accountId: string; operatorUserId: string; surface: CopilotSurface }, conversationId: string, turnId: string, outcome: CopilotTurnOutcome, startedAt: Date, completedAt: Date, activity: TurnActivity): Promise<void> {
+  private async recordTerminal(input: { workspaceId: string; accountId: string; operatorUserId: string; surface: CopilotSurface }, turn: { conversationId: string; turnId: string; mode: CopilotTurnMode }, outcome: CopilotTurnOutcome, startedAt: Date, completedAt: Date, activity: TurnActivity): Promise<void> {
     await this.audit(input, {
       accountId: input.accountId,
       workspaceId: input.workspaceId,
       eventType: outcome === "failed" ? "copilot.turn.failed" : "copilot.turn.completed",
       eventStatus: outcome === "failed" ? "failure" : "success",
-      metadata: { conversationId, turnId, durationMs: completedAt.getTime() - startedAt.getTime(), toolCalls: activity.length, toolFailures: activity.filter((entry) => entry.outcome === "failed").length, budgetExhausted: outcome === "budget_exhausted" },
+      metadata: { conversationId: turn.conversationId, turnId: turn.turnId, mode: turn.mode.mode, durationMs: completedAt.getTime() - startedAt.getTime(), toolCalls: activity.length, toolFailures: activity.filter((entry) => entry.outcome === "failed").length, budgetExhausted: outcome === "budget_exhausted" },
     });
   }
 }

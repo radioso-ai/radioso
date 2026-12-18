@@ -56,6 +56,8 @@ export class WorkspaceSetupContext implements CopilotContextContributor, Copilot
   }
 
   async contribute(scope: CopilotContextScope): Promise<CopilotContextBlock | null> {
+    // An onboarding thread reads the brief's own block instead: its plan is the setup the operator is in.
+    if (scope.mode.mode === "onboarding") return null;
     const guidance = await this.guidance(scope);
     return guidance === null ? null : workspaceSetupContextBlock(guidance, scope.workspaceKey);
   }

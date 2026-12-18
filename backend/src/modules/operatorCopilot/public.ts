@@ -15,6 +15,9 @@ export type {
 export { MAX_COPILOT_EVAL_SUITE_CASES } from "./contracts/evalCases.js";
 export * from "./context/contributor.js";
 export { WorkspaceSetupContext } from "./context/workspaceSetup.js";
+export { OnboardingContext } from "./context/onboarding.js";
+export type { CopilotOnboardingContextPort, CopilotTurnMode, CopilotTurnModePort } from "./contracts/onboardingAuthoring.js";
+export type { CopilotThreadStore } from "./threadStore.js";
 export { CopilotEmptyStateService, copilotOpenEndedIntents } from "./services/emptyStateService.js";
 export * from "./neverList.js";
 export * from "./operatorMcpDisposition.js";

@@ -46,7 +46,6 @@ import { MetadataFieldSuggestionService } from "../../modules/settings/compositi
 import { resolveEmbedConfigCacheInvalidator } from "../composition/builtIn/cloudCdnEmbedConfigCacheInvalidator.js";
 import { ContextualStructuredInferenceFactory, createRewriteTierStructuredInferenceFactory } from "../../shared/infra/llm/contextualGateways.js";
 import type { EvalRunOverrides } from "../../modules/eval/composition.js";
-import { OperatorMcpAuthorizationRepository } from "../../db/repositories/operatorMcpAuthorizationRepository.js";
 import type { AppDependencies, BuildDependenciesOptions } from "./types.js";
 import {
   buildInfrastructure,
@@ -80,6 +79,7 @@ import { ContextVariableService } from "../../modules/context-variables/public.j
 import { createAgentBundleServices } from "../composition/agentBundleComposition.js";
 import { buildAgentStarterPackServices } from "./builders/agentStarterPack.js";
 import { buildOnboardingServices } from "./builders/onboarding.js";
+import { buildOperatorCopilotService } from "./builders/operatorCopilot.js";
 import { resolveWebsiteCrawlerConfig } from "../../modules/websiteCrawler/config.js";
 import { assertPublicWebsiteUrl, normalizeBaseUrl } from "../../modules/websiteCrawler/public.js";
 import { createRadiosoCrawlerUtilityProvider } from "../../modules/websiteCrawler/radiosoCrawlerProvider.js";
@@ -88,7 +88,6 @@ import {
   EvalCaseCaptureService,
   EvalCaseReplayService,
   EvalSuiteProbeService,
-  OperatorCopilotService,
   ReplyDraftProbeService,
   RetrievalProbeService,
   TestChatService,
@@ -1084,7 +1083,9 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     logger,
   });
   const copilotContext = createCopilotContext({ workspaceSetupState: workspace.workspaceSummaryService, capabilityRunner: copilotCapabilityRunner, usageLimitPolicy: infrastructure.usageLimitPolicy, prompt: copilotPrompt, workspaceRouteKeyResolver: copilotWorkspaceRouteKeyResolver, logger });
-  const operatorCopilotService: OperatorCopilotService = new OperatorCopilotService({
+  const operatorCopilotService = buildOperatorCopilotService({
+    db: infrastructure.database.kysely,
+    accountAccessService: access.accountAccessService,
     contextContributors: copilotContext.contributors,
     repository: repositories.copilotRepository,
     capabilityRunner: copilotCapabilityRunner,
@@ -1097,19 +1098,8 @@ export const buildDependencies = (env: Env = getEnv(), options: BuildDependencie
     tools: copilotToolCatalog,
     probeBudgetPerTurn: env.COPILOT_PROBE_BUDGET_PER_TURN,
     appBaseUrl: env.APP_BASE_URL,
-    reviewedGrantClient: new OperatorMcpAuthorizationRepository(infrastructure.database.kysely),
     reviewedApprovalMetrics: infrastructure.metricsRegistry,
     logger,
-    currentAuthorization: {
-      hasAllPermissions: ({ workspaceId, accountId, operatorUserId, requiredPermissions }) =>
-        access.accountAccessService.hasAllWorkspacePermissions({
-          accountId,
-          userId: operatorUserId,
-          principal: { type: "session_user", userId: operatorUserId },
-          workspaceId,
-          permissions: requiredPermissions,
-        }),
-    },
   });
   const retentionWorkers = buildRetentionWorkers({ env, infrastructure, logger, repositories });
   const operatorMcp = buildOperatorMcpServices({

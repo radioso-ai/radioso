@@ -1,5 +1,3 @@
-import type { AgenticCapabilityRunner } from "../../shared/agent-runtime/index.js";
-import type { UsageLimitPolicy } from "../../shared/domain/usageLimitPolicy.js";
 import { recipientEmailChangeMetadata } from "../../shared/domain/recipientEmailAudit.js";
 import { buildAbsoluteOperatorMcpProposalLink } from "./dashboardLinks.js";
 import {
@@ -7,7 +5,6 @@ import {
   type CopilotActor,
   type CopilotEntityReference,
   type CopilotCurrentAuthorizationPort,
-  type CopilotAuditPort,
   type CopilotProposal,
   type CopilotProposalDraft,
   type CopilotProposalAdapter,
@@ -17,15 +14,12 @@ import {
   type CopilotProposalStatus,
   type CopilotSseEvent,
   type CopilotSurface,
-  type CopilotToolDescriptor,
   type CopilotTurnOutcome,
-  type CopilotWorkspaceRouteKeyResolver,
 } from "./contracts.js";
-import type { CopilotProposalTargetTypeSet, ResolvedCopilotProposalContributions } from "./proposalContribution.js";
-import type { CopilotContextContributor } from "./context/contributor.js";
+import type { CopilotProposalTargetTypeSet } from "./proposalContribution.js";
 import { compactForBudget } from "./payloadCompaction.js";
 import { CopilotAuthorizationError, CopilotConflictError, CopilotNotFoundError } from "./errors.js";
-import { CopilotTurnRunner, type CopilotTurnInput } from "./turnRunner.js";
+import { CopilotTurnRunner, type CopilotTurnInput, type CopilotTurnRunnerDeps } from "./turnRunner.js";
 import {
   awaitReviewedApproval,
   reviewCodeFor,
@@ -218,29 +212,8 @@ export interface CopilotRepositoryPort {
   >;
 }
 
-interface OperatorCopilotServiceDeps {
-  readonly repository: CopilotRepositoryPort;
-  readonly capabilityRunner: Pick<AgenticCapabilityRunner, "runStreaming">;
-  readonly usageLimitPolicy: UsageLimitPolicy;
-  readonly auditService: CopilotAuditPort;
-  readonly workspaceRouteKeyResolver: CopilotWorkspaceRouteKeyResolver;
-  readonly prompt: string;
-  readonly tools: ReadonlyArray<CopilotToolDescriptor>;
-  /** Facts the runtime reads for Ray on every turn, so they hold in every answer. */
-  readonly contextContributors?: ReadonlyArray<CopilotContextContributor>;
-  /** Existing workspace authorization is mandatory for every protected Ray hook. */
-  readonly currentAuthorization: CopilotCurrentAuthorizationPort;
+interface OperatorCopilotServiceDeps extends CopilotTurnRunnerDeps {
   readonly proposalAdapters?: ReadonlyArray<CopilotProposalAdapter>;
-  /** The assembled target-type set with the contributed adapters behind it, one input so the two cannot disagree. */
-  readonly contributedProposals: ResolvedCopilotProposalContributions;
-  /** Probe calls one turn may spend; see {@link COPILOT_PROBE_BUDGET_PER_TURN_DEFAULT}. */
-  readonly probeBudgetPerTurn?: number;
-  readonly now?: () => Date;
-  /**
-   * Records the owner error behind a reviewed MCP execution answered `uncertain`; the proposal and
-   * its audit carry no error, so this is where support finds it.
-   */
-  readonly logger?: { warn(fields: Record<string, unknown>, message: string): void };
   readonly appBaseUrl?: string | null;
   /** Consent attribution is resolved by the OAuth owner, never from proposal payloads. */
   readonly reviewedGrantClient?: OperatorMcpBoundGrantClientDescriptionPort | null;

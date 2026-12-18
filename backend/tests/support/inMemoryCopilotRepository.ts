@@ -9,6 +9,7 @@ import type {
   CopilotProposalClaim,
   CopilotRepositoryPort,
   CopilotRetentionPort,
+  CopilotThreadStore,
 } from "../../src/modules/operatorCopilot/public.js";
 
 /**
@@ -16,7 +17,7 @@ import type {
  * app, the service unit tests, and the Ray eval suite. The collections are public so a test can
  * assert on what a turn persisted without going through the port.
  */
-export class InMemoryCopilotRepository implements CopilotRepositoryPort, CopilotRetentionPort {
+export class InMemoryCopilotRepository implements CopilotRepositoryPort, CopilotRetentionPort, CopilotThreadStore {
   conversations: CopilotConversation[] = [];
   messages: CopilotMessage[] = [];
   proposals: CopilotProposal[] = [];
@@ -106,6 +107,11 @@ export class InMemoryCopilotRepository implements CopilotRepositoryPort, Copilot
         ...(proposal.targetType === "directive" && proposal.payload && typeof proposal.payload === "object" && "op" in proposal.payload && proposal.payload.op === "remove" ? { removal: true as const } : {}),
       })),
     }));
+  }
+
+  async countOperatorMessages(input: { workspaceId: string; conversationIds: readonly string[] }): Promise<number> {
+    const inWorkspace = new Set(this.conversations.filter((conversation) => conversation.workspaceId === input.workspaceId && input.conversationIds.includes(conversation.id)).map((conversation) => conversation.id));
+    return this.messages.filter((message) => message.role === "operator" && inWorkspace.has(message.conversationId)).length;
   }
 
   async acquireTurn(input: { id: string; workspaceId: string; operatorUserId: string }): Promise<CopilotConversation | "running" | null> {

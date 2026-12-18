@@ -11,6 +11,7 @@ import {
 } from "../../../src/modules/operatorCopilot/context/contributor.js";
 import { setupSignals, type SetupFixture } from "../../support/setupSignals.js";
 import type { CopilotWorkspaceSetupStatePort } from "../../../src/modules/operatorCopilot/tools/workspaceSetupState.js";
+import type { CopilotTurnMode } from "../../../src/modules/operatorCopilot/contracts/onboardingAuthoring.js";
 
 type Summary = Awaited<ReturnType<CopilotWorkspaceSetupStatePort["getSetupSignals"]>>;
 
@@ -106,10 +107,12 @@ describe("workspace setup context contributor", () => {
   const port = (summary: Summary): CopilotWorkspaceSetupStatePort & { getSetupSignals: ReturnType<typeof vi.fn> } => ({
     getSetupSignals: vi.fn(async () => summary),
   });
-  const scope = (permissions: string[] = ["workspace.summary.read"]) => ({
+  const scope = (permissions: string[] = ["workspace.summary.read"], mode: CopilotTurnMode = { mode: "default" }) => ({
     workspaceId: "workspace-1",
     workspaceKey: "acme",
     permissions: new Set(permissions),
+    conversationId: "conversation-1",
+    mode,
   });
 
   it("contributes the fresh-workspace state with a deep link for every next outcome", async () => {
@@ -159,6 +162,13 @@ describe("workspace setup context contributor", () => {
     expect(block?.data).toMatchObject({ phase: "open", firstConversationHappened: false, nextOutcomes: [] });
   });
 
+  it("leaves an onboarding thread to the brief's own block", async () => {
+    const setupPort = port(freshSummary());
+    const context = new WorkspaceSetupContext({ workspaceSetupState: setupPort });
+    expect(await context.contribute(scope(undefined, { mode: "onboarding", briefId: "brief-1", threadIds: ["conversation-1"] }))).toBeNull();
+    expect(setupPort.getSetupSignals).not.toHaveBeenCalled();
+  });
+
   it("reads nothing for an operator who cannot read the workspace summary", async () => {
     const setupPort = port(freshSummary());
     const context = new WorkspaceSetupContext({ workspaceSetupState: setupPort });
@@ -169,7 +179,7 @@ describe("workspace setup context contributor", () => {
 });
 
 describe("copilot context collection", () => {
-  const scope = { workspaceId: "workspace-1", workspaceKey: "acme", permissions: new Set<string>() };
+  const scope = { workspaceId: "workspace-1", workspaceKey: "acme", permissions: new Set<string>(), conversationId: "conversation-1", mode: { mode: "default" as const } };
 
   it("keeps the blocks of the contributors that answered and reports the ones that failed", async () => {
     const onFailure = vi.fn();

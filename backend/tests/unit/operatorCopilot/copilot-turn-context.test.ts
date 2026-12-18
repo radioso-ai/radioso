@@ -42,10 +42,10 @@ const serviceWith = (contextContributors: ReadonlyArray<CopilotContextContributo
 };
 
 describe("Ray turn context", () => {
-  it("hands each contributor the workspace, its route key, and the operator's permissions", async () => {
+  it("hands each contributor the workspace, its route key, the operator's permissions, the conversation and its mode", async () => {
     const contribute = vi.fn(async () => null);
     await serviceWith([{ id: "probe", contribute }]).turn(["workspace.summary.read"]);
-    expect(contribute).toHaveBeenCalledWith({ workspaceId: "workspace-1", workspaceKey: "acme", permissions: new Set(["workspace.summary.read"]) });
+    expect(contribute).toHaveBeenCalledWith({ workspaceId: "workspace-1", workspaceKey: "acme", permissions: new Set(["workspace.summary.read"]), conversationId: expect.any(String), mode: { mode: "default" } });
   });
 
   it("puts contributed context in the system prompt, ahead of the safety boundaries", async () => {

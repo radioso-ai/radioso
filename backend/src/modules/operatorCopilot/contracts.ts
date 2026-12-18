@@ -127,6 +127,13 @@ export type CopilotEntityDescription<TInput> =
  */
 export type CopilotSurface = "dashboard" | "mcp";
 
+/**
+ * What a Ray conversation is for. `onboarding` is a thread bound to an open onboarding brief, where
+ * Ray interviews the operator about a new assistant with its own prompt section and a narrow tool
+ * set; every other conversation is `default`.
+ */
+export type CopilotMode = "default" | "onboarding";
+
 /** The principal a copilot audit event is attributed to, and the surface it acted through. */
 export interface CopilotActor {
   readonly operatorUserId: string;
@@ -653,6 +660,11 @@ export interface CopilotToolDescriptor<TInput = unknown, TOutput = unknown> {
   readonly mcpDisposition?: CopilotMcpDisposition;
   /** Omitted means every copilot surface; reviewed receipts are MCP-only. */
   readonly surfaces?: readonly CopilotSurface[];
+  /**
+   * The modes whose turns get this tool. Omitted means the default mode only, the opposite of
+   * `surfaces`: a tool reaches an operator being onboarded only once someone has decided it should.
+   */
+  readonly modes?: readonly CopilotMode[];
   /** Default dashboard handoff for this tool's collection or owning subject. */
   readonly dashboardSubject: CopilotEntityReference;
   createTool(context: CopilotToolInvocationContext): AgentTool<TInput, TOutput>;

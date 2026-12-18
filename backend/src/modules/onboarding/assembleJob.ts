@@ -5,7 +5,7 @@ import { renderPromptTemplate } from "../../shared/infra/prompts/promptLoader.js
 import { slotOf } from "./briefFacts.js";
 import type { BriefRecord, BriefStore } from "./contracts/briefs.js";
 import type { OnboardingModelCalls, PackDraft, PackDrafter } from "./contracts/reading.js";
-import { OPERATOR_ORIGINS, PURPOSE_MAX_LENGTH, slotOrigins, type SlotValue } from "./contracts/slots.js";
+import { OPERATOR_ORIGINS, PURPOSE_MAX_LENGTH, slotOrigins, type SlotKey, type SlotValue } from "./contracts/slots.js";
 import { assembleJob, procedureDigest } from "./jobs.js";
 import { completed, logModelFailure, runOnboardingJob, skipped, type OnboardingJobResult, type OnboardingObservability } from "./observability.js";
 import { serializeForPrompt } from "./promptData.js";
@@ -87,7 +87,7 @@ const businessFacts = async (briefs: BriefStore, briefId: string) => {
 const replaceOnlyOrigins = slotOrigins.filter((origin) => !OPERATOR_ORIGINS.includes(origin));
 
 /** A job writes what it generated and replaces only what a job wrote before: never the operator's edits. */
-const writeGenerated = (deps: AssembleJobDependencies, briefId: string, key: string, value: unknown, status: "proposed" | "skipped") =>
+const writeGenerated = (deps: AssembleJobDependencies, briefId: string, key: SlotKey, value: unknown, status: "proposed" | "skipped") =>
   deps.briefs.writeSlot({ briefId, key, value, origin: "generated", status, sourceRef: null, replaceOnlyOrigins });
 
 const writePack = async (deps: AssembleJobDependencies, briefId: string, pack: PackDraft): Promise<void> => {
@@ -186,7 +186,7 @@ const giveUp = async (deps: AssembleJobDependencies, payload: { workspaceId: str
   const current = await currentProcedure(deps.briefs, brief, payload.procedureDigest);
   if (typeof current !== "object" || current === null) return;
   const present = new Set((await deps.briefs.listSlots(brief.id)).map((slot) => slot.key));
-  for (const key of ["routine", "never_list", "purpose"]) {
+  for (const key of ["routine", "never_list", "purpose"] as const) {
     if (!present.has(key)) await writeGenerated(deps, brief.id, key, {}, "skipped");
   }
 };

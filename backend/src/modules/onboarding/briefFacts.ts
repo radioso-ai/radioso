@@ -1,4 +1,4 @@
-import type { BriefRecord, BriefSlotRecord, BriefSourceRecord, BriefStore } from "./contracts/briefs.js";
+import type { BriefRecord, BriefSlotRecord, BriefSourceRecord, BriefStore, FirstAnswerEndReason } from "./contracts/briefs.js";
 import type { DocumentProgress, SourceProgress, WebsiteProgress } from "./contracts/reading.js";
 import {
   decideFirstAnswer,
@@ -9,6 +9,7 @@ import {
   type SourceReadingState,
 } from "./domain/firstAnswerGate.js";
 import { readSlotValue, type SlotKey, type SlotValue } from "./contracts/slots.js";
+import { questionDigest } from "./jobs.js";
 
 export interface BriefSourceFacts {
   readonly record: BriefSourceRecord;
@@ -39,6 +40,13 @@ export const questionStateOf = (slots: readonly BriefSlotRecord[]): QuestionStat
   if (slot?.record.status === "skipped") return { kind: "skipped" };
   if (slot?.record.status === "settled" && slot.value) return { kind: "recorded", text: slot.value.text };
   return { kind: "missing" };
+};
+
+/** Why the first answer to the current question ended, while no source came since. */
+const endedReason = (observed: BriefRecord["observed"], question: QuestionState, sourceCount: number): FirstAnswerEndReason | null => {
+  const ended = observed.firstAnswerEnded;
+  if (!ended || question.kind !== "recorded" || ended.questionDigest !== questionDigest(question.text)) return null;
+  return sourceCount > ended.sources ? null : ended.reason;
 };
 
 const rankedUrlsBySource = (slots: readonly BriefSlotRecord[]): Map<string, readonly string[]> =>
@@ -88,6 +96,11 @@ export const readBriefFacts = async (
   const question = questionStateOf(slots);
   const answer = slotOf(slots, "first_answer")?.value ?? null;
   const firstAnswer = answer && question.kind === "recorded" && answer.question === question.text ? answer : null;
-  const gate = decideFirstAnswer({ question, answered: firstAnswer !== null, sources: sources.map((source) => source.facts) });
+  const gate = decideFirstAnswer({
+    question,
+    answered: firstAnswer !== null,
+    ended: endedReason(brief.observed, question, records.length),
+    sources: sources.map((source) => source.facts),
+  });
   return { brief, sources, slots, question, firstAnswer, gate };
 };

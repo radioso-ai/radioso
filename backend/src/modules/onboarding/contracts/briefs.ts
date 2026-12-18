@@ -1,3 +1,4 @@
+import type { BackgroundJobFailureContext } from "../../../shared/background-jobs/index.js";
 import type { SlotOrigin, SlotSourceRef, SlotStatus } from "./slots.js";
 import type { SetupOutcomeId, SetupOutcomeState } from "./setupOutcomes.js";
 
@@ -9,13 +10,25 @@ import type { SetupOutcomeId, SetupOutcomeState } from "./setupOutcomes.js";
 export const briefSourceKinds = ["website", "file", "text", "tell_myself"] as const;
 export type BriefSourceKind = (typeof briefSourceKinds)[number];
 
-/** What reconcile last saw, so a transition fires once. Ids and enums only. */
+/** Why a first answer ended without an answer: the plan refused its turn, or its job gave up. */
+export const firstAnswerEndReasons = ["usage_limit", "answer_failed"] as const;
+export type FirstAnswerEndReason = (typeof firstAnswerEndReasons)[number];
+
+/** The transaction a dead-lettered job's hook writes through, so its write commits with the park. */
+export type BriefStoreTransaction = BackgroundJobFailureContext["transaction"];
+
+/** What reconcile last saw, and what the jobs recorded for it, so a transition fires once. Ids, counts and enums only. */
 export interface BriefObserved {
   readonly outcomes?: Partial<Record<SetupOutcomeId, SetupOutcomeState>>;
   /** Documents the first read has already been asked to read. */
   readonly firstReadDocumentIds?: readonly string[];
   /** Sites whose crawl the plan left no room to start. */
   readonly crawlRefusedSourceIds?: readonly string[];
+  /**
+   * The first answer to one question ended without an answer, when the brief had `sources`
+   * sources. It is asked again only for another question or once a source is added.
+   */
+  readonly firstAnswerEnded?: { readonly questionDigest: string; readonly reason: FirstAnswerEndReason; readonly sources: number };
 }
 
 export interface BriefRecord {
@@ -99,4 +112,6 @@ export interface BriefStore {
   /** Replaces what reconcile observed, only if it still equals `expected`; false when another writer moved it. */
   replaceObserved(input: { briefId: string; expected: BriefObserved; next: BriefObserved }): Promise<boolean>;
   recordCrawlRefused(input: { briefId: string; sourceId: string }): Promise<void>;
+  /** Records that the first answer to the question ended without an answer, with the brief's source count now. */
+  recordFirstAnswerEnded(input: { briefId: string; questionDigest: string; reason: FirstAnswerEndReason }, transaction?: BriefStoreTransaction): Promise<void>;
 }

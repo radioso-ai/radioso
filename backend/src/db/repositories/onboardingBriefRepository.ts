@@ -2,14 +2,17 @@ import { randomUUID } from "node:crypto";
 
 import { sql, type Selectable } from "kysely";
 
-import type {
-  BriefObserved,
-  BriefRecord,
-  BriefSlotRecord,
-  BriefSourceKind,
-  BriefSourceRecord,
-  BriefStore,
-  RankedPagesEntry,
+import {
+  firstAnswerEndReasons,
+  type BriefObserved,
+  type BriefRecord,
+  type BriefSlotRecord,
+  type BriefSourceKind,
+  type BriefSourceRecord,
+  type BriefStore,
+  type BriefStoreTransaction,
+  type FirstAnswerEndReason,
+  type RankedPagesEntry,
 } from "../../modules/onboarding/contracts/briefs.js";
 import { slotSourceRefSchema, type SlotOrigin, type SlotStatus } from "../../modules/onboarding/contracts/slots.js";
 import type { OnboardingBriefs, OnboardingBriefSlots, OnboardingBriefSources } from "../../shared/infra/kysely/schema.js";
@@ -20,16 +23,25 @@ const stringList = (value: unknown): string[] | undefined =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : undefined;
 
 /** The reconcile snapshot as stored; anything it does not recognise is dropped, never trusted. */
+const toFirstAnswerEnded = (value: unknown): BriefObserved["firstAnswerEnded"] => {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { questionDigest, reason, sources } = value as Record<string, unknown>;
+  const known = firstAnswerEndReasons.find((candidate) => candidate === reason);
+  return typeof questionDigest === "string" && known && typeof sources === "number" ? { questionDigest, reason: known, sources } : undefined;
+};
+
 const toObserved = (value: unknown): BriefObserved => {
   if (typeof value !== "object" || value === null) return {};
   const raw = value as Record<string, unknown>;
   const outcomes = typeof raw.outcomes === "object" && raw.outcomes !== null ? raw.outcomes as BriefObserved["outcomes"] : undefined;
   const firstReadDocumentIds = stringList(raw.firstReadDocumentIds);
   const crawlRefusedSourceIds = stringList(raw.crawlRefusedSourceIds);
+  const firstAnswerEnded = toFirstAnswerEnded(raw.firstAnswerEnded);
   return {
     ...(outcomes ? { outcomes } : {}),
     ...(firstReadDocumentIds ? { firstReadDocumentIds } : {}),
     ...(crawlRefusedSourceIds ? { crawlRefusedSourceIds } : {}),
+    ...(firstAnswerEnded ? { firstAnswerEnded } : {}),
   };
 };
 
@@ -256,6 +268,21 @@ export class OnboardingBriefRepository implements BriefStore {
       })
       .where("id", "=", briefId)
       .where(sql<boolean>`NOT (${refused} @> jsonb_build_array(${sourceId}::text))`)
+      .execute();
+  }
+
+  async recordFirstAnswerEnded(
+    { briefId, questionDigest, reason }: { briefId: string; questionDigest: string; reason: FirstAnswerEndReason },
+    transaction?: BriefStoreTransaction,
+  ): Promise<void> {
+    const sources = sql`(SELECT count(*)::int FROM onboarding_brief_sources WHERE brief_id = ${briefId})`;
+    await (transaction ?? this.db)
+      .updateTable("onboarding_briefs")
+      .set({
+        observed: sql`jsonb_set(observed, '{firstAnswerEnded}', jsonb_build_object('questionDigest', ${questionDigest}::text, 'reason', ${reason}::text, 'sources', ${sources}))`,
+        updated_at: currentTimestamp(),
+      })
+      .where("id", "=", briefId)
       .execute();
   }
 

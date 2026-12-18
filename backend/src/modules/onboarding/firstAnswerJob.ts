@@ -75,7 +75,10 @@ const firstAnswer = async (
     signal,
   });
   if (answer.outcome === "in_progress") throw new FirstAnswerTurnRunningError();
-  if (answer.outcome === "usage_limit") return skipped("usage_limit");
+  if (answer.outcome === "usage_limit") {
+    await deps.briefs.recordFirstAnswerEnded({ briefId: brief.id, questionDigest: payload.questionDigest, reason: "usage_limit" });
+    return skipped("usage_limit");
+  }
   if (answer.outcome === "failed") throw new FirstAnswerTurnFailedError(answer.failureCode);
 
   const value: SlotValue<"first_answer"> = {
@@ -99,7 +102,17 @@ const firstAnswer = async (
   return completed;
 };
 
-/** `onboarding.first_answer`: the draft answers the operator's question through the real pipeline, once per question. */
+/**
+ * `onboarding.first_answer`: the draft answers the operator's question through the real pipeline,
+ * once per question. A job that gives up says so on the brief, so sync does not ask again.
+ */
 export const createFirstAnswerJobHandler = (deps: FirstAnswerJobDependencies): BackgroundJobHandlerRegistration =>
-  backgroundJobHandler(firstAnswerJob, (payload, context) =>
-    runOnboardingJob(deps, { kind: firstAnswerJob.kind, ...payload }, context, () => firstAnswer(deps, payload, context.signal)));
+  backgroundJobHandler(
+    firstAnswerJob,
+    (payload, context) => runOnboardingJob(deps, { kind: firstAnswerJob.kind, ...payload }, context, () => firstAnswer(deps, payload, context.signal)),
+    {
+      onDeadLetter: async (payload, { transaction }) => {
+        if (payload) await deps.briefs.recordFirstAnswerEnded({ briefId: payload.briefId, questionDigest: payload.questionDigest, reason: "answer_failed" }, transaction);
+      },
+    },
+  );

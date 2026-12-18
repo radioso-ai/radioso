@@ -343,13 +343,20 @@ describe("onboarding.first_answer", () => {
     expect(firstAnswerJob.policy.retryDelaysSeconds?.every((seconds) => seconds > 300)).toBe(true);
   });
 
-  it("stops without an answer when the plan refuses the turn, and retries a failed turn", async () => {
+  it("stops without an answer when the plan refuses the turn, and says so on the brief; retries a failed turn", async () => {
     const refused = await ready({ outcome: "usage_limit" });
     await expect(refused.handler.run(refused.payload, context())).resolves.toEqual({ skipped: "usage_limit" });
     expect(refused.briefs.slotValue(refused.brief.id, "first_answer")).toBeUndefined();
+    expect(refused.current().observed.firstAnswerEnded).toEqual({ questionDigest: questionDigest(QUESTION), reason: "usage_limit", sources: 2 });
 
     const failed = await ready({ outcome: "failed", failureCode: "provider_unavailable" });
     await expect(failed.handler.run(failed.payload, context())).rejects.toThrow();
     expect(failed.briefs.slotValue(failed.brief.id, "first_answer")).toBeUndefined();
+  });
+
+  it("records on the brief that the first answer gave up once its job is dead-lettered", async () => {
+    const w = await ready();
+    await w.handler.onDeadLetter?.(w.payload, { jobId: "job", attempt: 3, idempotencyKey: null, error: "FirstAnswerTurnFailedError", cause: undefined, transaction: undefined as never });
+    expect(w.current().observed.firstAnswerEnded).toEqual({ questionDigest: questionDigest(QUESTION), reason: "answer_failed", sources: 2 });
   });
 });

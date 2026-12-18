@@ -36,6 +36,13 @@ describe("the first answer's gate", () => {
       .toEqual({ state: "waiting", waitingFor: [{ kind: "first_question" }] });
   });
 
+  it("stays closed, with its reason, once the answer ended on the plan's limit or gave up", () => {
+    const ready = file({ document: { documentId: "doc-brochure", title: "brochure.pdf", status: "ready", failure: null } });
+    for (const ended of ["usage_limit", "answer_failed"] as const) {
+      expect(decideFirstAnswer({ question, answered: false, ended, sources: [ready] })).toEqual({ state: "closed", reason: ended });
+    }
+  });
+
   it("never runs once the operator skipped the question", () => {
     expect(decideFirstAnswer({ question: { kind: "skipped" }, answered: false, sources: [website()] }))
       .toEqual({ state: "closed", reason: "question_skipped" });

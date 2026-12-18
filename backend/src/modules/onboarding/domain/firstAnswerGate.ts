@@ -1,3 +1,4 @@
+import type { FirstAnswerEndReason } from "../contracts/briefs.js";
 import type { CrawlProgress, DocumentProgress, RankedPageState } from "../contracts/reading.js";
 
 /** With nothing ranked, the first answer waits for this many ready pages, or the end of the crawl. */
@@ -37,7 +38,7 @@ export type GateWait =
   | { readonly kind: "crawl"; readonly sourceId: string; readonly pagesReady: number; readonly pagesNeeded: number }
   | { readonly kind: "document"; readonly sourceId: string; readonly documentId: string };
 
-export const firstAnswerClosedReasons = ["question_skipped", "no_material", "notes_only", "nothing_readable"] as const;
+export const firstAnswerClosedReasons = ["question_skipped", "no_material", "notes_only", "nothing_readable", "usage_limit", "answer_failed"] as const;
 export type FirstAnswerClosedReason = (typeof firstAnswerClosedReasons)[number];
 
 export type FirstAnswerGate =
@@ -78,16 +79,20 @@ const readable = (source: WebsiteFacts | DocumentFacts): boolean =>
  * Whether the first answer may run. Its targets are every site and every file or text given before
  * the question was answered; with none of those, the first material given after it. It waits until
  * each target has been read as far as the question needs, then runs only if something is readable,
- * so the answer never claims material it could not read.
+ * so the answer never claims material it could not read. An answer that ended without one stays
+ * closed with its reason until the question or the material changes.
  */
 export const decideFirstAnswer = (input: {
   readonly question: QuestionState;
   readonly answered: boolean;
+  /** The first answer to this question ended without an answer, and no source came since. */
+  readonly ended?: FirstAnswerEndReason | null;
   readonly sources: readonly SourceFacts[];
 }): FirstAnswerGate => {
   if (input.answered) return { state: "answered" };
   if (input.question.kind === "skipped") return { state: "closed", reason: "question_skipped" };
   if (input.question.kind === "missing") return { state: "waiting", waitingFor: [{ kind: "first_question" }] };
+  if (input.ended) return { state: "closed", reason: input.ended };
 
   const websites = input.sources.filter((source): source is WebsiteFacts => source.kind === "website");
   const documents = input.sources.filter((source): source is DocumentFacts => source.kind === "file" || source.kind === "text");

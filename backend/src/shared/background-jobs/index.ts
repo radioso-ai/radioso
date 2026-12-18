@@ -3,6 +3,7 @@ export type {
   BackgroundJobClaimableKind,
   BackgroundJobCompletion,
   BackgroundJobContext,
+  BackgroundJobFailureContext,
   BackgroundJobEnqueueReceipt,
   BackgroundJobHandlerRegistration,
   BackgroundJobQueue,

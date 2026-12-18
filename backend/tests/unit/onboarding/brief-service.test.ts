@@ -202,6 +202,33 @@ describe("sync", () => {
     ]);
   });
 
+  it("asks for an ended first answer again only after a new question or a new source", async () => {
+    const { service, start, progress, jobs, briefs } = setup();
+    progress.documentsById.set(BROCHURE, readyBrochure);
+    progress.documentsById.set(PRICES, { documentId: PRICES, title: "prices.pdf", status: "ready", failure: null });
+    const brief = await start();
+    await service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "file", documentIds: [BROCHURE] } });
+    await service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "first_question", text: "Can I bring my dog?" } });
+    await service.sync({ workspaceId: WORKSPACE, briefId: brief.id });
+    await briefs.recordFirstAnswerEnded({ briefId: brief.id, questionDigest: questionDigest("Can I bring my dog?"), reason: "usage_limit" });
+    // The job ended, so its key is free again.
+    jobs.requests.length = 0;
+
+    const ended = await service.sync({ workspaceId: WORKSPACE, briefId: brief.id });
+    await service.sync({ workspaceId: WORKSPACE, briefId: brief.id });
+    expect(ended.firstAnswer).toEqual({ state: "closed", reason: "usage_limit" });
+    expect(jobs.ofKind("onboarding.first_answer")).toHaveLength(0);
+
+    await service.addSource({ workspaceId: WORKSPACE, briefId: brief.id, source: { kind: "file", documentIds: [PRICES] } });
+    const reopened = await service.sync({ workspaceId: WORKSPACE, briefId: brief.id });
+    expect(reopened.firstAnswer).toEqual({ state: "open" });
+    expect(jobs.ofKind("onboarding.first_answer")).toHaveLength(1);
+
+    await briefs.recordFirstAnswerEnded({ briefId: brief.id, questionDigest: questionDigest("Can I bring my dog?"), reason: "answer_failed" });
+    await service.recordAnswer({ workspaceId: WORKSPACE, briefId: brief.id, answer: { slot: "first_question", text: "Is breakfast included?" } });
+    expect((await service.sync({ workspaceId: WORKSPACE, briefId: brief.id })).firstAnswer).toEqual({ state: "open" });
+  });
+
   it("reads a file's excerpts once the file first becomes ready", async () => {
     const { service, start, progress, jobs, briefs } = setup();
     progress.documentsById.set(BROCHURE, readyBrochure);

@@ -10,6 +10,7 @@ import { answerTextMaxLength, NOTES_MAX_ITEMS, slotSkipReasonOf, slotValueSchema
 import { isSourceInFlight } from "./domain/firstAnswerGate.js";
 import { CRAWL_WAITS_FOR_QUESTION_MS, onboardingJobRequests, procedureDigest, questionDigest, UPLOAD_RESERVE } from "./jobs.js";
 import { presentBrief, type OnboardingBriefView } from "./briefView.js";
+import { postFirstAnswerReady, postThreadOpened } from "./threadPosts.js";
 
 /** Typed, so a caller can tell "this deployment reads no sites" from a bad address. */
 const WEBSITE_CRAWLING_DISABLED_CODE = "website_crawling_disabled";
@@ -264,26 +265,27 @@ export class OnboardingService {
   }
 
   /**
-   * A brief without a thread gets one, bound to its operator, with the sources card posted there:
-   * a new brief, or one whose thread was deleted. A thread another start bound first is kept.
+   * The brief's thread: a brief without one gets one bound to its operator (a new brief, or one
+   * whose thread was deleted); a thread another start bound first is kept. Every start posts the
+   * thread's sources card and, once the brief holds it, the first answer. Each post is keyed by its
+   * thread, so a post already there adds nothing, and one a stop or a missing thread lost arrives.
    */
   private async openThread(brief: BriefRecord): Promise<BriefRecord> {
     const { messages } = this.deps;
-    if (!messages || brief.copilotConversationId !== null) return brief;
-    const target = { workspaceId: brief.workspaceId, briefId: brief.id };
-    const { conversationId } = await messages.openThread({ workspaceId: brief.workspaceId, operatorUserId: brief.operatorUserId });
-    if (!(await this.deps.briefs.bindConversation({ briefId: brief.id, conversationId }))) return this.requireBrief(target);
-    const sources = await this.deps.briefs.listSources(brief.id);
-    await messages.post({
-      workspaceId: brief.workspaceId,
-      conversationId,
-      operatorUserId: brief.operatorUserId,
-      eventId: `onboarding.opened:${conversationId}`,
-      event: { kind: "onboarding.opened", facts: { sourcesGiven: sources.length } },
-      language: brief.operatorLanguage,
-      card: { cardType: "sources", cardRef: { briefId: brief.id } },
-    });
-    return this.requireBrief(target);
+    if (!messages) return brief;
+    let bound = brief;
+    if (brief.copilotConversationId === null) {
+      const { conversationId } = await messages.openThread({ workspaceId: brief.workspaceId, operatorUserId: brief.operatorUserId });
+      await this.deps.briefs.bindConversation({ briefId: brief.id, conversationId });
+      bound = await this.requireBrief({ workspaceId: brief.workspaceId, briefId: brief.id });
+    }
+    const { copilotConversationId } = bound;
+    if (copilotConversationId === null) return bound;
+    const thread = { ...bound, copilotConversationId };
+    const facts = await readBriefFacts(this.deps, bound);
+    await postThreadOpened(messages, thread, facts.sources.length);
+    if (facts.firstAnswer) await postFirstAnswerReady(messages, thread, facts.firstAnswer);
+    return bound;
   }
 
   /** The question decides each site's crawl: ranked pages first when it was answered, unseeded at once when skipped. */

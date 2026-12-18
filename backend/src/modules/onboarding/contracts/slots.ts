@@ -122,8 +122,16 @@ export const slotValueSchemas = {
     readSoFar: z.object({ pages: z.number().int().nonnegative(), files: z.number().int().nonnegative() }),
     cited: z.array(citedSourceSchema).max(10),
   }),
-  /** What the operator said of the first answer; a correction also becomes a note, so it is as long as a note. */
-  first_answer_verdict: z.object({ verdict: z.enum(["right", "not_quite"]), correction: z.string().min(1).max(1000).nullable() }),
+  /**
+   * What the operator said of the first answer, and the question that answer was to: a verdict on an
+   * earlier question's answer is no verdict on the current one. A correction also becomes a note, so
+   * it is as long as a note.
+   */
+  first_answer_verdict: z.object({
+    verdict: z.enum(["right", "not_quite"]),
+    correction: z.string().min(1).max(1000).nullable(),
+    questionDigest: z.string().regex(/^[0-9a-f]{16}$/u),
+  }),
   procedure: z.object({ text: z.string().min(1).max(2000) }),
   /** The routine drafted from the procedure, with how it came to be and what the validator said. Skipped when none could be written. */
   routine: z.object({

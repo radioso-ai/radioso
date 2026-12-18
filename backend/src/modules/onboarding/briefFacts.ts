@@ -27,6 +27,8 @@ export interface BriefFacts {
   readonly slots: readonly BriefSlotRecord[];
   readonly question: QuestionState;
   readonly firstAnswer: SlotValue<"first_answer"> | null;
+  /** The operator's verdict on that first answer; null when they gave none, or gave it on an earlier question's answer. */
+  readonly verdict: SlotValue<"first_answer_verdict"> | null;
   readonly gate: FirstAnswerGate;
 }
 
@@ -101,11 +103,13 @@ export const readBriefFacts = async (
   const question = questionStateOf(slots);
   const answer = slotOf(slots, "first_answer")?.value ?? null;
   const firstAnswer = answer && question.kind === "recorded" && answer.question === question.text ? answer : null;
+  const judged = slotOf(slots, "first_answer_verdict")?.value ?? null;
+  const verdict = firstAnswer && judged?.questionDigest === questionDigest(firstAnswer.question) ? judged : null;
   const gate = decideFirstAnswer({
     question,
     answered: firstAnswer !== null,
     ended: endedReason(brief.observed, question, records.length),
     sources: sources.map((source) => source.facts),
   });
-  return { brief, sources, slots, question, firstAnswer, gate };
+  return { brief, sources, slots, question, firstAnswer, verdict, gate };
 };

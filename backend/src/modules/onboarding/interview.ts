@@ -8,7 +8,7 @@ import { waitingItems, type OnboardingWaitingItem } from "./briefView.js";
 import { FILES_PER_SOURCE, PASTED_TEXT_MAX_CHARS, type BriefRecord, type BriefSourceKind, type BriefStore } from "./contracts/briefs.js";
 import type { DraftAnswerReader, SourceProgress, WebsiteSources } from "./contracts/reading.js";
 import type { SetupOutcomeId, SetupOutcomeState, SetupOutcomesReader } from "./contracts/setupOutcomes.js";
-import { answerableSlotKeys, answerTextMaxLength, type SlotOrigin, type SlotStatus } from "./contracts/slots.js";
+import { answerableSlotKeys, answerTextMaxLength, type AnswerableSlotKey, type SlotOrigin, type SlotStatus, type SlotValue } from "./contracts/slots.js";
 import type { FirstAnswerGate, SourceReadingState } from "./domain/firstAnswerGate.js";
 import {
   cardAnswerKind,
@@ -32,13 +32,17 @@ interface OnboardingThreadScope {
   readonly conversationId: string;
 }
 
-/** The slots Ray records an answer to; `correction` is the operator's words on the first answer. */
-export const rayAnswerSlots = [...answerableSlotKeys, "voice_adjustment", "correction"] as const;
+/** The slots Ray records an answer to; `first_answer` takes the operator's verdict on the first answer. */
+export const rayAnswerSlots = [...answerableSlotKeys, "first_answer"] as const;
 type RayAnswerSlot = (typeof rayAnswerSlots)[number];
-type RayAnswer = { readonly slot: RayAnswerSlot; readonly text: string } | { readonly slot: RayAnswerSlot; readonly skip: true };
+type FirstAnswerVerdict = SlotValue<"first_answer_verdict">["verdict"];
+type RayAnswer =
+  | { readonly slot: AnswerableSlotKey; readonly text: string }
+  | { readonly slot: AnswerableSlotKey; readonly skip: true }
+  | { readonly slot: "first_answer"; readonly verdict: FirstAnswerVerdict; readonly correction?: string };
 
 /** The brief as Ray reads it on every onboarding turn: ids, states, counts and short summaries. */
-export interface OnboardingRayContext {
+interface OnboardingRayContext {
   readonly briefId: string;
   readonly operatorLanguage: string | null;
   readonly agentLanguage: string | null;
@@ -64,6 +68,7 @@ const SLOTS_OUTSIDE_SUMMARY = new Set(["ranked_pages", "first_answer"]);
 const notOnboardingThread = (): AppError => new AppError(409, "not_onboarding_thread", "This conversation is not an open onboarding thread of yours.");
 const cardNotAllowed = (): AppError => new AppError(409, "card_not_allowed", "The interview does not ask that card now.");
 const slotNotOpen = (message: string): AppError => new AppError(409, "slot_not_open", message);
+const cardStale = (message: string): AppError => new AppError(409, "card_stale", message);
 
 const digestOf = (answer: unknown): string => createHash("sha256").update(JSON.stringify(answer)).digest("hex").slice(0, 32);
 
@@ -138,21 +143,18 @@ export class OnboardingInterview {
     return { sourceId: added.id, kind: added.kind, state: added.state };
   }
 
-  /** An answer the operator typed, recorded before Ray replies, with the cards that may follow it. */
+  /** An answer the operator typed, or their verdict on the first answer, recorded before Ray replies, with the cards that may follow it. */
   async recordAnswer(scope: OnboardingThreadScope, answer: RayAnswer): Promise<{ slot: RayAnswerSlot; status: SlotStatus; origin: SlotOrigin; nextCards: readonly ShowableCard[] }> {
     const brief = await this.requireThreadBrief(scope);
     const { slot } = answer;
-    // The brief's slot set holds no voice until the voice card's options exist, so no adjustment is open.
-    if (slot === "voice_adjustment") throw slotNotOpen("The brief holds no chosen voice to adjust.");
-    if (slot === "correction") {
-      if ("skip" in answer) throw badRequest("A correction is words about the first answer; there is nothing to skip.");
-      await this.recordVerdict(brief, { verdict: "not_quite", correction: answer.text });
+    if ("verdict" in answer) {
+      await this.recordVerdict(brief, { verdict: answer.verdict, correction: answer.correction ?? null });
     } else {
-      const recorded: BriefAnswer = "skip" in answer ? { slot, skip: true } : { slot, text: answer.text };
+      const recorded: BriefAnswer = "skip" in answer ? { slot: answer.slot, skip: true } : { slot: answer.slot, text: answer.text };
       await this.deps.service.recordAnswer({ workspaceId: brief.workspaceId, briefId: brief.id, answer: recorded });
     }
     const facts = await readBriefFacts(this.deps, brief);
-    const recorded = facts.slots.find((row) => row.key === (slot === "correction" ? "first_answer_verdict" : slot));
+    const recorded = facts.slots.find((row) => row.key === (slot === "first_answer" ? "first_answer_verdict" : slot));
     if (!recorded) throw new Error("The brief does not hold the answer it just recorded");
     return { slot: answer.slot, status: recorded.status, origin: recorded.origin, nextCards: this.plan(facts).allowedCards };
   }
@@ -160,9 +162,10 @@ export class OnboardingInterview {
   /** The card row `show_onboarding_card` creates, once the plan allows it; any other card is refused. */
   async cardFor(scope: OnboardingThreadScope, request: { readonly card: string; readonly slot?: string }): Promise<{ cardType: InterviewCardType; cardRef: Record<string, string> }> {
     const brief = await this.requireThreadBrief(scope);
-    const allowed = this.plan(await readBriefFacts(this.deps, brief)).allowedCards.find((card) => card.card === request.card && card.slot === request.slot);
+    const allowed = this.plan(await readBriefFacts(this.deps, brief)).allowedCards
+      .find((card) => card.card === request.card && (card.card === "question" ? card.slot : undefined) === request.slot);
     if (!allowed) throw cardNotAllowed();
-    return { cardType: allowed.card, cardRef: { briefId: brief.id, slot: allowed.slot } };
+    return { cardType: allowed.card, cardRef: allowed.card === "question" ? { briefId: brief.id, slot: allowed.slot } : { briefId: brief.id } };
   }
 
   /** What a card shows, from the brief as it stands; null when its brief or its question is gone. */
@@ -180,30 +183,55 @@ export class OnboardingInterview {
   }
 
   /**
-   * Records a card's answer once per card: the first answer is claimed on the brief before it is
-   * applied, a repeat of it is `recorded` again, and another answer is `already_answered`. An
-   * answer that cannot be applied gives the card back.
+   * Records a card's answer once per card. A card the brief no longer asks is refused before
+   * anything is kept; otherwise the answer is claimed on the brief, then applied. A repeat of the
+   * claimed answer applies it again, since the first try may have stopped between the two; another
+   * answer is `already_answered`. An answer that cannot be applied gives the card back.
    */
   async answerCard(input: { workspaceId: string; cardId: string; cardType: InterviewCardType; cardRef: unknown; answer: unknown }): Promise<"recorded" | "already_answered"> {
     const card = readCardRef(input.cardType, input.cardRef);
     const brief = card ? await this.deps.briefs.find({ workspaceId: input.workspaceId, briefId: card.ref.briefId }) : null;
     if (!card || !brief) throw notFound("Onboarding brief not found");
     const answerDigest = digestOf(input.answer);
+    const kept = brief.observed.cardAnswers?.[input.cardId];
+    if (kept !== undefined && kept !== answerDigest) return "already_answered";
+    // The claimed answer's own recording may be what answered the card's question, so a repeat of it is not stale.
+    if (kept === undefined) this.assertStillAsked(await readBriefFacts(this.deps, brief), card, input.answer);
     const claim = await this.deps.briefs.claimCardAnswer({ briefId: brief.id, cardId: input.cardId, answerDigest });
     if (claim === "different") return "already_answered";
-    if (claim === "same") return "recorded";
     try {
       await this.applyCardAnswer(brief, card, input.answer);
     } catch (error) {
       await this.deps.briefs.releaseCardAnswer({ briefId: brief.id, cardId: input.cardId, answerDigest });
       throw error;
     }
+    if (claim === "same") return "recorded";
     void this.deps.telemetry?.emit({
       eventType: "onboarding.card_answered",
       correlation: { workspaceId: brief.workspaceId },
       metadata: { briefId: brief.id, agentId: brief.agentId, cardType: input.cardType, answerKind: cardAnswerKind(input.answer) },
     }).catch(() => undefined);
     return "recorded";
+  }
+
+  /**
+   * A card is answered only while the brief still asks it: an open, unsigned brief; a question not
+   * answered since, whose guess at the clicked place is still the one the card showed; a first
+   * answer to the question the brief holds now.
+   */
+  private assertStillAsked(facts: BriefFacts, card: CardRef, answer: unknown): void {
+    if (facts.brief.signedAt !== null || facts.brief.setupCompletedAt !== null) throw cardStale("The job description is signed, so this card no longer changes it.");
+    if (card.cardType === "question") {
+      const status = slotOf(facts.slots, card.ref.slot)?.record.status;
+      if (status === "settled" || status === "skipped") throw cardStale("This question is answered already.");
+      const chosen = cardAnswerSchemas.question.safeParse(answer);
+      if (chosen.success && "chip" in chosen.data && this.chipsFor(facts.slots, card.ref.slot)[chosen.data.chip] !== chosen.data.text) {
+        throw cardStale("The card's guesses changed since it was shown.");
+      }
+    }
+    if (card.cardType === "first_answer" && (!facts.firstAnswer || questionDigest(facts.firstAnswer.question) !== card.ref.questionDigest)) {
+      throw cardStale("This first answer is to a question the brief no longer asks.");
+    }
   }
 
   private async applyCardAnswer(brief: BriefRecord, card: CardRef, answer: unknown): Promise<void> {
@@ -213,28 +241,27 @@ export class OnboardingInterview {
     } else if (card.cardType === "question") {
       const { slot } = card.ref;
       const chosen = cardAnswerSchemas.question.parse(answer);
-      if ("skip" in chosen) {
-        await this.deps.service.recordAnswer({ ...target, answer: { slot, skip: true } });
-      } else {
-        const chip = this.chipsFor(await this.deps.briefs.listSlots(brief.id), slot)[chosen.chip];
-        if (chip === undefined) throw badRequest("The card offers no guess at that place.");
-        await this.deps.service.recordAnswer({ ...target, answer: { slot, text: chip } });
-      }
+      await this.deps.service.recordAnswer({ ...target, answer: "skip" in chosen ? { slot, skip: true } : { slot, text: chosen.text } });
     } else {
       const verdict = cardAnswerSchemas.first_answer.parse(answer);
       await this.recordVerdict(brief, { verdict: verdict.verdict, correction: verdict.correction ?? null });
     }
   }
 
-  /** The verdict on the first answer; a correction is also kept as a note, the material the operator gives in words. */
-  private async recordVerdict(brief: BriefRecord, verdict: { verdict: "right" | "not_quite"; correction: string | null }): Promise<void> {
+  /**
+   * The verdict on the first answer, kept with the question it answered. A correction is also kept
+   * as a note, the material the operator gives in words, once: the same words again add none.
+   */
+  private async recordVerdict(brief: BriefRecord, verdict: { verdict: FirstAnswerVerdict; correction: string | null }): Promise<void> {
     if (brief.signedAt !== null) throw conflict("The job description is signed, so its answers no longer change here");
     const noteMax = answerTextMaxLength("notes");
     if (verdict.correction !== null && verdict.correction.length > noteMax) throw badRequest(`A correction is kept as a note, which takes up to ${noteMax} characters.`);
     const facts = await readBriefFacts(this.deps, brief);
-    if (!facts.firstAnswer) throw slotNotOpen("The brief holds no first answer to correct yet.");
-    await this.deps.briefs.writeSlot({ briefId: brief.id, key: "first_answer_verdict", value: verdict, origin: "operator", status: "settled", sourceRef: null });
-    if (verdict.correction) await this.deps.service.recordAnswer({ workspaceId: brief.workspaceId, briefId: brief.id, answer: { slot: "notes", text: verdict.correction } });
+    if (!facts.firstAnswer) throw slotNotOpen("The brief holds no first answer to give a verdict on yet.");
+    const value = { ...verdict, questionDigest: questionDigest(facts.firstAnswer.question) };
+    await this.deps.briefs.writeSlot({ briefId: brief.id, key: "first_answer_verdict", value, origin: "operator", status: "settled", sourceRef: null });
+    const noted = (slotOf(facts.slots, "notes")?.value?.items ?? []).some((note) => note.text === verdict.correction);
+    if (verdict.correction && !noted) await this.deps.service.recordAnswer({ workspaceId: brief.workspaceId, briefId: brief.id, answer: { slot: "notes", text: verdict.correction } });
   }
 
   private presentQuestion(facts: BriefFacts, slot: QuestionSlot): Readonly<Record<string, unknown>> {
@@ -250,7 +277,7 @@ export class OnboardingInterview {
     const answer = facts.firstAnswer;
     if (!answer || questionDigest(answer.question) !== digest) return null;
     const text = await this.deps.answers.read({ workspaceId: brief.workspaceId, agentId: brief.agentId, testSessionId: answer.testSessionId, turnId: answer.turnId });
-    const verdict = slotOf(facts.slots, "first_answer_verdict")?.value ?? null;
+    const verdict = facts.verdict ? { verdict: facts.verdict.verdict, correction: facts.verdict.correction } : null;
     return {
       question: answer.question,
       answer: text?.text ?? null,
@@ -274,6 +301,7 @@ export class OnboardingInterview {
       sourceCount: facts.sources.length,
       slotStatus: (key) => facts.slots.find((slot) => slot.key === key)?.status ?? null,
       firstAnswerReady: facts.firstAnswer !== null,
+      firstAnswerJudged: facts.verdict !== null,
     });
   }
 

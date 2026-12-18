@@ -598,7 +598,7 @@ describe("US3 copilot proposals", () => {
       proposal.targetRef,
       proposal.payload,
       proposal.versionToken,
-      { surface: "dashboard", accountId },
+      { surface: "dashboard", accountId, proposalId: proposal.id, operatorUserId },
     );
     expect((await repository.findProposal({ id: proposal.id, workspaceId, operatorUserId }))?.status).toBe("stale");
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ eventType: "copilot.proposal.apply_failed", metadata: expect.objectContaining({ outcome: "stale" }) }));

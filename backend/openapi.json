@@ -69408,6 +69408,7 @@
           "Copilot"
         ],
         "summary": "Apply a pending copilot proposal",
+        "description": "With no body the proposal applies as its card shows it. A proposal whose card lets the operator untick items (the onboarding job description) takes them as `excludedItemKeys`; every other proposal refuses a non-empty list.",
         "operationId": "applyCopilotProposal",
         "security": [
           {
@@ -69426,6 +69427,28 @@
             "in": "path"
           }
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "excludedItemKeys": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    "maxItems": 20,
+                    "description": "The item keys the operator unticked on the card, from the proposal's `preview.proposed.items`, at most 20."
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Proposal outcome",
@@ -69456,6 +69479,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "The body is not a list of item keys, or names items this proposal does not take (`selection_not_accepted`, `selection_invalid`); the proposal stays pending"
           },
           "403": {
             "description": "Missing the permission that governs what the proposal changes"

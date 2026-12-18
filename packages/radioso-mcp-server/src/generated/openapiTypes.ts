@@ -5041,7 +5041,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Apply a pending copilot proposal */
+        /**
+         * Apply a pending copilot proposal
+         * @description With no body the proposal applies as its card shows it. A proposal whose card lets the operator untick items (the onboarding job description) takes them as `excludedItemKeys`; every other proposal refuses a non-empty list.
+         */
         post: operations["applyCopilotProposal"];
         delete?: never;
         options?: never;
@@ -35491,7 +35494,14 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description The item keys the operator unticked on the card, from the proposal's `preview.proposed.items`, at most 20. */
+                    excludedItemKeys?: string[];
+                };
+            };
+        };
         responses: {
             /** @description Proposal outcome */
             200: {
@@ -35506,6 +35516,13 @@ export interface operations {
                         reason?: string | null;
                     };
                 };
+            };
+            /** @description The body is not a list of item keys, or names items this proposal does not take (`selection_not_accepted`, `selection_invalid`); the proposal stays pending */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Missing the permission that governs what the proposal changes */
             403: {

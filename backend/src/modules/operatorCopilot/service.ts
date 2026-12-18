@@ -10,6 +10,7 @@ import {
   type CopilotProposalAdapter,
   type CopilotProposalApplyContext,
   type CopilotProposalCard,
+  type CopilotProposalSelection,
   type CopilotStoredProposalTargetType,
   type CopilotProposalStatus,
   type CopilotSseEvent,
@@ -18,7 +19,7 @@ import {
 } from "./contracts.js";
 import type { CopilotProposalTargetTypeSet } from "./proposalContribution.js";
 import { compactForBudget } from "./payloadCompaction.js";
-import { CopilotAuthorizationError, CopilotConflictError, CopilotNotFoundError } from "./errors.js";
+import { CopilotAuthorizationError, CopilotConflictError, CopilotNotFoundError, CopilotSelectionRefusedError } from "./errors.js";
 import { CopilotTurnRunner, type CopilotTurnInput, type CopilotTurnRunnerDeps } from "./turnRunner.js";
 import { withCopilotCards, type CopilotCardView } from "./messageCards.js";
 import type { CopilotThreadHead } from "./threadStore.js";
@@ -443,7 +444,7 @@ export class OperatorCopilotService {
     return other ? { kind: "other_account", ...other } : null;
   }
 
-  async applyProposal(input: { workspaceId: string; accountId: string; operatorUserId: string; surface: CopilotSurface; proposalId: string }): Promise<{ status: Exclude<CopilotProposalStatus, "pending" | "dismissed">; appliedRef?: unknown; reason?: string }> {
+  async applyProposal(input: { workspaceId: string; accountId: string; operatorUserId: string; surface: CopilotSurface; proposalId: string; excludedItemKeys?: readonly string[] }): Promise<{ status: Exclude<CopilotProposalStatus, "pending" | "dismissed">; appliedRef?: unknown; reason?: string }> {
     // The proposal is read before the claim because what an operator must hold to apply it depends
     // on what it changes, and only the stored row says which domain that is.
     const pending = await this.deps.repository.findProposal({ id: input.proposalId, workspaceId: input.workspaceId, operatorUserId: input.operatorUserId });
@@ -452,15 +453,26 @@ export class OperatorCopilotService {
     // applying legacy MCP-origin proposals, which have neither review envelope field.
     if (input.surface === "dashboard" && isMcpReviewedProposal(pending)) throw new CopilotConflictError();
     await this.requireProposalAuthorization(input, pending.targetType, pending);
+    const selection = this.acceptedSelection(pending, input.excludedItemKeys ?? []);
     const claim = await this.deps.repository.claimProposalApply({ id: input.proposalId, workspaceId: input.workspaceId, operatorUserId: input.operatorUserId, claimTtlSeconds: APPLY_CLAIM_TTL_SECONDS });
     if (!claim) {
       const existing = await this.deps.repository.findProposal({ id: input.proposalId, workspaceId: input.workspaceId, operatorUserId: input.operatorUserId });
       if (!existing) throw new CopilotNotFoundError();
       throw new CopilotConflictError();
     }
-    const result = await this.executeClaimedProposal({ input, claim });
+    const result = await this.executeClaimedProposal({ input, claim, ...(selection ? { selection } : {}) });
     if (result.status === "uncertain") throw new CopilotConflictError();
     return result;
+  }
+
+  /** The unticked items an apply hands its adapter; refused before the claim for an adapter or payload that cannot take them. */
+  private acceptedSelection(proposal: CopilotProposal, excludedItemKeys: readonly string[]): CopilotProposalSelection | null {
+    if (excludedItemKeys.length === 0) return null;
+    const adapter = this.adapterFor(proposal.targetType);
+    if (!adapter.acceptsSelection) throw new CopilotSelectionRefusedError("selection_not_accepted");
+    const selection = { excludedItemKeys: [...new Set(excludedItemKeys)] };
+    if (!adapter.acceptsSelection(proposal.payload, selection)) throw new CopilotSelectionRefusedError("selection_invalid");
+    return selection;
   }
 
   /**
@@ -471,6 +483,8 @@ export class OperatorCopilotService {
     readonly input: { workspaceId: string; accountId: string; operatorUserId: string; surface: CopilotSurface; proposalId: string; currentAuthorization?: CopilotCurrentAuthorizationPort };
     readonly claim: CopilotProposalClaim;
     readonly executionInvocationId?: string;
+    /** The unticked items, already accepted by the adapter. */
+    readonly selection?: CopilotProposalSelection;
   }): Promise<CopilotClaimedProposalExecution> {
     const { proposal, claimedAt } = input.claim;
     const claimGuard: CopilotProposalApplyClaimGuard = { state: "held", claimedAt };
@@ -478,7 +492,10 @@ export class OperatorCopilotService {
     const applyContext: CopilotProposalApplyContext = {
       surface: input.input.surface,
       accountId: input.input.accountId,
-      ...(input.executionInvocationId ? { executionInvocationId: input.executionInvocationId, proposalId: proposal.id, applyClaimedAt: claimedAt, operatorUserId: input.input.operatorUserId } : {}),
+      proposalId: proposal.id,
+      operatorUserId: input.input.operatorUserId,
+      ...(input.executionInvocationId ? { executionInvocationId: input.executionInvocationId, applyClaimedAt: claimedAt } : {}),
+      ...(input.selection ? { selection: input.selection } : {}),
     };
     if (input.claim.previousAttemptStartedAt && input.executionInvocationId) {
       if (!adapter.reconcileMcpInterruptedApply) {
@@ -542,7 +559,7 @@ export class OperatorCopilotService {
       return { status: "failed" };
     }
     if (result.outcome === "applied") {
-      await this.updateProposalAndAudit(input.input, proposal, "applied", result.appliedRef, "copilot.proposal.applied", "success", "applied", claimGuard, result.reason ?? null, input.executionInvocationId);
+      await this.updateProposalAndAudit(input.input, proposal, "applied", result.appliedRef, "copilot.proposal.applied", "success", "applied", claimGuard, result.reason ?? null, input.executionInvocationId, input.selection ? { excludedItemCount: input.selection.excludedItemKeys.length } : {});
       return { status: "applied", appliedRef: result.appliedRef, ...(result.reason ? { reason: result.reason } : {}) };
     }
     const status = result.outcome === "stale" ? "stale" : "failed";
@@ -779,7 +796,7 @@ export class OperatorCopilotService {
     }
   }
 
-  private async updateProposalAndAudit(input: { workspaceId: string; accountId: string; operatorUserId: string; surface: CopilotSurface }, proposal: CopilotProposal, status: CopilotProposalStatus, appliedRef: unknown, eventType: string, eventStatus: "success" | "failure", outcome: string, applyClaimGuard: CopilotProposalApplyClaimGuard, reason: string | null = null, executionInvocationId?: string): Promise<void> {
+  private async updateProposalAndAudit(input: { workspaceId: string; accountId: string; operatorUserId: string; surface: CopilotSurface }, proposal: CopilotProposal, status: CopilotProposalStatus, appliedRef: unknown, eventType: string, eventStatus: "success" | "failure", outcome: string, applyClaimGuard: CopilotProposalApplyClaimGuard, reason: string | null = null, executionInvocationId?: string, metadata: Record<string, unknown> = {}): Promise<void> {
     const updated = await this.deps.repository.updateProposalOutcome({ id: proposal.id, workspaceId: input.workspaceId, operatorUserId: input.operatorUserId, status, appliedRef, reason, applyClaimGuard });
     // A reviewed owner may settle the durable receipt inside its own transaction with the domain
     // CAS. The generic post-claim path still owns the audit, but must not try to settle that same
@@ -793,7 +810,7 @@ export class OperatorCopilotService {
       }
     }
     const reviewedMetadata = await this.reviewedAuditMetadata(proposal, executionInvocationId);
-    await this.audit(input, { accountId: input.accountId, workspaceId: input.workspaceId, eventType, eventStatus, metadata: { proposalId: proposal.id, targetType: proposal.targetType, outcome, ...(outcome === "declined" ? { reason: "declined" } : {}), ...reviewedMetadata } });
+    await this.audit(input, { accountId: input.accountId, workspaceId: input.workspaceId, eventType, eventStatus, metadata: { proposalId: proposal.id, targetType: proposal.targetType, outcome, ...(outcome === "declined" ? { reason: "declined" } : {}), ...metadata, ...reviewedMetadata } });
   }
 
   /**

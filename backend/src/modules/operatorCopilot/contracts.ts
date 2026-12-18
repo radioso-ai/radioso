@@ -374,6 +374,13 @@ export interface CopilotProposalAdapter {
    * retryable, which is right for every adapter whose target always addresses an existing row.
    */
   canRetryAfterInterruptedApply?(targetRef: unknown, payload: unknown): boolean;
+  /**
+   * Whether the proposal takes these unticked items, asked of its stored payload before it is
+   * claimed, so a key the payload does not hold or cannot leave out is refused while the card can
+   * still be applied. An adapter without it takes none: the service refuses any non-empty selection
+   * for it, so a card that offers no unticking never applies less than it showed.
+   */
+  acceptsSelection?(payload: unknown, selection: CopilotProposalSelection): boolean;
   /** Required by the reviewed MCP executor before it can retry an expired apply claim. */
   reconcileMcpInterruptedApply?(input: {
     readonly workspaceId: string;
@@ -397,13 +404,25 @@ export interface CopilotProposalApplyContext {
   readonly surface: CopilotSurface;
   /** The acting account is part of the owner mutation audit trail, never inferred from a receipt. */
   readonly accountId: string;
-  readonly executionInvocationId?: string;
   /** Present only while the reviewed MCP executor settles this proposal. */
+  readonly executionInvocationId?: string;
+  /** The proposal being applied, which an owner may key its mutation by. */
   readonly proposalId?: string;
-  /** Exact claim fence; only the executor that acquired it may settle the receipt. */
+  /** Exact claim fence; only the reviewed MCP executor that acquired it may settle the receipt. */
   readonly applyClaimedAt?: Date;
+  /** The operator applying it. */
   readonly operatorUserId?: string;
+  /** The items the operator unticked; only an adapter that accepts a selection is ever handed one. */
+  readonly selection?: CopilotProposalSelection;
 }
+
+/** The items an operator unticked on a proposal card before applying it, by the keys its payload names. */
+export interface CopilotProposalSelection {
+  readonly excludedItemKeys: readonly string[];
+}
+
+/** The most items one apply can untick. */
+export const MAX_COPILOT_PROPOSAL_EXCLUDED_ITEMS = 20;
 
 /** Composition supplies receipt settlement; owners receive only its transaction callback. */
 export interface CopilotReviewedReceiptPort {

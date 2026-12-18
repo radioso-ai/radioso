@@ -11,7 +11,7 @@ import { requireJsonContentType } from "../../app/http/middleware/requireJsonCon
 import { createRateLimitMiddleware, type RateLimitAbuseControlPort, type RateLimitAuditPort } from "../../app/http/middleware/rateLimit.js";
 import { validateBody, validateQuery } from "../../app/http/middleware/validate.js";
 import { forbidden, notFound } from "../../shared/domain/errors.js";
-import type { CopilotStoredProposalTargetType } from "./contracts.js";
+import { MAX_COPILOT_PROPOSAL_EXCLUDED_ITEMS, type CopilotStoredProposalTargetType } from "./contracts.js";
 import type { CopilotProposalTargetTypeSet } from "./proposalContribution.js";
 import { summarizeProposalEvidence } from "./proposalEvidence.js";
 import type { ChatReadiness } from "../../shared/infra/llm/chatReadiness.js";
@@ -35,6 +35,8 @@ const emptyStateQuerySchema = z.object({ locale: z.string().max(35).regex(/^[A-Z
 const proposalParamsSchema = z.object({ proposalId: z.string().uuid() });
 const approveProposalSchema = z.object({ reviewDigest: z.string().min(1).max(200) }).strict();
 const dismissProposalSchema = z.object({ reason: z.literal("declined").optional() }).strict();
+/** The items the operator unticked on the card, by the keys its payload names; no body applies the card as shown. */
+const applyProposalSchema = z.object({ excludedItemKeys: z.array(z.string().min(1).max(100)).max(MAX_COPILOT_PROPOSAL_EXCLUDED_ITEMS).optional() }).strict().optional();
 /**
  * The permissions this module knows a turn needs beyond what the assembled catalog declares:
  * `workspace_triage` gates individual digest sections on permissions no descriptor requires, and a
@@ -195,11 +197,12 @@ export const createCopilotRoutes = (dependencies: CopilotRouteDependencies): Rou
   // No permission middleware here on purpose: what an operator must hold to apply a proposal depends
   // on what that proposal changes, and only the stored row says which domain that is. The service
   // reads it and authorizes against its target type's permissions, answering 403 the same way.
-  router.post("/proposals/:proposalId/apply", async (req, res, next) => {
+  router.post("/proposals/:proposalId/apply", validateBody(applyProposalSchema), async (req, res, next) => {
     try {
       const { workspaceId, accountId, userId } = sessionLocals(res);
       const { proposalId } = proposalParamsSchema.parse(req.params);
-      res.status(200).json(await dependencies.operatorCopilotService.applyProposal({ workspaceId, accountId, operatorUserId: userId, surface: DASHBOARD_SURFACE, proposalId }));
+      const excludedItemKeys = (req.body as z.infer<typeof applyProposalSchema>)?.excludedItemKeys;
+      res.status(200).json(await dependencies.operatorCopilotService.applyProposal({ workspaceId, accountId, operatorUserId: userId, surface: DASHBOARD_SURFACE, proposalId, ...(excludedItemKeys ? { excludedItemKeys } : {}) }));
     } catch (error) {
       if (error instanceof CopilotAuthorizationError) { next(forbidden()); return; }
       if (error instanceof CopilotConflictError) { res.status(409).json({ code: "conflict" }); return; }

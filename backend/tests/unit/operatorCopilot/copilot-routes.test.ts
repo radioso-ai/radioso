@@ -474,6 +474,32 @@ describe("createCopilotRoutes", () => {
     expect(applyProposal).toHaveBeenCalled();
   });
 
+  it("hands apply the items the operator unticked, and refuses a body that is not that list", async () => {
+    const applyProposal = vi.fn(async () => ({ status: "applied" as const, appliedRef: null }));
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => { req.cookies = { radioso_session: "valid-session" }; next(); });
+    app.use("/api/v1/copilot", createCopilotRoutes({
+      env: { SESSION_COOKIE_NAME: "radioso_session" },
+      authService: { async authenticateSession() { return { accountId: ACCOUNT_ID, userId: USER_ID, sessionId: "session-id" }; } },
+      workspaceSessionService: { async resolve() { return { accountId: ACCOUNT_ID, workspaceId: WORKSPACE_ID }; } },
+      accountAccessService: { async requireActiveMembership() {}, async requirePermission() {}, hasPermission: vi.fn(async () => true) },
+      chatReadiness: { isChatConfigured: async () => true },
+      operatorCopilotService: { applyProposal },
+      copilotToolCatalog: [], copilotProposalTargetTypes: firstPartyCopilotProposalTargetTypes,
+    } as never));
+    const path = "/api/v1/copilot/proposals/eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee/apply";
+
+    expect((await request(app).post(path).send({ excludedItemKeys: ["greeting", "rule:directive-2"] })).status).toBe(200);
+    expect((await request(app).post(path)).status).toBe(200);
+    expect((await request(app).post(path).send({ excludedItemKeys: Array.from({ length: 21 }, (_, index) => `rule:${index}`) })).status).toBe(400);
+    expect((await request(app).post(path).send({ excludedItemKeys: ["greeting"], everything: true })).status).toBe(400);
+
+    expect(applyProposal).toHaveBeenCalledTimes(2);
+    expect(applyProposal).toHaveBeenNthCalledWith(1, expect.objectContaining({ excludedItemKeys: ["greeting", "rule:directive-2"] }));
+    expect(applyProposal).toHaveBeenNthCalledWith(2, expect.not.objectContaining({ excludedItemKeys: expect.anything() }));
+  });
+
   it("returns a JSON conflict before committing SSE headers when a turn cannot be acquired", async () => {
     const app = express();
     app.use(express.json());

@@ -18,7 +18,7 @@ const BRIEF_ID = "33333333-3333-4333-8333-333333333333";
 const freshFacts = (overrides: Partial<SetupOutcomeFacts> = {}): SetupOutcomeFacts => ({
   agentId: AGENT_ID,
   brief: null,
-  material: { scope: "workspace", sourceCount: 0, hasReadyDocument: false, hasFailedDocument: false, unfinishedDocumentId: null, crawl: null, tellMyselfSettled: false },
+  material: { scope: "workspace", sourceCount: 0, hasReadyDocument: false, hasFailedDocument: false, unfinishedDocumentId: null, crawl: null, tellMyselfSettled: false, websiteAwaitingCrawl: false, limitedByPlan: false },
   latestHandOffDelivery: null,
   live: { published: false, hasPublicDoor: true },
   workspaceHasPublishedAgent: false,
@@ -95,6 +95,18 @@ describe("setup outcomes", () => {
     it("says nothing was readable when every source ended without a ready document", async () => {
       expect(outcome(await read(material({ hasFailedDocument: true })), "material_read")).toMatchObject({ state: "in_progress", detail: { kind: "nothing_readable" } });
       expect(outcome(await read(material({ scope: "brief", sourceCount: 1 })), "material_read")).toMatchObject({ detail: { kind: "nothing_readable" } });
+    });
+
+    it("keeps reading while a site waits for its crawl, even with a file already read", async () => {
+      expect(outcome(await read(material({ scope: "brief", sourceCount: 2, hasReadyDocument: true, websiteAwaitingCrawl: true })), "material_read"))
+        .toEqual({ id: "material_read", state: "in_progress", detail: { kind: "reading", pagesReady: 0, pagesKnown: 0 } });
+    });
+
+    it("says the plan stopped the reading when nothing became readable", async () => {
+      expect(outcome(await read(material({ scope: "brief", sourceCount: 1, limitedByPlan: true })), "material_read"))
+        .toEqual({ id: "material_read", state: "in_progress", detail: { kind: "limited_by_plan" } });
+      expect(outcome(await read(material({ scope: "brief", sourceCount: 2, hasReadyDocument: true, limitedByPlan: true })), "material_read"))
+        .toMatchObject({ state: "done" });
     });
 
     it("counts 'I'll tell you myself' once the notes are settled", async () => {

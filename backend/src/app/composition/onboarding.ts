@@ -173,11 +173,11 @@ const languageLabel = (tag: string): string | undefined => {
 
 /** The starter pack drafted from the operator's procedure, with its routine optional: a job keeps the rules even if no routine could be written. */
 const packDrafter = (service: Pick<StarterPackDraftService, "draft">): PackDrafter => ({
-  draft: async ({ workspaceId, agentId, purpose, procedure, facts, language, signal }) => {
+  draft: async ({ workspaceId, agentId, purpose, procedure, facts, language, requiresHandOff, signal }) => {
     const outputLanguage = language ? languageLabel(language) : undefined;
     const pack = await service.draft(workspaceId, agentId, purpose, {
       signal,
-      brief: { procedure, facts, routineOptional: true, ...(outputLanguage ? { outputLanguage } : {}) },
+      brief: { procedure, facts, routineOptional: true, requiresHandOff, ...(outputLanguage ? { outputLanguage } : {}) },
     });
     const routine = pack.items.find((item) => item.kind === "routine");
     return {

@@ -146,7 +146,10 @@ enums only. A job whose precondition is gone is skipped with a typed reason.
   procedure. It writes the `purpose` slot (at most 600 characters, in the operator's
   language, from `prompts/onboarding/purpose.md`), then asks `PackDrafter`
   (`contracts/reading.ts`, over `agentStarterPack`) to draft from the procedure and
-  the brief's facts in the visitors' language. The `routine` slot holds the draft,
+  the brief's facts in the visitors' language. The procedure answers what should
+  happen when a visitor needs a person, so the job requires the routine to hand off
+  (`requiresHandOff`): a draft that ends without one is repaired, or replaced by the
+  message-taking routine. The `routine` slot holds the draft,
   its validation and `routineOrigin` (`drafted`, `repaired` or `fallback`, see
   `../agentStarterPack/README.md`); it is `skipped` when not even the fallback
   routine could be written. The `never_list` slot holds the drafted rules, each kept

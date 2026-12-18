@@ -5563,6 +5563,7 @@ components:
                   - structured_guard_missing_parameter
                   - slot_filled_guard_waits_for_nothing
                   - slot_filled_guard_slot_not_collected
+                  - missing_required_hand_off
                   - field_guard_unknown_reference
                   - field_guard_incompatible_type
                   - completion_export_missing_destination

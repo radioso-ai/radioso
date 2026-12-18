@@ -204,6 +204,8 @@ export interface PackDrafter {
     facts: PackFacts;
     /** The visitors' language as a BCP 47 tag, or null to mirror the procedure's. */
     language: string | null;
+    /** The routine must end by handing off to a person, or be replaced by the one that does. */
+    requiresHandOff: boolean;
     signal: AbortSignal;
   }): Promise<PackDraft>;
 }

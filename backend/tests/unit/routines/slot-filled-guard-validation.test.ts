@@ -118,12 +118,12 @@ describe("validateRoutineDefinition slot-filled guards", () => {
   it("reports a slot-filled rule waiting for slots no step collects to the drafting checks only", () => {
     const routine = collectedByNoStep("{{slot.arrival}} {{slot.guest_email}}");
 
-    expect(validateRoutineDefinition(routine, { draftingChecks: true })).toEqual({ ok: false, diagnostics: [notCollected] });
+    expect(validateRoutineDefinition(routine, { draftingChecks: { requiresHandOff: false } })).toEqual({ ok: false, diagnostics: [notCollected] });
     expect(validateRoutineDefinition(routine)).toEqual({ ok: true, diagnostics: [] });
   });
 
   it("finds nothing for the drafting checks in a rule whose fields an earlier step collects", () => {
-    expect(validateRoutineDefinition(collectedOverTwoSteps("{{slot.arrival}} {{slot.guest_email}}"), { draftingChecks: true })).toEqual({ ok: true, diagnostics: [] });
+    expect(validateRoutineDefinition(collectedOverTwoSteps("{{slot.arrival}} {{slot.guest_email}}"), { draftingChecks: { requiresHandOff: false } })).toEqual({ ok: true, diagnostics: [] });
   });
 
   // A revision published before the rule may hold one; it compiles to a guard that never passes, as it always has.

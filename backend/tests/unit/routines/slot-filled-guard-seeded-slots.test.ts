@@ -69,7 +69,7 @@ describe.each([
   });
 
   it("is reported by the drafting checks only", () => {
-    expect(validateRoutineDefinition(routine, { draftingChecks: true }).diagnostics.map((diagnostic) => diagnostic.code))
+    expect(validateRoutineDefinition(routine, { draftingChecks: { requiresHandOff: false } }).diagnostics.map((diagnostic) => diagnostic.code))
       .toEqual(["slot_filled_guard_slot_not_collected"]);
   });
 });

@@ -8,8 +8,10 @@ import { consentDiagnostics, safeConsentValidationMessages } from "./consentVali
 import { presentBindingDiagnostics, safePresentBindingValidationMessages } from "./presentBindingValidation.js";
 import { safeSaveTargetValidationMessages, saveTargetDiagnostics } from "./saveTargetValidation.js";
 import { safeSlotFilledGuardValidationMessages, slotFilledGuardDiagnostics } from "./slotFilledGuardValidation.js";
+import { draftingCheckDiagnostics, type RoutineDraftingChecks } from "./draftingChecks.js";
 import { reservedRoutineToolNames } from "./exposure/reservedToolNames.js";
 import { analyzeGuaranteedVariablesOnEntry } from "./variablePopulation.js";
+import { reachableNodeIds } from "./routineReachability.js";
 
 export { routineValidationCodes, type RoutineValidationCode };
 
@@ -178,13 +180,13 @@ export interface RoutineValidationContext {
    */
   acceptDeadSlotFilledGuards?: boolean;
   /**
-   * Set by the routine drafter only. Also reports what judges a fresh draft but not a stored
-   * routine: a `slot_filled` guard waiting for a slot no step asks for
-   * (`slot_filled_guard_slot_not_collected`). A stored routine can have that slot filled from the
-   * message that starts it or from an invocation's input, so the release gate, serving and the
+   * Set by the routine drafter only. Also runs the checks that judge a fresh draft but not a stored
+   * routine (`draftingChecks.ts`): a `slot_filled` guard waiting for a slot no step asks for, which
+   * a stored routine can have filled from the message that starts it or from an invocation's input,
+   * and, when the draft was asked to, an ending that hands off. The release gate, serving and the
    * editor never set this.
    */
-  draftingChecks?: boolean;
+  draftingChecks?: RoutineDraftingChecks;
 }
 
 const slotReferencePattern = /\{\{\s*slot\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/gu;
@@ -842,27 +844,7 @@ export const validateRoutineDefinition = (
     }
   }
 
-  const outgoing = new Map<string, string[]>();
-  for (const transition of definition.transitions) {
-    const existing = outgoing.get(transition.fromStep) ?? [];
-    existing.push(transition.toRef);
-    outgoing.set(transition.fromStep, existing);
-  }
-  const rootStepId = steps[0]?.stableStepId;
-  const reachable = new Set<string>();
-  const queue = rootStepId ? [rootStepId] : [];
-  while (queue.length > 0) {
-    const id = queue.shift()!;
-    if (reachable.has(id)) {
-      continue;
-    }
-    reachable.add(id);
-    for (const target of outgoing.get(id) ?? []) {
-      if (!reachable.has(target)) {
-        queue.push(target);
-      }
-    }
-  }
+  const reachable = reachableNodeIds(definition);
 
   for (const step of steps) {
     if (!reachable.has(step.stableStepId)) {
@@ -925,7 +907,10 @@ export const validateRoutineDefinition = (
   diagnostics.push(...presentBindingDiagnostics(definition));
   diagnostics.push(...saveTargetDiagnostics(definition, context.saveTargetAttributes ?? context.availableContextVariables));
   if (!context.acceptDeadSlotFilledGuards) {
-    diagnostics.push(...slotFilledGuardDiagnostics(definition, { draftingChecks: context.draftingChecks === true }));
+    diagnostics.push(...slotFilledGuardDiagnostics(definition));
+  }
+  if (context.draftingChecks) {
+    diagnostics.push(...draftingCheckDiagnostics(definition, context.draftingChecks));
   }
 
   // Slice 3 seam: validate referenced action types against the action registry and

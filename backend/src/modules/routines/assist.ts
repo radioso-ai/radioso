@@ -22,7 +22,7 @@ import {
   type RoutineValidationDiagnostic,
   type RoutineValidationResult,
 } from "./validator.js";
-import { isDraftingCheckDiagnostic } from "./slotFilledGuardValidation.js";
+import { isDraftingCheckDiagnostic } from "./draftingChecks.js";
 
 export interface RoutineDraftAssistTextGenerationPort {
   complete(input: {
@@ -52,6 +52,8 @@ export type RoutineDraftAssistActionCatalogEntry = z.infer<typeof routineDraftAs
 type RoutineDraftAssistOptions = {
   outputLanguage?: string;
   name?: string;
+  /** The routine must end by handing off to a person; the prompt asks for it and a draft without one is repaired. */
+  requiresHandOff?: boolean;
   signal?: AbortSignal;
 };
 type RoutineDraftAssistResponse = {
@@ -88,6 +90,7 @@ interface RoutineDraftAssistServiceOptions {
 }
 
 const PROMPT_PATH = "routines/draft-document.md";
+const HAND_OFF_REQUIREMENT_PROMPT_PATH = "routines/draft-hand-off-requirement.md";
 
 const cleanJsonCompletion = (raw: string): string =>
   raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```\s*$/i, "").trim();
@@ -363,8 +366,10 @@ export class RoutineDraftAssistService {
    * `options.outputLanguage` is a language label a caller already detected (for example
    * "German"). Without one, the draft mirrors the procedure's own language. `options.name` is a
    * name the caller already chose: every attempt takes it before validation, so the returned
-   * validation describes the routine under that name. `source` says whether the returned draft is
-   * the first valid-schema one or the validation retry's. `options.signal` aborts the model calls.
+   * validation describes the routine under that name. `options.requiresHandOff` asks for a routine
+   * that ends by handing off, and repairs a draft that doesn't. `source` says whether the returned
+   * draft is the first valid-schema one or the validation retry's. `options.signal` aborts the
+   * model calls.
    */
   async draft(
     workspaceId: string,
@@ -383,6 +388,7 @@ export class RoutineDraftAssistService {
       variableHints,
       actionCatalog,
       renderOutputLanguageInstruction(options.outputLanguage, "the procedure"),
+      options.requiresHandOff === true,
     );
 
     const primary = await this.callLlm({
@@ -464,7 +470,7 @@ export class RoutineDraftAssistService {
     draft: RoutineDefinitionDraftInput;
     options: RoutineDraftAssistOptions;
   }): Promise<RoutineDraftAssistResponse> {
-    const original = this.finalizeDraft(input.agentId, input.draft, input.actionCatalog, input.options.name);
+    const original = this.finalizeDraft(input.agentId, input.draft, input.actionCatalog, input.options);
     if (findingsOf(original).length === 0) {
       return original;
     }
@@ -491,7 +497,7 @@ export class RoutineDraftAssistService {
       return original;
     }
 
-    const corrected = this.finalizeDraft(input.agentId, retryDraft, input.actionCatalog, input.options.name);
+    const corrected = this.finalizeDraft(input.agentId, retryDraft, input.actionCatalog, input.options);
     return findingsOf(corrected).length < findingsOf(original).length
       ? { ...corrected, source: "validation_retry" }
       : original;
@@ -528,6 +534,7 @@ export class RoutineDraftAssistService {
     variableHints: string[],
     actionCatalog: RoutineDraftAssistActionCatalogEntry[],
     outputLanguageInstruction: string,
+    requiresHandOff: boolean,
   ): string {
     const template = loadPromptTemplate(PROMPT_PATH);
     return renderTemplate(template, {
@@ -541,6 +548,7 @@ export class RoutineDraftAssistService {
       variable_hints: serializePromptData(variableHints),
       procedure_text: input.prose,
       output_language_instruction: outputLanguageInstruction,
+      hand_off_requirement: requiresHandOff ? loadPromptTemplate(HAND_OFF_REQUIREMENT_PROMPT_PATH).trim() : "",
     });
   }
 
@@ -639,10 +647,12 @@ export class RoutineDraftAssistService {
     agentId: string,
     draft: RoutineDefinitionDraftInput,
     actionCatalog: RoutineDraftAssistActionCatalogEntry[],
-    name: string | undefined,
+    { name, requiresHandOff }: Pick<RoutineDraftAssistOptions, "name" | "requiresHandOff">,
   ): RoutineDraftAssistResponse {
     const normalizedDraft = normalizeDraftSlotReferences(name === undefined ? draft : { ...draft, name });
-    const checked = validateRoutineDefinition(draftDefinitionFromInput(agentId, normalizedDraft), { draftingChecks: true });
+    const checked = validateRoutineDefinition(draftDefinitionFromInput(agentId, normalizedDraft), {
+      draftingChecks: { requiresHandOff: requiresHandOff === true },
+    });
     const catalogValidationDiagnostics = catalogDiagnostics(normalizedDraft, actionCatalog);
     const diagnostics = [...checked.diagnostics.filter((diagnostic) => !isDraftingCheckDiagnostic(diagnostic)), ...catalogValidationDiagnostics];
     return {

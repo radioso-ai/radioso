@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { SpanStatusCode } from "@opentelemetry/api";
+import type { ReadableSpan, SpanExporter } from "@opentelemetry/sdk-trace-base";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { OperatorCopilotService, type CopilotSseEvent, type CopilotToolDescriptor } from "../../../src/modules/operatorCopilot/public.js";
@@ -6,6 +8,7 @@ import type { CopilotContextContributor } from "../../../src/modules/operatorCop
 import type { CopilotTurnMode } from "../../../src/modules/operatorCopilot/contracts/onboardingAuthoring.js";
 import { noContributedCopilotProposals } from "../../../src/modules/operatorCopilot/proposalContribution.js";
 import type { UsageLimitPolicy } from "../../../src/shared/domain/usageLimitPolicy.js";
+import { initializeTracing, shutdownTracing } from "../../../src/shared/observability/tracing/index.js";
 import { InMemoryCopilotRepository } from "../../support/inMemoryCopilotRepository.js";
 
 const workspaceId = "workspace-1";
@@ -69,22 +72,23 @@ const setup = (options: {
     tools: options.tools ?? [],
     contextContributors: options.contextContributors ?? [],
   });
+  const stream = (conversationId: string | null) => service.runTurn({
+    surface: "dashboard",
+    workspaceId,
+    accountId: "account-1",
+    operatorUserId,
+    conversationId,
+    message: "Parking, and whether there is a shuttle.",
+    pageContext: { view: "other", agentId: null, conversationId: null, selection: null, entities: [] },
+    permissions: new Set(["workspace.agents.manage", "workspace.agents.read"]),
+  });
   const turn = async (conversationId: string | null) => {
     const events: CopilotSseEvent[] = [];
-    for await (const event of service.runTurn({
-      surface: "dashboard",
-      workspaceId,
-      accountId: "account-1",
-      operatorUserId,
-      conversationId,
-      message: "Parking, and whether there is a shuttle.",
-      pageContext: { view: "other", agentId: null, conversationId: null, selection: null, entities: [] },
-      permissions: new Set(["workspace.agents.manage", "workspace.agents.read"]),
-    })) events.push(event);
+    for await (const event of stream(conversationId)) events.push(event);
     return events;
   };
   const thread = async () => (await repository.createConversation({ workspaceId, operatorUserId, title: null })).id;
-  return { service, repository, runStreaming, modeFor, usage, audit, turn, thread };
+  return { service, repository, runStreaming, modeFor, usage, audit, stream, turn, thread };
 };
 
 const onboarding = (threadIds: readonly string[] = []) => (conversationId: string): CopilotTurnMode => ({ mode: "onboarding", briefId: "brief-1", threadIds: [conversationId, ...threadIds] });
@@ -216,5 +220,76 @@ describe("a turn the usage policy refuses", () => {
     await expect(turn(conversationId)).rejects.toMatchObject({ code: "usage_limit_exceeded" });
     expect(repository.conversations.find((conversation) => conversation.id === conversationId)?.status).toBe("idle");
     await expect(turn(conversationId)).resolves.toContainEqual({ event: "outcome", data: { status: "completed" } });
+  });
+});
+
+class RecordingExporter implements SpanExporter {
+  readonly spans: ReadableSpan[] = [];
+  export(spans: ReadableSpan[], callback: Parameters<SpanExporter["export"]>[1]): void {
+    this.spans.push(...spans);
+    callback({ code: 0 });
+  }
+  shutdown(): Promise<void> {
+    return Promise.resolve();
+  }
+}
+
+const traced = (): RecordingExporter => {
+  const exporter = new RecordingExporter();
+  initializeTracing({ enabled: true, environment: "test", logger: { error: vi.fn(), info: vi.fn() }, otlpEndpoint: "http://localhost:4318/v1/traces", runtimeRole: "api", serviceName: "radioso-api", spanExporter: exporter, version: "test" });
+  return exporter;
+};
+
+const turnSpan = (exporter: RecordingExporter) => exporter.spans.find((span) => span.name === "copilot.turn");
+
+describe("the turn's span", () => {
+  afterEach(async () => {
+    await shutdownTracing();
+  });
+
+  it("names a turn refused for a running conversation without marking the span failed", async () => {
+    const exporter = traced();
+    const { turn, thread, repository } = setup();
+    const conversationId = await thread();
+    await repository.acquireTurn({ id: conversationId, workspaceId, operatorUserId });
+
+    await expect(turn(conversationId)).rejects.toThrow();
+
+    expect(turnSpan(exporter)?.status.code).toBe(SpanStatusCode.UNSET);
+    expect(turnSpan(exporter)?.attributes).toHaveProperty("radioso.refusal");
+  });
+
+  it("names a turn the usage policy refuses without marking the span failed", async () => {
+    const exporter = traced();
+    const refusal = Object.assign(new Error("Usage limit exceeded"), { statusCode: 429, code: "usage_limit_exceeded", message: "Usage limit exceeded" });
+    const { turn, thread } = setup({ usage: usagePolicy({ reserveAnswer: vi.fn().mockRejectedValue(refusal) }) });
+
+    await expect(turn(await thread())).rejects.toMatchObject({ code: "usage_limit_exceeded" });
+
+    expect(turnSpan(exporter)?.status.code).toBe(SpanStatusCode.UNSET);
+  });
+
+  it("still marks a turn that faults", async () => {
+    const exporter = traced();
+    const { turn, thread } = setup({ mode: new Error("mode store unavailable") });
+
+    await expect(turn(await thread())).rejects.toThrow("mode store unavailable");
+
+    expect(turnSpan(exporter)?.status.code).toBe(SpanStatusCode.ERROR);
+  });
+
+  it("frees the conversation and gives the reservation back when its reader stops early", async () => {
+    traced();
+    const release = vi.fn(async () => {});
+    const { stream, thread, repository } = setup({ usage: usagePolicy({ reserveAnswer: vi.fn(async () => ({ commit: vi.fn(async () => {}), release })) }) });
+    const conversationId = await thread();
+
+    for await (const event of stream(conversationId)) {
+      expect(event.event).toBe("conversation");
+      break;
+    }
+
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(repository.conversations.find((conversation) => conversation.id === conversationId)?.status).toBe("idle");
   });
 });

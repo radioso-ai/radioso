@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import type { AgenticCapabilityRunner, AgentTool, AgentTraceEvent } from "../../shared/agent-runtime/index.js";
-import { usageLimitExceeded } from "../../shared/domain/errors.js";
+import { isReportableFault, usageLimitExceeded } from "../../shared/domain/errors.js";
 import type { AnswerUsageKind, UsageLimitPolicy, UsageLimitReservation } from "../../shared/domain/usageLimitPolicy.js";
 import { setTraceAttributes, traceAsyncIterable } from "../../shared/observability/tracing/operations.js";
 import {
@@ -59,6 +59,10 @@ export interface CopilotTurnInput {
   readonly cardAnswer?: { readonly cardId: string; readonly answer: unknown };
 }
 
+/** A turn the operator is told no (a busy or missing thread, a spent allowance, a bad card answer): the request's answer, not the span's failure. */
+const isCopilotTurnRefusal = (error: unknown): boolean =>
+  error instanceof CopilotConflictError || error instanceof CopilotNotFoundError || !isReportableFault(error);
+
 export interface CopilotTurnRunnerDeps {
   readonly repository: CopilotRepositoryPort;
   readonly capabilityRunner: Pick<AgenticCapabilityRunner, "runStreaming">;
@@ -104,6 +108,7 @@ export class CopilotTurnRunner {
       name: "copilot.turn",
       attributes: { "radioso.workspace_id": input.workspaceId, "copilot.surface": input.surface },
       createIterable: () => this.runInSpan(input),
+      isRefusal: isCopilotTurnRefusal,
     });
   }
 

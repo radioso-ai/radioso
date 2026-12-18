@@ -72,7 +72,12 @@ export class TextRoutedToolCallingGateway implements ModelToolCallingGateway {
     if (read.brokenEnvelope) {
       // Never the model's text: only that a reply was withheld, so a blank turn is traceable.
       this.options.logger?.warn(
-        { event: "agent_runtime.model_reply_withheld", reason: "broken_envelope", stepIndex: input.stepIndex },
+        {
+          event: "agent_runtime.model_reply_withheld",
+          reason: "broken_envelope",
+          stepIndex: input.stepIndex,
+          ...(input.usageContext ? { workspaceId: input.usageContext.workspaceId, requestId: input.usageContext.requestId } : {}),
+        },
         "Model reply was a broken protocol envelope and was withheld",
       );
     }

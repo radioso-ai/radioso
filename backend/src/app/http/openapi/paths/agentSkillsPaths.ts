@@ -263,7 +263,7 @@ export const registerAgentSkillsPaths = (
       401: errorResponse("Authentication required"),
       403: errorResponse("Agent manage permission required"),
       404: errorResponse("Agent not found"),
-      409: errorResponse("`no_destination`: the agent has nowhere to send a hand-off notice"),
+      409: errorResponse("`no_destination` (the agent has nowhere to send a hand-off notice) or `test_in_progress` (another test for the workspace is being sent)"),
       429: errorResponse("`test_notice_limit` (the workspace's three tests for today are used; `details.resetsAt` says when the next can go) or the route's rate limit"),
     },
   });

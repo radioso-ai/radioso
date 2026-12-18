@@ -19,6 +19,13 @@ describe("NoticeReceiptTokenSigner", () => {
     expect(signer.verify(token)).toEqual({ deliveryId: DELIVERY_ID, issuedAt });
   });
 
+  it("signs the same token for the same delivery and time, so a retry sends an identical link", () => {
+    const later = new NoticeReceiptTokenSigner(SECRET, { now: () => new Date(issuedAt.getTime() + 60_000) });
+
+    expect(later.sign(DELIVERY_ID, issuedAt)).toBe(signer.sign(DELIVERY_ID));
+    expect(later.verify(later.sign(DELIVERY_ID, issuedAt))).toEqual({ deliveryId: DELIVERY_ID, issuedAt });
+  });
+
   it("expires after seven days", () => {
     const token = signer.sign(DELIVERY_ID);
 

@@ -67,7 +67,7 @@ export {
   ApprovalRequestActionHandler,
   APPROVAL_REQUEST_ACTION_TYPE,
 } from "./services/actions/approvalRequestActionHandler.js";
-export { createSignedWebhookHeaders, FetchWebhookHttpClient } from "./services/actions/webhookDelivery.js";
+export { FetchWebhookHttpClient } from "./services/actions/webhookDelivery.js";
 export {
   ConversationAgentWebhookPermissionResolver,
   WebhookSendActionHandler,

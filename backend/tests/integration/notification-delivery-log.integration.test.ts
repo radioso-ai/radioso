@@ -20,6 +20,7 @@ import {
   NotificationDeliveryLog,
   NotificationDeliveryReader,
   NotificationRecipientPolicyService,
+  NoticeTestService,
   TestNoticeAdmission,
   UNDELIVERED_ALERT_WINDOW_MS,
   UndeliveredRecipientAlerts,
@@ -426,11 +427,13 @@ describeIntegration("notification delivery log (Postgres)", () => {
       expect((await received(realId))[0].received_at).toBeNull();
     });
 
-    it("counts a workspace's tests since a time by request, not by row", async () => {
+    it("counts a workspace's tests since a time by request, not by row, and only once a copy was attempted", async () => {
       const first = randomUUID();
       await deliveries.upsert(testSubject(first), [{ email: "a@stillwater.example", outcome: "sent" }, { email: "b@stillwater.example", outcome: "sent" }]);
       await deliveries.upsertWebhook(testSubject(first), { host: "hooks.example", outcome: "sent" });
-      await deliveries.upsert(testSubject(randomUUID()), [{ email: "a@stillwater.example", outcome: "skipped_unconfirmed" }]);
+      await deliveries.upsert(testSubject(randomUUID()), [{ email: "a@stillwater.example", outcome: "failed" }]);
+      // Every copy skipped or only recorded as not dispatched: these use nothing.
+      await deliveries.upsert(testSubject(randomUUID()), [{ email: "a@stillwater.example", outcome: "skipped_unconfirmed" }, { email: "b@stillwater.example", outcome: "not_dispatched" }]);
       await deliveries.upsert(testSubject(randomUUID(), { workspaceId: otherWorkspaceId, agentId: null }), [{ email: "a@stillwater.example", outcome: "sent" }]);
       await deliveries.upsert(subject(randomUUID()), [{ email: "a@example.com", outcome: "sent" }]);
       const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
@@ -439,6 +442,51 @@ describeIntegration("notification delivery log (Postgres)", () => {
       expect(await tests().countSince({ workspaceId, since: hourAgo })).toBe(2);
       expect(await tests().countSince({ workspaceId, since: tomorrow })).toBe(0);
       expect(await tests().countSince({ workspaceId: otherWorkspaceId, since: hourAgo })).toBe(1);
+    });
+
+    it("records a receipt for a copy whose send was reported failed, since the click is proof it arrived", async () => {
+      const copyId = randomUUID();
+      await deliveries.upsert(testSubject(randomUUID()), [{ id: copyId, email: "maya@stillwater.example", outcome: "failed" }]);
+
+      expect(await tests().recordReceipt(copyId, new Date())).toMatchObject({ status: "recorded" });
+      expect(await tests().recordReceipt(copyId, new Date())).toEqual({ status: "repeat" });
+    });
+
+    describe("a real service over the real lock and log", () => {
+      const build = (mailDelayMs: number) => new NoticeTestService({
+        destinations: { resolveForAgent: async () => ({ emails: ["maya@stillwater.example"], webhook: null, via: "contact_human" as const }) },
+        labels: { read: async () => ({ agentName: "Mira", workspaceName: "Stillwater" }) },
+        recipientPolicy: {
+          prepareDelivery: async ({ emails }) => ({ eligibleEmails: [...emails], eligibleRecipients: emails.map((email) => ({ email, listUnsubscribeUrl: "" })), skippedRecipients: [] }),
+        },
+        admission: new TestNoticeAdmission(tests()),
+        lock: tests(),
+        recorder: new NotificationDeliveryLog({ store: deliveries }),
+        mailer: { send: async () => { await new Promise((resolve) => setTimeout(resolve, mailDelayMs)); return { dispatched: true }; } },
+        webhooks: { post: async () => undefined },
+        receiptUrl: (id) => `https://app.stillwater.example/r?t=${id}`,
+      });
+      const send = (service: NoticeTestService) => service.send({ workspaceId, agentId, skillName: null, actorUserId: null });
+
+      it("lets one of two concurrent sends proceed and refuses the other as in progress", async () => {
+        const service = build(150);
+
+        const results = await Promise.all([send(service), send(service)]);
+
+        expect(results.filter((result) => "deliveries" in result)).toHaveLength(1);
+        expect(results).toContainEqual({ refused: "test_in_progress" });
+        expect(await tests().countSince({ workspaceId, since: new Date(Date.now() - 60 * 60 * 1000) })).toBe(1);
+        // The lock is released once the send is recorded.
+        expect(await send(service)).toHaveProperty("deliveries");
+      });
+
+      it("allows three sequential tests and refuses the fourth as over the day's limit", async () => {
+        const service = build(0);
+
+        for (let sent = 0; sent < 3; sent += 1) expect(await send(service)).toHaveProperty("deliveries");
+
+        expect(await send(service)).toMatchObject({ refused: "test_notice_limit", resetsAt: expect.stringMatching(/T00:00:00\.000Z$/u) });
+      });
     });
 
     it("refuses the fourth test of the UTC day over the real log", async () => {

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import type { AuditService } from "../audit/contracts/index.js";
 import type { ContactDeliveryRoute } from "../../shared/domain/contactDeliveryRoute.js";
@@ -7,7 +7,7 @@ import { traceOperation } from "../../shared/observability/tracing/operations.js
 import { webhookHost, deliverNotification, type NotificationDeliveryRecorderPort, type RecipientDelivery, type RecipientDeliveryOutcome, type WebhookDelivery } from "./notificationDelivery.js";
 import { planNotificationEmail } from "./notificationEmailPlan.js";
 import type { NotificationRecipientPolicyPort } from "./notificationRecipientPolicy.js";
-import type { TestNoticeAdmission } from "./noticeTestAdmission.js";
+import type { TestNoticeAdmission, TestNoticeLock } from "./noticeTestAdmission.js";
 import { formatNoticeTest, noticeTestReceiptLine } from "./noticeTestText.js";
 
 /** Where a hand-off from this agent would go right now, shaped like the contact resolver's `resolveForAgent`. */
@@ -33,6 +33,11 @@ export interface NoticeTestDependencies {
   labels: NoticeTestLabels;
   recipientPolicy: Pick<NotificationRecipientPolicyPort, "prepareDelivery">;
   admission: Pick<TestNoticeAdmission, "admit">;
+  /**
+   * Serializes a workspace's tests across admission, send and record, so two concurrent calls cannot
+   * both see the cap not yet reached. A caller that cannot take the lock is refused, not queued.
+   */
+  lock: TestNoticeLock;
   recorder: NotificationDeliveryRecorderPort;
   mailer: {
     send(message: {
@@ -46,8 +51,8 @@ export interface NoticeTestDependencies {
   };
   /** Posts the signed webhook; throws when the receiver does not answer with a success. */
   webhooks: { post(input: { url: string; payload: Record<string, unknown>; idempotencyKey: string }): Promise<void> };
-  /** The link that confirms one copy arrived, naming that copy's own row. */
-  receiptUrl: (deliveryId: string) => string;
+  /** The link that confirms one copy arrived, naming that copy's own row; `issuedAt` pins the token to the request's time. */
+  receiptUrl: (deliveryId: string, issuedAt: Date) => string;
   audit?: Pick<AuditService, "record">;
   telemetry?: { emit(input: { eventType: string; correlation?: { workspaceId?: string }; metadata?: Record<string, unknown>; metrics?: Record<string, number> }): Promise<unknown> } | null;
   metrics?: { incrementCounter(name: string, options: { help: string; labels?: Record<string, string>; value?: number }): void } | null;
@@ -73,13 +78,27 @@ interface NoticeTestSent {
 type NoticeTestResult =
   | NoticeTestSent
   | { refused: "no_destination" }
+  | { refused: "test_in_progress" }
   | { refused: "test_notice_limit"; resetsAt: string };
+
+/**
+ * A delivery id every attempt of one request agrees on: a retry under the same request id sends the
+ * same copy, with the same receipt link, under the same provider idempotency key. Shaped as a
+ * version-5 UUID over a hash of the request and the address.
+ */
+const deliveryIdFor = (requestId: string, email: string): string => {
+  const hex = createHash("sha256").update(`notice-test-copy:${requestId}:${email}`).digest("hex");
+  const variant = ((Number.parseInt(hex.slice(16, 17), 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+};
 
 /** The typed error a refused test stands for, so every surface (the route, Ray, operator MCP) answers it the same way. */
 export const noticeTestRefusalError = (refusal: Exclude<NoticeTestResult, NoticeTestSent>): AppError =>
   refusal.refused === "no_destination"
     ? new AppError(409, "no_destination", "This agent has nowhere to send a hand-off notice. Add an address or a webhook first.")
-    : new AppError(429, "test_notice_limit", `This workspace has used its test notices for today. The next one can go at ${refusal.resetsAt}.`, { resetsAt: refusal.resetsAt });
+    : refusal.refused === "test_in_progress"
+      ? new AppError(409, "test_in_progress", "Another test notice for this workspace is being sent. Try again in a moment.")
+      : new AppError(429, "test_notice_limit", `This workspace has used its test notices for today. The next one can go at ${refusal.resetsAt}.`, { resetsAt: refusal.resetsAt });
 
 /**
  * Sends one test notice to where this agent's hand-offs go now, so an operator learns whether it
@@ -98,6 +117,8 @@ export class NoticeTestService {
     accountId?: string | null;
     actorUserId: string | null;
     requestId?: string;
+    /** When the request was first made; a retry passes the original so its receipt links stay the same. */
+    requestedAt?: Date;
   }): Promise<NoticeTestResult> {
     return traceOperation({
       name: "notice.test_send",
@@ -120,6 +141,7 @@ export class NoticeTestService {
     accountId?: string | null;
     actorUserId: string | null;
     requestId?: string;
+    requestedAt?: Date;
   }): Promise<NoticeTestResult> {
     const { deps } = this;
     const labels = await deps.labels.read({ workspaceId: input.workspaceId, agentId: input.agentId });
@@ -132,6 +154,24 @@ export class NoticeTestService {
     if (destination.via === "none" || destination.via === "contact_human_off" || (destination.emails.length === 0 && !destination.webhook)) {
       return { refused: "no_destination" };
     }
+    const locked = await deps.lock.withLock(input.workspaceId, () => this.sendLocked(input, labels, destination));
+    return locked.acquired ? locked.value : { refused: "test_in_progress" };
+  }
+
+  private async sendLocked(
+    input: {
+      workspaceId: string;
+      agentId: string;
+      skillName: string | null;
+      accountId?: string | null;
+      actorUserId: string | null;
+      requestId?: string;
+      requestedAt?: Date;
+    },
+    labels: { agentName: string; workspaceName: string },
+    destination: Awaited<ReturnType<TestDestinationResolver["resolveForAgent"]>>,
+  ): Promise<NoticeTestResult> {
+    const { deps } = this;
     const admitted = await deps.admission.admit({ workspaceId: input.workspaceId });
     if (!admitted.allowed) return { refused: "test_notice_limit", resetsAt: admitted.resetsAt.toISOString() };
 
@@ -154,7 +194,7 @@ export class NoticeTestService {
       },
     });
 
-    // What the copies' rows say once they are written: the log is the record, and the answer reads it back.
+    // The outcomes this attempt produced, as the log is given them. A retry's answer reports its own attempt, not rows an earlier one wrote.
     const written: { deliveries: readonly RecipientDelivery[]; webhook?: WebhookDelivery } = { deliveries: [] };
     const recorder: NotificationDeliveryRecorderPort = {
       record: async (subject, deliveries, webhook) => {
@@ -163,14 +203,7 @@ export class NoticeTestService {
         await deps.recorder.record(subject, deliveries, webhook);
       },
     };
-    const ids = new Map<string, string>();
-    const idFor = (email: string): string => {
-      const existing = ids.get(email);
-      if (existing) return existing;
-      const id = (deps.newId ?? randomUUID)();
-      ids.set(email, id);
-      return id;
-    };
+    const requestedAt = input.requestedAt ?? (deps.now ?? (() => new Date()))();
     const webhook = destination.webhook;
     try {
       await deliverNotification({
@@ -180,8 +213,8 @@ export class NoticeTestService {
         logger: deps.logger,
         message: { subject: text.subject, text: text.lines.join("\n"), idempotencyKey },
         copyFor: (email) => {
-          const deliveryId = idFor(email);
-          return { deliveryId, footer: noticeTestReceiptLine(deps.receiptUrl(deliveryId)) };
+          const deliveryId = deliveryIdFor(requestId, email);
+          return { deliveryId, footer: noticeTestReceiptLine(deps.receiptUrl(deliveryId, requestedAt)) };
         },
         sendEmail: (email) => deps.mailer.send({ ...email, kind: "operator_notice_test" }),
         webhook: webhook ? {

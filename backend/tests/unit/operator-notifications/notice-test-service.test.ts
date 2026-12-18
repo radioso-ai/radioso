@@ -29,6 +29,8 @@ const harness = (options: {
   mailRejects?: string[];
   mailUndispatched?: boolean;
   webhookRejects?: boolean;
+  lockHeld?: boolean;
+  agentName?: string;
 } = {}) => {
   const destination: Destination = options.destination
     ?? { emails: ["maya@stillwater.example"], webhook: null, via: "contact_human" };
@@ -43,7 +45,7 @@ const harness = (options: {
   let next = 0;
   const deps: NoticeTestDependencies = {
     destinations: { resolveForAgent: async () => destination },
-    labels: { read: async () => ({ agentName: "Mira", workspaceName: "Stillwater Retreat" }) },
+    labels: { read: async () => ({ agentName: options.agentName ?? "Mira", workspaceName: "Stillwater Retreat" }) },
     recipientPolicy: {
       prepareDelivery: async (input) => {
         prepared.push(input as unknown as Record<string, unknown>);
@@ -56,6 +58,7 @@ const harness = (options: {
       },
     },
     admission: new TestNoticeAdmission({ countSince: async () => options.testsToday ?? 0 }, () => NOW),
+    lock: { withLock: async (_workspaceId, run) => (options.lockHeld ? { acquired: false as const } : { acquired: true as const, value: await run() }) },
     recorder: { record: async (subject, deliveries, webhook) => { records.push({ subject, deliveries: [...deliveries], webhook }); } },
     mailer: {
       send: async (message) => {
@@ -70,7 +73,7 @@ const harness = (options: {
         if (options.webhookRejects) throw new Error("receiver answered 500");
       },
     },
-    receiptUrl: (deliveryId) => `https://app.stillwater.example/api/v1/notice-receipts?token=t-${deliveryId}`,
+    receiptUrl: (deliveryId, issuedAt) => `https://app.stillwater.example/api/v1/notice-receipts?token=t-${deliveryId}-${issuedAt.getTime()}`,
     audit: { record: audit },
     metrics: { incrementCounter },
     newId: () => ids[next++] ?? `aaaaaaaa-0000-4000-8000-0000000000${next}`,
@@ -93,16 +96,60 @@ describe("NoticeTestService", () => {
 
     expect(result).toMatchObject({ requestId: "bbbbbbbb-0000-4000-8000-000000000001", mailDispatched: true });
     expect(h.mails.map((mail) => mail.kind)).toEqual(["operator_notice_test", "operator_notice_test"]);
-    const [first, second] = h.mails;
-    expect(first.text).toContain("token=t-aaaaaaaa-0000-4000-8000-000000000001");
-    expect(second.text).toContain("token=t-aaaaaaaa-0000-4000-8000-000000000002");
-    expect(first.text).not.toContain("000000000002");
-    expect(first.subject).toContain("Mira");
-    expect(h.records).toHaveLength(1);
-    expect(h.records[0].deliveries.map(({ id, email, outcome }) => ({ id, email, outcome }))).toEqual([
-      { id: "aaaaaaaa-0000-4000-8000-000000000001", email: "maya@stillwater.example", outcome: "sent" },
-      { id: "aaaaaaaa-0000-4000-8000-000000000002", email: "jo@stillwater.example", outcome: "sent" },
+    const [first, second] = h.records[0].deliveries.map(({ id }) => id as string);
+    expect(first).not.toBe(second);
+    expect(h.mails[0].text).toContain(`token=t-${first}-`);
+    expect(h.mails[1].text).toContain(`token=t-${second}-`);
+    expect(h.mails[0].text).not.toContain(second);
+    expect(h.mails[0].subject).toContain("Mira");
+    expect(h.records[0].deliveries.map(({ email, outcome }) => ({ email, outcome }))).toEqual([
+      { email: "maya@stillwater.example", outcome: "sent" },
+      { email: "jo@stillwater.example", outcome: "sent" },
     ]);
+  });
+
+  it("derives each copy's id from the request and the address, so a retry sends the same copy under the same key", async () => {
+    const run = async () => {
+      const h = harness({ destination: { emails: ["maya@stillwater.example", "jo@stillwater.example"], webhook: null, via: "contact_human" } });
+      await h.service.send({ ...input, requestId: "bbbbbbbb-0000-4000-8000-000000000001", requestedAt: new Date("2026-12-18T09:00:00.000Z") });
+      return h;
+    };
+    const [one, two] = [await run(), await run()];
+    const other = harness();
+    await other.service.send({ ...input, requestId: "bbbbbbbb-0000-4000-8000-000000000002" });
+
+    expect(one.records[0].deliveries.map(({ id }) => id)).toEqual(two.records[0].deliveries.map(({ id }) => id));
+    expect(one.mails).toEqual(two.mails);
+    expect(one.mails[0].idempotencyKey).toBe(two.mails[0].idempotencyKey);
+    expect(one.records[0].deliveries[0].id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u);
+    expect(other.records[0].deliveries[0].id).not.toBe(one.records[0].deliveries[0].id);
+  });
+
+  it("words the copy without a name when the agent has none, in the mail and in the webhook", async () => {
+    const named = harness({ destination: { emails: ["maya@stillwater.example"], webhook: { url: "https://hooks.example/in" }, via: "contact_human" } });
+    const unnamed = harness({ agentName: "  ", destination: { emails: ["maya@stillwater.example"], webhook: { url: "https://hooks.example/in" }, via: "contact_human" } });
+
+    await named.service.send(input);
+    await unnamed.service.send(input);
+
+    expect(named.mails[0].subject).toBe("Test: Mira's hand-offs reach you here");
+    expect(named.mails[0].text).toContain("Mira in Stillwater Retreat sends a notice");
+    for (const text of [unnamed.mails[0].subject, unnamed.mails[0].text, String(unnamed.webhooks[0].payload.subject), String(unnamed.webhooks[0].payload.intro)]) {
+      expect(text).not.toContain("'s hand-offs");
+      expect(text).not.toMatch(/(^| ) in Stillwater/u);
+    }
+    expect(unnamed.webhooks[0].payload.subject).toBe("Test: your hand-off notices reach you here");
+    expect(unnamed.webhooks[0].payload.intro).toMatch(/^Stillwater Retreat sends a notice/u);
+    expect(unnamed.mails[0].subject).toBe("Test: your hand-off notices reach you here");
+    expect(unnamed.mails[0].text).toContain("Stillwater Retreat sends a notice like this one");
+  });
+
+  it("refuses a second concurrent test for the workspace as in progress and sends nothing", async () => {
+    const h = harness({ lockHeld: true });
+
+    expect(await h.service.send(input)).toEqual({ refused: "test_in_progress" });
+    expect(h.mails).toEqual([]);
+    expect(h.records).toEqual([]);
   });
 
   it("records a test with no conversation, kind test, under the request id it reports", async () => {

@@ -2261,6 +2261,7 @@ export const createTestDependencies = (overrides: {
     },
     recipientPolicy: notificationRecipientPolicy,
     admission: new TestNoticeAdmission({ countSince: async () => 0 }),
+    lock: { withLock: async (_workspaceId, run) => ({ acquired: true as const, value: await run() }) },
     recorder: { record: async () => undefined },
     mailer: { send: async () => ({ dispatched: true }) },
     webhooks: { post: async () => undefined },

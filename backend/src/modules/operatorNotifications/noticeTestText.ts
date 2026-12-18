@@ -7,9 +7,13 @@ export const formatNoticeTest = (input: { agentName: string; workspaceName: stri
   lines: string[];
   webhookIntro: string;
 } => {
-  const intro = `${input.agentName} in ${input.workspaceName} sends a notice like this one whenever a conversation needs a person. This one is only a test, and nothing needs your attention.`;
+  // A fresh workspace's agent can have no name yet; the copy then says what it is without one.
+  const agent = input.agentName.trim();
+  const workspace = input.workspaceName.trim();
+  const sender = agent && workspace ? `${agent} in ${workspace}` : agent || workspace || "Your agent";
+  const intro = `${sender} sends a notice like this one whenever a conversation needs a person. This one is only a test, and nothing needs your attention.`;
   return {
-    subject: `Test: ${input.agentName}'s hand-offs reach you here`,
+    subject: agent ? `Test: ${agent}'s hand-offs reach you here` : "Test: your hand-off notices reach you here",
     lines: ["This is a test notice from Radioso.", "", intro],
     webhookIntro: intro,
   };

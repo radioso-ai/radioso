@@ -1,6 +1,11 @@
 /** How many test notices a workspace may send in one UTC day. A test never spends the plan's notice allowance. */
 const TEST_NOTICES_PER_DAY = 3;
 
+/** Serializes a workspace's tests: the lock is held across admission, sending and recording, and is not waited for. */
+export interface TestNoticeLock {
+  withLock<T>(workspaceId: string, run: () => Promise<T>): Promise<{ acquired: true; value: T } | { acquired: false }>;
+}
+
 /** Counts a workspace's test notices from the delivery log, so the cap needs no column of its own. */
 export interface TestNoticeCounter {
   countSince(input: { workspaceId: string; since: Date }): Promise<number>;

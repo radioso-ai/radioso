@@ -24,8 +24,9 @@ export class NoticeReceiptTokenSigner {
     this.key = deriveTokenKey(secret, "radioso:notice-receipt-token");
   }
 
-  sign(deliveryId: string): string {
-    const issuedAt = this.now().getTime();
+  /** `issuedAt` pins the token to a request's time, so a retry of the request signs the same token. */
+  sign(deliveryId: string, issuedAtDate: Date = this.now()): string {
+    const issuedAt = issuedAtDate.getTime();
     return signClaims(this.key, {
       v: TOKEN_VERSION,
       a: RECEIPT_ACTION,

@@ -65,6 +65,23 @@ describe("test notice route", () => {
     expect(response.body.error).toMatchObject({ code: "test_notice_limit", details: { resetsAt: "2026-12-19T00:00:00.000Z" } });
   });
 
+  it("sends with no body at all, testing the default destination", async () => {
+    const send = vi.fn(async () => SENT);
+    const h = await harness({ send });
+
+    await request(h.app).post(h.url).set(h.headers).expect(200);
+
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ skillName: null }));
+  });
+
+  it("answers 409 test_in_progress when another test for the workspace is being sent", async () => {
+    const h = await harness({ send: async () => ({ refused: "test_in_progress" as const }) });
+
+    const response = await request(h.app).post(h.url).set(h.headers).send({}).expect(409);
+
+    expect(response.body.error).toMatchObject({ code: "test_in_progress" });
+  });
+
   it("refuses a body with unknown fields, and an unknown agent", async () => {
     const h = await harness();
 

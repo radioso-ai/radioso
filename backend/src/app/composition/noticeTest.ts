@@ -1,4 +1,4 @@
-import { createSignedWebhookHeaders } from "../../modules/chat/composition.js";
+import { createSignedWebhookHeaders } from "../../shared/infra/http/signedWebhook.js";
 import { AgentRepository } from "../../db/repositories/agentRepository.js";
 import { TestNoticeRepository } from "../../db/repositories/testNoticeRepository.js";
 import { WorkspaceRepository } from "../../db/repositories/workspaceRepository.js";
@@ -55,6 +55,7 @@ const buildNoticeTestService = (input: {
   const baseUrl = publicApiBaseUrl(input.env);
   const webhookClient = buildContactWebhookClient(input.env, input.assertPublicUrl);
   const resolver = buildContactDeliveryResolver(input.database);
+  const tests = new TestNoticeRepository(input.database.kysely);
   return new NoticeTestService({
     destinations: { resolveForAgent: (request) => resolver.resolveForAgent(request) },
     labels: {
@@ -64,7 +65,8 @@ const buildNoticeTestService = (input: {
       },
     },
     recipientPolicy: input.recipientPolicy,
-    admission: new TestNoticeAdmission(new TestNoticeRepository(input.database.kysely)),
+    admission: new TestNoticeAdmission(tests),
+    lock: tests,
     recorder: input.recorder,
     mailer: input.mailer,
     webhooks: {
@@ -73,7 +75,7 @@ const buildNoticeTestService = (input: {
         await webhookClient.post({ url, rawBody, headers: createSignedWebhookHeaders({ rawBody, secret: url, idempotencyKey }) });
       },
     },
-    receiptUrl: (deliveryId) => `${baseUrl}/api/v1/notice-receipts?token=${encodeURIComponent(signer.sign(deliveryId))}`,
+    receiptUrl: (deliveryId, issuedAt) => `${baseUrl}/api/v1/notice-receipts?token=${encodeURIComponent(signer.sign(deliveryId, issuedAt))}`,
     audit: input.audit,
     telemetry: input.telemetry,
     metrics: input.metrics,

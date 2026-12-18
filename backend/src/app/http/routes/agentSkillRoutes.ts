@@ -39,7 +39,7 @@ type AgentSkillRouteDependencies = Pick<
 
 const uuidSchema = z.string().uuid();
 /** Which notify skill's destination to test; null (or none) tests where a hand-off without a named skill goes. */
-export const noticeTestBodySchema = z.object({ skillName: z.string().trim().min(1).max(120).nullable().optional() }).strict();
+export const noticeTestBodySchema = z.object({ skillName: z.string().trim().min(1).max(120).nullable().optional() }).strict().optional();
 const recipientConfirmationResendSchema = z.object({ email: z.string().trim().email().max(320) }).strict();
 
 const parseUuid = (raw: unknown, field: string): string => {
@@ -190,7 +190,7 @@ export const createAgentSkillRoutes = (dependencies: AgentSkillRouteDependencies
         const result = await dependencies.noticeTests.send({
           workspaceId,
           agentId,
-          skillName: req.body.skillName ?? null,
+          skillName: req.body?.skillName ?? null,
           accountId: (res.locals as { accountId?: string }).accountId ?? null,
           actorUserId: (res.locals as { userId?: string }).userId ?? null,
         });

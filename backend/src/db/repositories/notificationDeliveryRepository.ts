@@ -27,6 +27,7 @@ export class NotificationDeliveryRepository implements NotificationDeliveryStore
     deliveries: readonly RecipientDelivery[],
   ): Promise<void> {
     // One outcome per address: the last one a caller reports for it wins.
+    const { conversationId } = subject;
     const byEmail = new Map(deliveries.map((delivery) => [delivery.email, delivery]));
     const at = new Date();
     await this.db.transaction().execute(async (transaction) => {
@@ -37,7 +38,7 @@ export class NotificationDeliveryRepository implements NotificationDeliveryStore
           .doUpdateSet({ outcome, updated_at: at })
           // A mail that went out stays recorded as sent.
           .where("notification_deliveries.outcome", "<>", "sent");
-        if (subject.conversationId === null) {
+        if (conversationId === null) {
           // A test notice has no conversation to take its workspace and agent from.
           await insert
             .values({
@@ -75,7 +76,7 @@ export class NotificationDeliveryRepository implements NotificationDeliveryStore
               selected.val(at).as("created_at"),
               selected.val(at).as("updated_at"),
             ])
-            .where("c.id", "=", subject.conversationId!)
+            .where("c.id", "=", conversationId)
             .where("c.workspace_id", "=", subject.workspaceId))
           .onConflict(onConflict)
           .execute();
@@ -84,6 +85,7 @@ export class NotificationDeliveryRepository implements NotificationDeliveryStore
   }
 
   async upsertWebhook(subject: NotificationDeliverySubject, webhook: WebhookDelivery): Promise<void> {
+    const { conversationId } = subject;
     const at = new Date();
     const insert = this.db.insertInto("notification_deliveries");
     const onConflict = (conflict: OnConflictBuilder<DB, "notification_deliveries">) => conflict
@@ -92,7 +94,7 @@ export class NotificationDeliveryRepository implements NotificationDeliveryStore
       .doUpdateSet({ outcome: webhook.outcome, webhook_host: webhook.host, updated_at: at })
       // A webhook that answered stays recorded as sent.
       .where("notification_deliveries.outcome", "<>", "sent");
-    if (subject.conversationId === null) {
+    if (conversationId === null) {
       await insert
         .values({
           workspace_id: subject.workspaceId,
@@ -127,7 +129,7 @@ export class NotificationDeliveryRepository implements NotificationDeliveryStore
           selected.val(at).as("created_at"),
           selected.val(at).as("updated_at"),
         ])
-        .where("c.id", "=", subject.conversationId!)
+        .where("c.id", "=", conversationId)
         .where("c.workspace_id", "=", subject.workspaceId))
       .onConflict(onConflict)
       .execute();

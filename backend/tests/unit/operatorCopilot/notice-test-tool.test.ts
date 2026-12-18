@@ -114,20 +114,18 @@ describe("send_test_notice", () => {
 });
 
 describe("send_test_notice over operator MCP", () => {
-  it("is admitted under the act scope and runs only with it", async () => {
+  it("is excluded with a reason, so no client can call it under any scope", async () => {
+    expect(operatorMcpDispositions.send_test_notice).toMatchObject({ status: "excluded", reason: expect.stringContaining("retry") });
     const tool = setup();
     const catalog = new OperatorMcpCatalogService([{ ...tool.descriptor, mcpDisposition: operatorMcpDispositions.send_test_notice }]);
-    const call = (scopes: string[]) => catalog.invoke({
+
+    await expect(catalog.invoke({
       name: "send_test_notice",
       arguments: { agentId: AGENT_ID },
       context: context(null, "mcp"),
-      scopes: new Set(scopes) as never,
+      scopes: new Set(["operator:read", "operator:act", "operator:write"]) as never,
       signal: AbortSignal.timeout(1_000),
-    });
-
-    await expect(call(["operator:read"])).rejects.toBeDefined();
+    })).rejects.toBeDefined();
     expect(tool.send).not.toHaveBeenCalled();
-    await call(["operator:act"]);
-    expect(tool.send).toHaveBeenCalledWith(expect.objectContaining({ agentId: AGENT_ID }));
   });
 });

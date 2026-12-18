@@ -28782,7 +28782,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `no_destination`: the agent has nowhere to send a hand-off notice */
+            /** @description `no_destination` (the agent has nowhere to send a hand-off notice) or `test_in_progress` (another test for the workspace is being sent) */
             409: {
                 headers: {
                     [name: string]: unknown;

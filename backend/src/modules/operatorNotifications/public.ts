@@ -76,7 +76,7 @@ export {
   noticeTestRefusalError,
   type NoticeTestDependencies,
 } from "./noticeTest.js";
-export { TestNoticeAdmission, type TestNoticeCounter } from "./noticeTestAdmission.js";
+export { TestNoticeAdmission, type TestNoticeCounter, type TestNoticeLock } from "./noticeTestAdmission.js";
 export {
   NoticeReceipts,
   type NoticeReceiptRecording,

@@ -27,7 +27,7 @@ describeIntegration("workspace setup signals (Postgres)", () => {
       chatReadiness: { isChatConfigured: async () => true },
       setupOutcomes: new SetupOutcomesService({
         facts: new SetupOutcomeFactsRepository(database.kysely, new AgentRepository(database.kysely)),
-        handOff: { describe: async () => ({ emails: [], webhookHost: null, changedAt: null, via: "none" }) },
+        handOff: { describe: async () => ({ emails: [], emailsFromOwner: false, webhookHost: null, changedAt: null, via: "none" }) },
       }),
     },
   );

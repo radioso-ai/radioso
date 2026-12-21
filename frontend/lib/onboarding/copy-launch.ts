@@ -22,10 +22,10 @@ const languageNameIn = (cardLanguage: string) => (tag: string): string => {
   }
 }
 
-/** An ISO timestamp as a calendar date in the card's own language; empty when it does not parse. */
+/** An ISO timestamp as a calendar date in the card's own language and the operator's local time zone; empty when it does not parse. */
 const dateIn = (cardLanguage: string) => (iso: string): string => {
   const time = Date.parse(iso)
-  return Number.isNaN(time) ? '' : new Intl.DateTimeFormat(cardLanguage, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(time)
+  return Number.isNaN(time) ? '' : new Intl.DateTimeFormat(cardLanguage, { day: 'numeric', month: 'short', year: 'numeric' }).format(time)
 }
 
 export const LAUNCH_COPY_EN = {
@@ -66,7 +66,7 @@ export const LAUNCH_COPY_EN = {
   jdNothingChangesForGuests: 'Nothing changes for guests until you go live.',
   jdAlwaysOn: 'Always on',
   jdAssumed: 'chosen for you',
-  jdHandOffTested: (date: string) => `Tested on ${date}`,
+  jdHandOffTested: (date: string | null) => (date ? `Tested on ${date}` : 'Tested'),
   jdHandOffUntested: (date: string | null) => (date ? `Not tested as of ${date}` : 'Not tested yet'),
   jdDate: dateIn('en'),
   jdNoRoutine: 'No routine for taking a message was written',
@@ -194,7 +194,7 @@ export const LAUNCH_COPY_DE: LaunchCopy = {
   jdNothingChangesForGuests: 'Für Gäste ändert sich nichts, bevor Sie live gehen.',
   jdAlwaysOn: 'Immer aktiv',
   jdAssumed: 'für Sie gewählt',
-  jdHandOffTested: (date: string) => `Getestet am ${date}`,
+  jdHandOffTested: (date: string | null) => (date ? `Getestet am ${date}` : 'Getestet'),
   jdHandOffUntested: (date: string | null) => (date ? `Stand ${date}: noch nicht getestet` : 'Noch nicht getestet'),
   jdDate: dateIn('de'),
   jdNoRoutine: 'Es wurde kein Ablauf zum Entgegennehmen einer Nachricht geschrieben',

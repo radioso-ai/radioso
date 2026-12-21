@@ -148,10 +148,23 @@ describe('the hand-off row', () => {
   })
 
   it('words the test as of the day it was checked, so it stays true after a later edit', () => {
-    const tested = read({ handOffTested: true, handOffCheckedAt: '2026-12-21T10:00:00.000Z' })!
-    const untested = read({ handOffTested: false, handOffCheckedAt: '2026-12-21T10:00:00.000Z' })!
+    const checkedAt = '2026-12-21T12:00:00.000Z'
+    const tested = read({ handOffTested: true, handOffCheckedAt: checkedAt })!
+    const untested = read({ handOffTested: false, handOffCheckedAt: checkedAt })!
     expect(handOffNote(tested, copy)).toBe('Tested on Dec 21, 2026')
     expect(handOffNote(untested, copy)).toBe('Not tested as of Dec 21, 2026')
-    expect(handOffNote(read({})!, copy)).toBe('Not tested yet')
+  })
+
+  it('says a plain tested or not tested yet without a date, and nothing when the draft recorded no test', () => {
+    expect(handOffNote(read({ handOffTested: true })!, copy)).toBe('Tested')
+    expect(handOffNote(read({ handOffTested: true })!, onboardingCopyFor('de'))).toBe('Getestet')
+    expect(handOffNote(read({ handOffTested: false })!, copy)).toBe('Not tested yet')
+    expect(handOffNote(read({})!, copy)).toBeNull()
+  })
+
+  it('formats the day in the operator\'s own time zone', () => {
+    const iso = '2026-12-21T23:30:00.000Z'
+    const local = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', year: 'numeric' }).format(Date.parse(iso))
+    expect(copy.jdDate(iso)).toBe(local)
   })
 })

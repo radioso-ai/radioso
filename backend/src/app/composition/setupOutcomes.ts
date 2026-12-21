@@ -23,6 +23,7 @@ export const buildHandOffDestinationPort = (input: {
     const skill = target.via === "contact_human" ? await input.skills.findByName(workspaceId, agentId, "contact_human") : null;
     return {
       emails: target.emails,
+      emailsFromOwner: target.via === "workspace_owner" || target.recipientsFromWorkspaceOwner,
       webhookHost: target.webhook === null ? null : webhookHost(target.webhook.url),
       changedAt: skill?.updatedAt ?? null,
       via: target.via,

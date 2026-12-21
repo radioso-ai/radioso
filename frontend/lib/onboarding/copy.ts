@@ -52,7 +52,9 @@ const ONBOARDING_COPY_EN = {
   } satisfies Record<OutcomeDetailKind, string>,
   destinationOnly: {
     owner: 'Notices go to you. Not tested yet.',
+    owner_and_webhook: 'Notices go to you and your webhook. Not tested yet.',
     recipients: 'Notices go to the recipients you set. Not tested yet.',
+    recipients_and_webhook: 'Notices go to the recipients you set and your webhook. Not tested yet.',
     webhook: 'Notices go to your webhook. Not tested yet.',
   } satisfies Record<HandOffTarget, string>,
   pagesRead: (ready: number, known: number) => `${ready} of ${known} pages read`,
@@ -197,7 +199,9 @@ const ONBOARDING_COPY_DE: OnboardingCopy = {
   },
   destinationOnly: {
     owner: 'Nachrichten gehen an Sie. Noch nicht getestet.',
+    owner_and_webhook: 'Nachrichten gehen an Sie und Ihren Webhook. Noch nicht getestet.',
     recipients: 'Nachrichten gehen an die Empfänger, die Sie festgelegt haben. Noch nicht getestet.',
+    recipients_and_webhook: 'Nachrichten gehen an die Empfänger, die Sie festgelegt haben, und Ihren Webhook. Noch nicht getestet.',
     webhook: 'Nachrichten gehen an Ihren Webhook. Noch nicht getestet.',
   },
   pagesRead: (ready, known) => `${ready} von ${known} Seiten gelesen`,

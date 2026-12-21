@@ -14,8 +14,8 @@ export const SETUP_FIXTURE_AGENT_ID = "44444444-4444-4444-8444-444444444444";
 const SETUP_FIXTURE_OWNER = "owner@stillwater.example";
 
 const destinationOf = (fixture: SetupFixture): HandOffDestination => fixture.handOffDestination
-  ? { emails: [SETUP_FIXTURE_OWNER], webhookHost: null, changedAt: null, via: "workspace_owner" }
-  : { emails: [], webhookHost: null, changedAt: null, via: "none" };
+  ? { emails: [SETUP_FIXTURE_OWNER], emailsFromOwner: true, webhookHost: null, changedAt: null, via: "workspace_owner" }
+  : { emails: [], emailsFromOwner: false, webhookHost: null, changedAt: null, via: "none" };
 
 export interface SetupFixture {
   signed?: boolean;

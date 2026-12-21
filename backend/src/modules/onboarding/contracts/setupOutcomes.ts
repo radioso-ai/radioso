@@ -173,13 +173,19 @@ export interface SetupOutcomeFactsStore {
   read(workspaceId: string, destinationOf: (agentId: string) => Promise<HandOffDestination>): Promise<SetupOutcomeFacts>;
 }
 
-/** Where notices go, as the plan words it: to the workspace owner, to addresses the operator set, or to a webhook alone. */
-export const handOffTargets = ["owner", "recipients", "webhook"] as const;
+/**
+ * Where notices go, as the plan words it: mail to the workspace owner (the fallback when no
+ * recipients are set) or to the recipients the operator set, with the webhook alongside when one
+ * is set; a webhook alone when no address would take the mail.
+ */
+export const handOffTargets = ["owner", "owner_and_webhook", "recipients", "recipients_and_webhook", "webhook"] as const;
 export type HandOffTarget = (typeof handOffTargets)[number];
 
 /** Where an agent's hand-offs go right now, asked of the resolver that delivers notices. */
 export interface HandOffDestination {
   readonly emails: ReadonlyArray<string>;
+  /** The addresses are the workspace owner's because no recipients were set; a webhook alone leaves them so. */
+  readonly emailsFromOwner: boolean;
   /** The webhook's host alone: the URL is the webhook's signing secret and never leaves composition. */
   readonly webhookHost: string | null;
   /** When the skill that resolves the destination last changed; null when the owner fallback or the agent's setting resolves it. */

@@ -41,8 +41,8 @@ const briefFacts = (overrides: Partial<NonNullable<SetupOutcomeFacts["brief"]>> 
 });
 
 const OWNER = "owner@stillwater.example";
-const nobody: HandOffDestination = { emails: [], webhookHost: null, changedAt: null, via: "none" };
-const toOwner: HandOffDestination = { emails: [OWNER], webhookHost: null, changedAt: null, via: "workspace_owner" };
+const nobody: HandOffDestination = { emails: [], emailsFromOwner: false, webhookHost: null, changedAt: null, via: "none" };
+const toOwner: HandOffDestination = { emails: [OWNER], emailsFromOwner: true, webhookHost: null, changedAt: null, via: "workspace_owner" };
 
 const read = async (facts: SetupOutcomeFacts, options: { destination?: boolean | HandOffDestination; dismissed?: boolean } = {}): Promise<SetupOutcomesSnapshot> => {
   const store: SetupOutcomeFactsStore = { read: vi.fn(async () => facts) };
@@ -135,7 +135,7 @@ describe("setup outcomes", () => {
     const handOffOf = async (facts: SetupOutcomeFacts, destination: boolean | HandOffDestination = true) =>
       outcome(await read(facts, { destination }), "hand_off_tested");
     const CHANGED_AT = new Date("2026-12-10T10:00:00Z");
-    const toWebhook: HandOffDestination = { emails: [], webhookHost: "hooks.stillwater.example", changedAt: CHANGED_AT, via: "contact_human" };
+    const toWebhook: HandOffDestination = { emails: [], emailsFromOwner: false, webhookHost: "hooks.stillwater.example", changedAt: CHANGED_AT, via: "contact_human" };
 
     it("is todo without a destination", async () => {
       expect(await handOffOf(freshFacts(), false)).toEqual({ id: "hand_off_tested", state: "todo", detail: { kind: "no_hand_off" } });
@@ -145,12 +145,13 @@ describe("setup outcomes", () => {
       expect(await handOffOf(freshFacts())).toEqual({ id: "hand_off_tested", state: "in_progress", detail: { kind: "destination_only", to: "owner" } });
     });
 
-    it("says where notices go: the owner, the recipients set on the agent, or a webhook alone", async () => {
+    it("says where notices go: the owner or the recipients set on the agent, with the webhook when one is set, or a webhook alone", async () => {
       const to = async (destination: HandOffDestination) => (await handOffOf(freshFacts(), destination))?.detail;
       expect(await to(toOwner)).toEqual({ kind: "destination_only", to: "owner" });
-      expect(await to({ emails: ["duty@stillwater.example"], webhookHost: null, changedAt: null, via: "contact_human" })).toEqual({ kind: "destination_only", to: "recipients" });
-      expect(await to({ emails: ["duty@stillwater.example"], webhookHost: "hooks.stillwater.example", changedAt: null, via: "agent_setting" })).toEqual({ kind: "destination_only", to: "recipients" });
-      expect(await to({ emails: [], webhookHost: "hooks.stillwater.example", changedAt: null, via: "contact_human" })).toEqual({ kind: "destination_only", to: "webhook" });
+      expect(await to({ emails: ["duty@stillwater.example"], emailsFromOwner: false, webhookHost: null, changedAt: null, via: "contact_human" })).toEqual({ kind: "destination_only", to: "recipients" });
+      expect(await to({ emails: ["duty@stillwater.example"], emailsFromOwner: false, webhookHost: "hooks.stillwater.example", changedAt: null, via: "agent_setting" })).toEqual({ kind: "destination_only", to: "recipients_and_webhook" });
+      expect(await to({ emails: [OWNER], emailsFromOwner: true, webhookHost: "hooks.stillwater.example", changedAt: null, via: "contact_human" })).toEqual({ kind: "destination_only", to: "owner_and_webhook" });
+      expect(await to({ emails: [], emailsFromOwner: false, webhookHost: "hooks.stillwater.example", changedAt: null, via: "contact_human" })).toEqual({ kind: "destination_only", to: "webhook" });
     });
 
     it.each([
@@ -312,7 +313,7 @@ describe("setup guidance", () => {
     outcomes: deriveSetupOutcomes(freshFacts(), nobody, { inboxChoice: true }),
   });
   const guide = (snapshot: SetupOutcomesSnapshot, overrides: Partial<Parameters<typeof deriveSetupGuidance>[1]> = {}) =>
-    deriveSetupGuidance(snapshot, { dismissed: false, skippedOutcomes: [], actionable: ["material_read", "live", "first_conversation"], conversationsExist: snapshot.hasProductionConversation, ...overrides });
+    deriveSetupGuidance(snapshot, { dismissed: false, skippedOutcomes: [], actionable: ["material_read", "live", "first_conversation"], conversationsExist: snapshot.hasProductionConversation, onboardingState: "open", ...overrides });
 
   it("offers the actionable outcomes still open, in flow order, at most three", async () => {
     const guidance = guide(await snapshotOf(freshFacts()));
@@ -330,7 +331,7 @@ describe("setup guidance", () => {
   });
 
   it("reports the Inbox choice as skipped, so it never holds setup open or gets offered", () => {
-    const guidance = deriveSetupGuidance(inboxOnly(), { dismissed: false, skippedOutcomes: [], actionable: ["hand_off_tested"], conversationsExist: false });
+    const guidance = deriveSetupGuidance(inboxOnly(), { dismissed: false, skippedOutcomes: [], actionable: ["hand_off_tested"], conversationsExist: false, onboardingState: "open" });
     expect(guidance.outcomes.find((entry) => entry.outcome === "hand_off_tested")).toMatchObject({ status: "skipped", detail: { kind: "inbox_only" } });
     expect(guidance.phase).toBe("open");
     expect(guidance.nextOutcomes).toEqual([]);

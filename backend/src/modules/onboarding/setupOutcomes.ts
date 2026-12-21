@@ -14,7 +14,7 @@ import {
 } from "./contracts/setupOutcomes.js";
 import { handOffDeliveryOf } from "./domain/handOffDelivery.js";
 
-const NO_DESTINATION: HandOffDestination = { emails: [], webhookHost: null, changedAt: null, via: "none" };
+const NO_DESTINATION: HandOffDestination = { emails: [], emailsFromOwner: false, webhookHost: null, changedAt: null, via: "none" };
 
 const jobDescriptionSigned = (facts: SetupOutcomeFacts): SetupOutcome => {
   const { brief } = facts;
@@ -42,8 +42,11 @@ const materialRead = ({ material }: SetupOutcomeFacts): SetupOutcome => {
 
 const outcomeOf = (state: SetupOutcome["state"], detail: SetupOutcomeDetail): SetupOutcome => ({ id: "hand_off_tested", state, detail });
 
-const handOffTargetOf = (destination: HandOffDestination): HandOffTarget =>
-  destination.emails.length === 0 ? "webhook" : destination.via === "workspace_owner" ? "owner" : "recipients";
+const handOffTargetOf = ({ emails, emailsFromOwner, webhookHost }: HandOffDestination): HandOffTarget => {
+  if (emails.length === 0) return "webhook";
+  const mail = emailsFromOwner ? "owner" : "recipients";
+  return webhookHost === null ? mail : `${mail}_and_webhook`;
+};
 
 const sameAddress = (left: string, right: string): boolean => left.trim().toLowerCase() === right.trim().toLowerCase();
 
@@ -173,7 +176,7 @@ export const deriveSetupGuidance = (
     readonly actionable: ReadonlyArray<SetupOutcomeId>;
     readonly conversationsExist: boolean;
     /** Where the workspace's onboarding stands; a workspace whose setup is over is never taken back into it for the hand-off test. */
-    readonly onboardingState?: OnboardingState;
+    readonly onboardingState: OnboardingState;
   },
 ): SetupGuidance => {
   const outcomes = snapshot.outcomes.map(({ id, state, detail }) => ({

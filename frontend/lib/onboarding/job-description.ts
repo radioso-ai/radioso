@@ -112,11 +112,14 @@ export const sectionsOf = (description: JobDescription): ItemSection[] => {
   return [...sections, { id: 'fixed' as const, items: fixed }].filter((section) => section.items.length > 0)
 }
 
-/** The hand-off row's note: whether a test proved where notices go, dated, since the line outlives later edits. */
-export const handOffNote = (item: JobDescriptionItem, copy: Pick<LaunchCopy, 'jdHandOffTested' | 'jdHandOffUntested' | 'jdDate'>): string => {
+/**
+ * The hand-off row's note: whether a test proved where notices go, dated, since the line outlives
+ * later edits. Null when the draft recorded nothing (the hand-off could not be read).
+ */
+export const handOffNote = (item: JobDescriptionItem, copy: Pick<LaunchCopy, 'jdHandOffTested' | 'jdHandOffUntested' | 'jdDate'>): string | null => {
+  if (typeof item.handOffTested !== 'boolean') return null
   const date = item.handOffCheckedAt ? copy.jdDate(item.handOffCheckedAt) : ''
-  if (item.handOffTested === true && date) return copy.jdHandOffTested(date)
-  return copy.jdHandOffUntested(date || null)
+  return item.handOffTested ? copy.jdHandOffTested(date || null) : copy.jdHandOffUntested(date || null)
 }
 
 /** What the card says about an item: its own line, or the kind's label for an item the card words itself. */

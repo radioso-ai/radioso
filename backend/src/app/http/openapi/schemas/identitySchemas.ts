@@ -154,7 +154,7 @@ export const registerIdentitySchemas = (registry: OpenAPIRegistry, schemas: Open
         pagesReady: z.number().int().min(0).optional().openapi({ description: "With kind reading: pages read so far." }),
         pagesKnown: z.number().int().min(0).optional().openapi({ description: "With kind reading: pages found so far." }),
         documentId: z.string().uuid().optional().openapi({ description: "With kind processing_file: the document still being read." }),
-        to: z.enum(handOffTargets).optional().openapi({ description: "With kind destination_only: where notices go. owner is the workspace owner, recipients are the addresses set on the agent, webhook is a webhook with no address." }),
+        to: z.enum(handOffTargets).optional().openapi({ description: "With kind destination_only: where notices go. owner is mail to the workspace owner, recipients is mail to the addresses set on the agent, either with _and_webhook when a webhook is set too, and webhook is a webhook with no address to mail." }),
         reason: z.enum(noticeRefusalReasons).optional().openapi({ description: "With kind notice_refused: why the notice was not sent." }),
       }).nullable().openapi({ description: "A typed description of what the outcome looks like now; null when the state says it all." }),
     }),

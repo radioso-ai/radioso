@@ -408,7 +408,7 @@ reads a visitor's words.
   (`webhook_delivered`); the Inbox choice is `in_progress` (`inbox_only`, which guidance
   reports as `skipped`); then the latest test or real notice (`notice_sent`, `mail_not_sent`
   for the `log` driver's `not_dispatched`, `notice_refused` with its `reason`); else
-  `destination_only` (with `to`: `owner`, `recipients` or `webhook`). The facts
+  `destination_only` (with `to`: `owner` or `recipients`, each with `_and_webhook`, or `webhook`; the owner's mail is told apart from set recipients by `HandOffDestination.emailsFromOwner`). The facts
   (`SetupOutcomeFacts.handOff`) are read for the destination the agent has now: mail rows to its
   addresses and webhook rows to its host only, so a notice sent before the destination changed is
   neither the latest notice nor proof. A real notice's webhook proof is also bounded by the release

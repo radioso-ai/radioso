@@ -6095,10 +6095,10 @@ export interface components {
                  */
                 documentId?: string;
                 /**
-                 * @description With kind destination_only: where notices go. owner is the workspace owner, recipients are the addresses set on the agent, webhook is a webhook with no address.
+                 * @description With kind destination_only: where notices go. owner is mail to the workspace owner, recipients is mail to the addresses set on the agent, either with _and_webhook when a webhook is set too, and webhook is a webhook with no address to mail.
                  * @enum {string}
                  */
-                to?: "owner" | "recipients" | "webhook";
+                to?: "owner" | "owner_and_webhook" | "recipients" | "recipients_and_webhook" | "webhook";
                 /**
                  * @description With kind notice_refused: why the notice was not sent.
                  * @enum {string}

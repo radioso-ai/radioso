@@ -145,6 +145,7 @@ export class SetupOutcomeFactsRepository implements SetupOutcomeFactsStore {
   handOffQueries({ workspaceId, agentId, destination }: HandOffScope) {
     const emails = [...new Set(destination.emails.map((email) => email.trim().toLowerCase()))];
     const host = destination.webhookHost;
+    const { changedAt } = destination;
     const base = () => this.db
       .selectFrom("notification_deliveries as nd")
       .where("nd.agent_id", "=", agentId)
@@ -177,14 +178,19 @@ export class SetupOutcomeFactsRepository implements SetupOutcomeFactsStore {
       .where("nd.channel", "=", "webhook")
       .where("nd.outcome", "=", "sent")
       .where("nd.webhook_host", "=", host)
-      .$if(destination.changedAt !== null, (query) => query
-        .where(sql<boolean>`least(nd.created_at, coalesce(r.published_at, nd.created_at)) > ${destination.changedAt}`))
+      .$if(changedAt !== null, (query) => query
+        // The plain bound lets the index walk stop at the change; the release bound is the exact rule.
+        .where("nd.created_at", ">", changedAt)
+        .where(sql<boolean>`least(nd.created_at, coalesce(r.published_at, nd.created_at)) > ${changedAt}`))
       .orderBy("nd.created_at", "desc")
       .orderBy("nd.id", "desc")
       .limit(WEBHOOK_DELIVERED_LIMIT);
 
     const latestNotice = emails.length === 0 && host === null ? null : forAgent()
       .select(["nd.request_id", "nd.outcome", "nd.channel"])
+      // A notice from before the destination last changed says nothing about where it goes now,
+      // even when the host or address is the same as it was before an edit.
+      .$if(changedAt !== null, (query) => query.where("nd.created_at", ">", changedAt))
       .where((eb) => eb.or([
         ...(emails.length > 0 ? [eb.and([eb("nd.channel", "=", "email"), eb("nd.recipient_email", "in", emails)])] : []),
         ...(host !== null ? [eb.and([eb("nd.channel", "=", "webhook"), eb("nd.webhook_host", "=", host)])] : []),

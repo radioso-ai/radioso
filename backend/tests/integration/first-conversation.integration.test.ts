@@ -276,7 +276,7 @@ describeIntegration("the first conversation (Postgres)", () => {
       const jobs = new RecordingJobQueue();
       const setup = new SetupOutcomesService({
         facts: new SetupOutcomeFactsRepository(database.kysely, new AgentRepository(database.kysely)),
-        handOff: { describe: async () => ({ emails: ["owner@stillwater.example"], webhookHost: null, changedAt: null, via: "workspace_owner" }) },
+        handOff: { describe: async () => ({ emails: ["owner@stillwater.example"], emailsFromOwner: true, webhookHost: null, changedAt: null, via: "workspace_owner" }) },
       });
       const service = new OnboardingService({
         briefs, progress: new FakeSourceProgress(), websites: { crawlingEnabled: false, register: async () => { throw new Error("no site here"); } },

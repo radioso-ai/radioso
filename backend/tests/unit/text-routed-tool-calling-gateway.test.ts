@@ -10,6 +10,7 @@ import {
   type ModelTranscriptEntry,
 } from "../../src/shared/agent-runtime/index.js";
 import type { TextGenerationClient, TextGenerationRequest } from "../../src/shared/infra/llm/providerTypes.js";
+import type { AppLogger } from "../../src/shared/observability/logger.js";
 import { streamResult, textResult } from "../support/llmStubs.js";
 
 const stubTextClient = (
@@ -142,9 +143,9 @@ describe("parseModelResponse", () => {
       expect(parseModelResponse(withCall)).toEqual({ assistantMessage: meant.text, toolCalls: [meantCall] });
     });
 
-    it("leaves a malformed reply that wraps no protocol object as the reply", () => {
+    it("withholds a malformed envelope that wraps no protocol object instead of showing it as the reply", () => {
       const broken = '{"text":"He said "hello" to me","tool_calls":[]}';
-      expect(parseModelResponse(broken)).toEqual({ assistantMessage: broken, toolCalls: [] });
+      expect(parseModelResponse(broken)).toEqual({ assistantMessage: "", toolCalls: [] });
     });
 
     it("keeps the calls the reply itself makes", () => {
@@ -158,6 +159,40 @@ describe("parseModelResponse", () => {
       const mention = `The last reply read ${JSON.stringify(meant)} in full.`;
       expect(parseModelResponse(JSON.stringify({ text: mention, tool_calls: [] }))).toEqual({ assistantMessage: mention, toolCalls: [] });
     });
+  });
+});
+
+describe("a broken protocol envelope", () => {
+  const EMPTY = { assistantMessage: "", toolCalls: [] };
+
+  it.each([
+    ["a lone opening brace", "{"],
+    ["a lone brace with whitespace around it", "  \n{\n "],
+    ["an envelope cut off inside its text", '{"text":"Hallo, ich helfe dir gern bei'],
+    ["an envelope cut off after its text", '{"text":"Hallo","tool_calls":['],
+    ["a fenced envelope that never closes", '```json\n{"text":"Hallo","tool_calls":[]'],
+    ["an envelope missing a comma", '{"text":"Hallo" "tool_calls":[]}'],
+    ["an envelope that opens with tool_calls and is cut off", '{"tool_calls":[{"id":"a","name":'],
+  ])("is never the reply: %s", (_label, raw) => {
+    expect(parseModelResponse(raw)).toEqual(EMPTY);
+  });
+
+  it("still lets an ordinary reply that is, contains or starts with braces through", () => {
+    expect(parseModelResponse("{placeholder} is replaced by the name.").assistantMessage).toBe("{placeholder} is replaced by the name.");
+    const cutOffExample = '{"name":"Ada","items":[';
+    expect(parseModelResponse(cutOffExample).assistantMessage).toBe(cutOffExample);
+    expect(parseModelResponse("Use {{name}} like so, then {").assistantMessage).toBe("Use {{name}} like so, then {");
+  });
+
+  it("reaches the runtime as a blank message and logs the reason without the model's text", async () => {
+    const warnings: unknown[][] = [];
+    const logger = { warn: (...args: unknown[]) => warnings.push(args) } as unknown as AppLogger;
+    const client = stubTextClient(() => '{"text":"geheimer Inhalt');
+    const result = await new TextRoutedToolCallingGateway(client, { logger }).request(buildRequest());
+    expect(result).toEqual(EMPTY);
+    expect(warnings).toHaveLength(1);
+    expect(JSON.stringify(warnings)).toContain("broken_envelope");
+    expect(JSON.stringify(warnings)).not.toContain("geheimer");
   });
 });
 

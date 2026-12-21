@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
   SetupOutcomesService,
   deriveSetupGuidance,
+  deriveSetupOutcomes,
+  type HandOffDestination,
   type HandOffDestinationPort,
   type SetupOutcomeFacts,
   type SetupOutcomeFactsStore,
@@ -14,12 +16,14 @@ const WORKSPACE_ID = "11111111-1111-4111-8111-111111111111";
 const AGENT_ID = "22222222-2222-4222-8222-222222222222";
 const BRIEF_ID = "33333333-3333-4333-8333-333333333333";
 
+const noProof: SetupOutcomeFacts["handOff"] = { receivedEmails: [], webhookDelivered: [], latestNotice: null };
+
 /** The Stillwater Retreat workspace before anything has happened. */
 const freshFacts = (overrides: Partial<SetupOutcomeFacts> = {}): SetupOutcomeFacts => ({
   agentId: AGENT_ID,
   brief: null,
   material: { scope: "workspace", sourceCount: 0, hasReadyDocument: false, hasFailedDocument: false, unfinishedDocumentId: null, crawl: null, tellMyselfSettled: false, websiteAwaitingCrawl: false, limitedByPlan: false, crawlStartFailed: false },
-  latestHandOffDelivery: null,
+  handOff: noProof,
   live: { published: false, hasPublicDoor: true },
   workspaceHasPublishedAgent: false,
   hasFirstConversation: false,
@@ -36,9 +40,14 @@ const briefFacts = (overrides: Partial<NonNullable<SetupOutcomeFacts["brief"]>> 
   ...overrides,
 });
 
-const read = async (facts: SetupOutcomeFacts, options: { destination?: boolean; dismissed?: boolean } = {}): Promise<SetupOutcomesSnapshot> => {
+const OWNER = "owner@stillwater.example";
+const nobody: HandOffDestination = { emails: [], emailsFromOwner: false, webhookHost: null, changedAt: null, via: "none" };
+const toOwner: HandOffDestination = { emails: [OWNER], emailsFromOwner: true, webhookHost: null, changedAt: null, via: "workspace_owner" };
+
+const read = async (facts: SetupOutcomeFacts, options: { destination?: boolean | HandOffDestination; dismissed?: boolean } = {}): Promise<SetupOutcomesSnapshot> => {
   const store: SetupOutcomeFactsStore = { read: vi.fn(async () => facts) };
-  const handOff: HandOffDestinationPort = { hasDestination: vi.fn(async () => options.destination ?? false) };
+  const described = typeof options.destination === "object" ? options.destination : options.destination === true ? toOwner : nobody;
+  const handOff: HandOffDestinationPort = { describe: vi.fn(async () => described) };
   return new SetupOutcomesService({ facts: store, handOff }).read({ workspaceId: WORKSPACE_ID, dismissed: options.dismissed ?? false });
 };
 
@@ -122,31 +131,116 @@ describe("setup outcomes", () => {
   });
 
   describe("hand-off tested", () => {
+    const notice = (outcome: string, channel: "email" | "webhook" = "email") => ({ ...noProof, latestNotice: { outcome, channel } });
+    const handOffOf = async (facts: SetupOutcomeFacts, destination: boolean | HandOffDestination = true) =>
+      outcome(await read(facts, { destination }), "hand_off_tested");
+    const CHANGED_AT = new Date("2026-12-10T10:00:00Z");
+    const toWebhook: HandOffDestination = { emails: [], emailsFromOwner: false, webhookHost: "hooks.stillwater.example", changedAt: CHANGED_AT, via: "contact_human" };
+
     it("is todo without a destination", async () => {
-      expect(outcome(await read(freshFacts()), "hand_off_tested")).toEqual({ id: "hand_off_tested", state: "todo", detail: { kind: "no_hand_off" } });
+      expect(await handOffOf(freshFacts(), false)).toEqual({ id: "hand_off_tested", state: "todo", detail: { kind: "no_hand_off" } });
     });
 
     it("counts the owner fallback as a destination, still untested", async () => {
-      // The resolver answers true when notices fall back to the workspace owner; no delivery has happened.
-      expect(outcome(await read(freshFacts(), { destination: true }), "hand_off_tested")).toEqual({
-        id: "hand_off_tested", state: "in_progress", detail: { kind: "destination_only" },
-      });
+      expect(await handOffOf(freshFacts())).toEqual({ id: "hand_off_tested", state: "in_progress", detail: { kind: "destination_only", to: "owner" } });
+    });
+
+    it("says where notices go: the owner or the recipients set on the agent, with the webhook when one is set, or a webhook alone", async () => {
+      const to = async (destination: HandOffDestination) => (await handOffOf(freshFacts(), destination))?.detail;
+      expect(await to(toOwner)).toEqual({ kind: "destination_only", to: "owner" });
+      expect(await to({ emails: ["duty@stillwater.example"], emailsFromOwner: false, webhookHost: null, changedAt: null, via: "contact_human" })).toEqual({ kind: "destination_only", to: "recipients" });
+      expect(await to({ emails: ["duty@stillwater.example"], emailsFromOwner: false, webhookHost: "hooks.stillwater.example", changedAt: null, via: "agent_setting" })).toEqual({ kind: "destination_only", to: "recipients_and_webhook" });
+      expect(await to({ emails: [OWNER], emailsFromOwner: true, webhookHost: "hooks.stillwater.example", changedAt: null, via: "contact_human" })).toEqual({ kind: "destination_only", to: "owner_and_webhook" });
+      expect(await to({ emails: [], emailsFromOwner: false, webhookHost: "hooks.stillwater.example", changedAt: null, via: "contact_human" })).toEqual({ kind: "destination_only", to: "webhook" });
     });
 
     it.each([
       ["sent", "notice_sent"],
       ["not_dispatched", "mail_not_sent"],
-      ["refused", "notice_refused"],
-      ["skipped_cap", "notice_refused"],
-      ["failed", "notice_refused"],
-    ] as const)("maps a latest %s delivery to %s", async (delivery, kind) => {
-      const snapshot = await read(freshFacts({ latestHandOffDelivery: delivery }), { destination: true });
-      expect(outcome(snapshot, "hand_off_tested")).toEqual({ id: "hand_off_tested", state: "in_progress", detail: { kind } });
+    ] as const)("maps a latest %s notice to %s", async (stored, kind) => {
+      expect(await handOffOf(freshFacts({ handOff: notice(stored) }))).toEqual({ id: "hand_off_tested", state: "in_progress", detail: { kind } });
     });
 
-    it("never reaches done in this release, whatever was delivered", async () => {
-      const snapshot = await read(freshFacts({ latestHandOffDelivery: "sent", hasFirstConversation: true }), { destination: true });
-      expect(outcome(snapshot, "hand_off_tested")?.state).not.toBe("done");
+    it.each(["skipped_unconfirmed", "skipped_revoked", "skipped_suppressed", "skipped_cap", "failed"] as const)("maps a latest %s notice to notice_refused with that reason", async (stored) => {
+      expect(await handOffOf(freshFacts({ handOff: notice(stored) }))).toEqual({
+        id: "hand_off_tested", state: "in_progress", detail: { kind: "notice_refused", reason: stored },
+      });
+    });
+
+    it("reads a stored outcome the table does not allow as a failed notice", async () => {
+      expect(await handOffOf(freshFacts({ handOff: notice("refused") }))).toMatchObject({ detail: { kind: "notice_refused", reason: "failed" } });
+    });
+
+    it("is done once a test copy to an address in the destination was received", async () => {
+      const facts = freshFacts({ handOff: { ...noProof, receivedEmails: ["jo@stillwater.example", OWNER.toUpperCase()] } });
+      expect(await handOffOf(facts)).toEqual({ id: "hand_off_tested", state: "done", detail: { kind: "received" } });
+    });
+
+    it("does not count a received copy to an address that is no longer in the destination", async () => {
+      const facts = freshFacts({ handOff: { ...noProof, receivedEmails: ["former@stillwater.example"], latestNotice: { outcome: "sent", channel: "email" } } });
+      expect(await handOffOf(facts)).toMatchObject({ state: "in_progress", detail: { kind: "notice_sent" } });
+    });
+
+    it("is done as delivered when a webhook notice reached the current host after the destination changed", async () => {
+      const delivered = { host: "hooks.stillwater.example", at: new Date("2026-12-11T09:00:00Z") };
+      expect(await handOffOf(freshFacts({ handOff: { ...noProof, webhookDelivered: [delivered] } }), toWebhook)).toEqual({
+        id: "hand_off_tested", state: "done", detail: { kind: "webhook_delivered" },
+      });
+    });
+
+    it("does not count a webhook delivered before the destination last changed", async () => {
+      const delivered = { host: "hooks.stillwater.example", at: new Date("2026-12-09T09:00:00Z") };
+      expect(await handOffOf(freshFacts({ handOff: { ...noProof, webhookDelivered: [delivered] } }), toWebhook)).toMatchObject({ state: "in_progress", detail: { kind: "destination_only", to: "webhook" } });
+    });
+
+    it("does not count a webhook delivered to a host that is no longer the destination", async () => {
+      const delivered = { host: "old.stillwater.example", at: new Date("2026-12-11T09:00:00Z") };
+      expect(await handOffOf(freshFacts({ handOff: { ...noProof, webhookDelivered: [delivered] } }), toWebhook)).toMatchObject({ state: "in_progress" });
+    });
+
+    it("counts a delivered webhook of any age when the destination has no change time", async () => {
+      const delivered = { host: "hooks.stillwater.example", at: new Date("2020-01-01T00:00:00Z") };
+      const destination: HandOffDestination = { ...toWebhook, changedAt: null, via: "agent_setting" };
+      expect(await handOffOf(freshFacts({ handOff: { ...noProof, webhookDelivered: [delivered] } }), destination)).toMatchObject({ state: "done", detail: { kind: "webhook_delivered" } });
+    });
+
+    it("reads a failed webhook notice as refused, never as proof", async () => {
+      expect(await handOffOf(freshFacts({ handOff: notice("failed", "webhook") }), toWebhook)).toMatchObject({ detail: { kind: "notice_refused", reason: "failed" } });
+    });
+
+    describe("the Inbox choice", () => {
+      const outcomeFor = (facts: SetupOutcomeFacts, destination: HandOffDestination) =>
+        deriveSetupOutcomes(facts, destination, { inboxChoice: true }).find((entry) => entry.id === "hand_off_tested");
+
+      it("is in progress as inbox_only without a destination", () => {
+        expect(outcomeFor(freshFacts(), nobody)).toEqual({ id: "hand_off_tested", state: "in_progress", detail: { kind: "inbox_only" } });
+      });
+
+      it("outranks a notice that was only sent, and is outranked by a receipt", () => {
+        expect(outcomeFor(freshFacts({ handOff: notice("sent") }), toOwner)).toMatchObject({ detail: { kind: "inbox_only" } });
+        expect(outcomeFor(freshFacts({ handOff: { ...noProof, receivedEmails: [OWNER] } }), toOwner)).toMatchObject({ state: "done", detail: { kind: "received" } });
+      });
+
+      it("is not a choice without the flag", () => {
+        expect(deriveSetupOutcomes(freshFacts(), nobody).find((entry) => entry.id === "hand_off_tested")).toMatchObject({ state: "todo" });
+      });
+    });
+
+    it("reads the delivery log for the destination it describes, describing it once for the log and the rule", async () => {
+      const described = vi.fn(async () => toOwner);
+      const store: SetupOutcomeFactsStore = {
+        read: vi.fn(async (_workspaceId, destinationOf) => {
+          expect(await destinationOf(AGENT_ID)).toBe(toOwner);
+          return freshFacts();
+        }),
+      };
+      const snapshot = await new SetupOutcomesService({ facts: store, handOff: { describe: described } }).read({ workspaceId: WORKSPACE_ID, dismissed: false });
+      expect(described).toHaveBeenCalledTimes(1);
+      expect(outcome(snapshot, "hand_off_tested")?.detail).toEqual({ kind: "destination_only", to: "owner" });
+    });
+
+    it("answers no_hand_off for a workspace with no agent, whatever the destination says", async () => {
+      expect(await handOffOf(freshFacts({ agentId: null }), toOwner)).toEqual({ id: "hand_off_tested", state: "todo", detail: { kind: "no_hand_off" } });
     });
   });
 
@@ -214,8 +308,12 @@ describe("setup outcomes", () => {
 
 describe("setup guidance", () => {
   const snapshotOf = async (facts: SetupOutcomeFacts, options: { destination?: boolean } = {}) => read(facts, options);
+  const inboxOnly = (): SetupOutcomesSnapshot => ({
+    agentId: AGENT_ID, briefId: null, onboardingState: "eligible", hasProductionConversation: false,
+    outcomes: deriveSetupOutcomes(freshFacts(), nobody, { inboxChoice: true }),
+  });
   const guide = (snapshot: SetupOutcomesSnapshot, overrides: Partial<Parameters<typeof deriveSetupGuidance>[1]> = {}) =>
-    deriveSetupGuidance(snapshot, { dismissed: false, skippedOutcomes: [], actionable: ["material_read", "live", "first_conversation"], conversationsExist: snapshot.hasProductionConversation, ...overrides });
+    deriveSetupGuidance(snapshot, { dismissed: false, skippedOutcomes: [], actionable: ["material_read", "live", "first_conversation"], conversationsExist: snapshot.hasProductionConversation, onboardingState: "open", ...overrides });
 
   it("offers the actionable outcomes still open, in flow order, at most three", async () => {
     const guidance = guide(await snapshotOf(freshFacts()));
@@ -230,6 +328,28 @@ describe("setup guidance", () => {
     expect(guidance.outcomes.find((entry) => entry.outcome === "material_read")?.status).toBe("done");
     expect(guidance.outcomes.find((entry) => entry.outcome === "hand_off_tested")?.status).toBe("skipped");
     expect(guidance.nextOutcomes).toEqual(["live", "first_conversation"]);
+  });
+
+  it("reports the Inbox choice as skipped, so it never holds setup open or gets offered", () => {
+    const guidance = deriveSetupGuidance(inboxOnly(), { dismissed: false, skippedOutcomes: [], actionable: ["hand_off_tested"], conversationsExist: false, onboardingState: "open" });
+    expect(guidance.outcomes.find((entry) => entry.outcome === "hand_off_tested")).toMatchObject({ status: "skipped", detail: { kind: "inbox_only" } });
+    expect(guidance.phase).toBe("open");
+    expect(guidance.nextOutcomes).toEqual([]);
+  });
+
+  it.each(["done", "ineligible"] as const)("never reopens setup for an untested hand-off once onboarding is %s", async (onboardingState) => {
+    const snapshot = await snapshotOf(freshFacts({ live: { published: true, hasPublicDoor: true }, hasFirstConversation: true, material: { ...freshFacts().material, hasReadyDocument: true } }), { destination: true });
+    const guidance = guide(snapshot, { actionable: ["material_read", "hand_off_tested", "live", "first_conversation"], onboardingState });
+    expect(guidance.outcomes.find((entry) => entry.outcome === "hand_off_tested")?.status).toBe("in_progress");
+    expect(guidance.phase).toBe("open");
+    expect(guidance.nextOutcomes).toEqual([]);
+    // Still offered while onboarding is open, and the other outcomes are unaffected either way.
+    expect(guide(snapshot, { actionable: ["hand_off_tested"], onboardingState: "open" }).nextOutcomes).toEqual(["hand_off_tested"]);
+  });
+
+  it("offers hand_off_tested while it is in progress and actionable", async () => {
+    const guidance = guide(await snapshotOf(freshFacts(), { destination: true }), { actionable: ["hand_off_tested"] });
+    expect(guidance.nextOutcomes).toEqual(["hand_off_tested"]);
   });
 
   it("counts an outcome as done even when the operator also skipped it", async () => {

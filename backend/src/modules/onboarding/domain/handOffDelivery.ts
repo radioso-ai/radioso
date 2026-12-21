@@ -1,15 +1,11 @@
 import type { FirstConversationFacts } from "../contracts/firstConversation.js";
-import type { HandOffDeliveryOutcome } from "../contracts/setupOutcomes.js";
+import { noticeRefusalReasons, type NoticeChannel, type NoticeRefusalReason } from "../contracts/setupOutcomes.js";
 
 /**
  * What a hand-off's notice came to, read from a `notification_deliveries` outcome. One reading
  * serves the setup plan (`hand_off_tested`) and the first-conversation card, so the two never
  * report the same notice differently. Pure.
  */
-
-/** Why a notice was not sent: the delivery's own refusal outcomes, as stored. */
-const noticeRefusalReasons = ["skipped_unconfirmed", "skipped_revoked", "skipped_suppressed", "skipped_cap", "failed"] as const;
-export type NoticeRefusalReason = (typeof noticeRefusalReasons)[number];
 
 type HandOffDelivery =
   | { readonly outcome: "sent" }
@@ -25,8 +21,35 @@ export const handOffDeliveryOf = (storedOutcome: string): HandOffDelivery => {
   return { outcome: "refused", reason: reason ?? "failed" };
 };
 
-/** The delivery as the setup plan reports it: sent, recorded but not sent, or refused. */
-export const handOffDeliveryOutcomeOf = (storedOutcome: string): HandOffDeliveryOutcome => handOffDeliveryOf(storedOutcome).outcome;
+/** One delivery row of a notice, newest first when listed: a mail copy or the webhook post. */
+interface NoticeRow {
+  readonly requestId: string;
+  readonly outcome: string;
+  readonly channel: NoticeChannel;
+}
+
+/**
+ * How well a row speaks for its notice: a mail that went out names the person it reached, then a
+ * webhook that answered, then a mail only recorded (the `log` driver still gets its mail-setup
+ * hint), then the rest.
+ */
+const noticeRank = (row: NoticeRow): number => {
+  if (row.outcome === "sent") return row.channel === "email" ? 0 : 1;
+  return row.outcome === "not_dispatched" ? 2 : 3;
+};
+
+/**
+ * The latest notice among delivery rows listed newest first. One notice leaves a row per address
+ * and one for its webhook, so the rows that share the newest row's request are one notice, and the
+ * row that speaks for it is the best by `noticeRank`, the newest among equals.
+ */
+export const latestNoticeOf = <Row extends NoticeRow>(rows: ReadonlyArray<Row>): Row | null => {
+  const [newest] = rows;
+  if (newest === undefined) return null;
+  return rows
+    .filter((row) => row.requestId === newest.requestId)
+    .reduce((best, row) => (noticeRank(row) < noticeRank(best) ? row : best));
+};
 
 /** What the first conversation's card says about the conversation's hand-off. */
 export type HandOffResult =

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { handOffDeliveryOf, handOffResultOf, type HandOffResult } from "../../../src/modules/onboarding/domain/handOffDelivery.js";
+import { handOffDeliveryOf, handOffResultOf, latestNoticeOf, type HandOffResult } from "../../../src/modules/onboarding/domain/handOffDelivery.js";
 
 describe("a hand-off's delivery row", () => {
   it.each([
@@ -51,5 +51,34 @@ describe("the result a first conversation's card reports", () => {
   it("lets a recorded delivery or a hand-off outrank a run that is still open", () => {
     expect(result({ delivery: "sent", routineHandedOff: false, routineRunning: true })).toEqual({ kind: "handoff_sent" });
     expect(result({ delivery: null, routineHandedOff: true, routineRunning: true })).toEqual({ kind: "notice_queued" });
+  });
+});
+
+describe("latestNoticeOf", () => {
+  const row = (requestId: string, outcome: string, channel: "email" | "webhook" = "email") => ({ requestId, outcome, channel });
+
+  it("has no notice without rows", () => {
+    expect(latestNoticeOf([])).toBeNull();
+  });
+
+  it("speaks for the newest notice only", () => {
+    expect(latestNoticeOf([row("b", "failed"), row("a", "sent")])).toEqual(row("b", "failed"));
+  });
+
+  it("counts a notice as sent when any of its copies went out, mail or webhook", () => {
+    expect(latestNoticeOf([row("b", "not_dispatched"), row("b", "sent", "webhook"), row("a", "failed")])).toEqual(row("b", "sent", "webhook"));
+  });
+
+  it("names the person: a sent mail speaks for the notice before a sent webhook, whatever their order", () => {
+    expect(latestNoticeOf([row("b", "sent", "webhook"), row("b", "sent", "email")])).toEqual(row("b", "sent", "email"));
+  });
+
+  it("keeps the mail-setup hint: a recorded mail outranks a failed webhook, and a failed row never beats it", () => {
+    expect(latestNoticeOf([row("b", "failed", "webhook"), row("b", "not_dispatched", "email")])).toEqual(row("b", "not_dispatched", "email"));
+    expect(latestNoticeOf([row("b", "not_dispatched", "email"), row("b", "failed", "webhook")])).toEqual(row("b", "not_dispatched", "email"));
+  });
+
+  it("falls back to the newest row of a notice none of whose copies went out", () => {
+    expect(latestNoticeOf([row("b", "skipped_unconfirmed"), row("b", "skipped_cap")])).toEqual(row("b", "skipped_unconfirmed"));
   });
 });

@@ -4,6 +4,7 @@ import { onboardingCopyFor } from '@/lib/onboarding/copy'
 import {
   canUntick,
   excludedKeysFor,
+  handOffNote,
   leftOutCount,
   itemLine,
   MAX_EXCLUDED_ITEMS,
@@ -133,5 +134,37 @@ describe('what an apply answers', () => {
   it('tells a taken name from any other failure', () => {
     expect(signOutcomeOf({ status: 'failed', reason: 'name_taken' }, copy)).toEqual({ kind: 'failed', message: copy.jdNameTakenFailed })
     expect(signOutcomeOf({ status: 'failed', reason: null }, copy)).toEqual({ kind: 'failed', message: copy.jdFailed })
+  })
+})
+
+describe('the hand-off row', () => {
+  const read = (extra: Record<string, unknown>) => readJobDescription({ ...payload(), items: [item('hand-off', 'hand_off', 'fixed', extra)] })?.items[0]
+  const copy = onboardingCopyFor('en')
+
+  it('keeps what the draft recorded about the test, and nothing when it recorded none', () => {
+    expect(read({ line: 'maya@stillwater.example', handOffTested: true, handOffCheckedAt: '2026-12-21T10:00:00.000Z' })).toMatchObject({ handOffTested: true, handOffCheckedAt: '2026-12-21T10:00:00.000Z' })
+    expect(read({})).not.toHaveProperty('handOffTested')
+    expect(read({ handOffTested: 'yes', handOffCheckedAt: 5 })).not.toHaveProperty('handOffCheckedAt')
+  })
+
+  it('words the test as of the day it was checked, so it stays true after a later edit', () => {
+    const checkedAt = '2026-12-21T12:00:00.000Z'
+    const tested = read({ handOffTested: true, handOffCheckedAt: checkedAt })!
+    const untested = read({ handOffTested: false, handOffCheckedAt: checkedAt })!
+    expect(handOffNote(tested, copy)).toBe('Tested on Dec 21, 2026')
+    expect(handOffNote(untested, copy)).toBe('Not tested as of Dec 21, 2026')
+  })
+
+  it('says a plain tested or not tested yet without a date, and nothing when the draft recorded no test', () => {
+    expect(handOffNote(read({ handOffTested: true })!, copy)).toBe('Tested')
+    expect(handOffNote(read({ handOffTested: true })!, onboardingCopyFor('de'))).toBe('Getestet')
+    expect(handOffNote(read({ handOffTested: false })!, copy)).toBe('Not tested yet')
+    expect(handOffNote(read({})!, copy)).toBeNull()
+  })
+
+  it('formats the day in the operator\'s own time zone', () => {
+    const iso = '2026-12-21T23:30:00.000Z'
+    const local = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', year: 'numeric' }).format(Date.parse(iso))
+    expect(copy.jdDate(iso)).toBe(local)
   })
 })

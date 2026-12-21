@@ -18,7 +18,7 @@ type Summary = Awaited<ReturnType<CopilotWorkspaceSetupStatePort["getSetupSignal
 /** A workspace where nothing has happened yet: the state Ray's empty state must be constructive about. */
 const freshSummary = (fixture: SetupFixture = {}): Summary => setupSignals(fixture);
 
-/** Every outcome is done or skipped: the hand-off is never proven in this release, so the operator skipped it. */
+/** Every completable outcome is done or skipped: the operator skipped the hand-off test. */
 const completeSummary = (): Summary => setupSignals({
   signed: true, readyDocuments: true, firstConversation: true, published: true, handOffDestination: true,
   skippedOutcomes: ["hand_off_tested"],
@@ -27,6 +27,8 @@ const completeSummary = (): Summary => setupSignals({
 describe("setup outcome links", () => {
   it("points each completable outcome at the dashboard surface that completes it", () => {
     expect(buildCopilotSetupOutcomeLink("acme", "material_read")).toBe("/w/acme/knowledge");
+    // Where the agent's notify skill is set and tested.
+    expect(buildCopilotSetupOutcomeLink("acme", "hand_off_tested")).toBe("/w/acme/agents?tab=behavior&anchor=assistant-skills");
     expect(buildCopilotSetupOutcomeLink("acme", "live")).toBe("/w/acme/agents?tab=channels&anchor=web-chat");
     // Test Chat can never complete this one, so it points at the web chat channel.
     expect(buildCopilotSetupOutcomeLink("acme", "first_conversation")).toBe("/w/acme/agents?tab=channels&anchor=web-chat");
@@ -34,7 +36,6 @@ describe("setup outcome links", () => {
 
   it("has no link for an outcome no dashboard surface completes", () => {
     expect(buildCopilotSetupOutcomeLink("acme", "job_description_signed")).toBeNull();
-    expect(buildCopilotSetupOutcomeLink("acme", "hand_off_tested")).toBeNull();
   });
 
   it("encodes the workspace key like every other handoff link", () => {
@@ -49,20 +50,20 @@ describe("workspace setup guidance", () => {
     const guidance = deriveWorkspaceSetupGuidance(freshSummary());
     expect(guidance.phase).toBe("setup");
     expect(guidance.firstConversationHappened).toBe(false);
-    expect(guidance.nextOutcomes).toEqual(["material_read", "live", "first_conversation"]);
+    expect(guidance.nextOutcomes).toEqual(["material_read", "hand_off_tested", "live"]);
     expect(outcomeStatus(guidance, "material_read")).toBe("todo");
   });
 
   it("never offers an outcome the state reports as done", () => {
     const guidance = deriveWorkspaceSetupGuidance(freshSummary({ readyDocuments: true }));
     expect(outcomeStatus(guidance, "material_read")).toBe("done");
-    expect(guidance.nextOutcomes).toEqual(["live", "first_conversation"]);
+    expect(guidance.nextOutcomes).toEqual(["hand_off_tested", "live", "first_conversation"]);
   });
 
   it("never offers an outcome the operator skipped", () => {
     const guidance = deriveWorkspaceSetupGuidance(freshSummary({ readyDocuments: true, skippedOutcomes: ["live", "first_conversation"] }));
     expect(outcomeStatus(guidance, "live")).toBe("skipped");
-    expect(guidance.nextOutcomes).toEqual([]);
+    expect(guidance.nextOutcomes).toEqual(["hand_off_tested"]);
   });
 
   it("counts an outcome as done when it happened even if the operator also skipped it", () => {
@@ -70,13 +71,31 @@ describe("workspace setup guidance", () => {
     expect(outcomeStatus(guidance, "material_read")).toBe("done");
   });
 
-  it("does not hold setup open for the hand-off outcome, whatever was delivered", () => {
-    const guidance = deriveWorkspaceSetupGuidance(freshSummary({
-      readyDocuments: true, firstConversation: true, published: true, handOffDestination: true, handOffDelivery: "sent",
+  it("never reopens setup for an untested hand-off on a workspace whose setup is over", () => {
+    const finished = { readyDocuments: true, firstConversation: true, published: true, handOffDestination: true } as const;
+    for (const onboardingState of ["done", "ineligible"] as const) {
+      const guidance = deriveWorkspaceSetupGuidance(freshSummary({ ...finished, onboardingState }));
+      expect(outcomeStatus(guidance, "hand_off_tested")).toBe("in_progress");
+      expect(guidance.phase).toBe("open");
+      expect(guidance.nextOutcomes).toEqual([]);
+    }
+    // Other open outcomes are still offered, the hand-off test is not added to them.
+    const unpublished = deriveWorkspaceSetupGuidance(freshSummary({ readyDocuments: true, handOffDestination: true, onboardingState: "ineligible" }));
+    expect(unpublished.nextOutcomes).toEqual(["live", "first_conversation"]);
+  });
+
+  it("holds setup open for an untested hand-off while setup is in progress, and releases it on a receipt", () => {
+    const sent = deriveWorkspaceSetupGuidance(freshSummary({
+      readyDocuments: true, firstConversation: true, published: true, handOffDestination: true, handOffDelivery: "sent", onboardingState: "open",
     }));
-    expect(outcomeStatus(guidance, "hand_off_tested")).toBe("in_progress");
-    expect(guidance.phase).toBe("open");
-    expect(guidance.nextOutcomes).toEqual([]);
+    expect(outcomeStatus(sent, "hand_off_tested")).toBe("in_progress");
+    expect(sent.phase).toBe("setup");
+    expect(sent.nextOutcomes).toEqual(["hand_off_tested"]);
+    const received = deriveWorkspaceSetupGuidance(freshSummary({
+      readyDocuments: true, firstConversation: true, published: true, handOffDestination: true, handOffDelivery: "sent", handOffReceived: true, onboardingState: "open",
+    }));
+    expect(outcomeStatus(received, "hand_off_tested")).toBe("done");
+    expect(received.phase).toBe("open");
   });
 
   it("opens the open-ended phase once every completable outcome is done or skipped", () => {
@@ -126,8 +145,8 @@ describe("workspace setup context contributor", () => {
         outcomes: expect.arrayContaining([{ outcome: "material_read", status: "todo", detail: null }]),
         nextOutcomes: [
           { outcome: "material_read", dashboardUrl: "/w/acme/knowledge" },
+          { outcome: "hand_off_tested", dashboardUrl: "/w/acme/agents?tab=behavior&anchor=assistant-skills" },
           { outcome: "live", dashboardUrl: "/w/acme/agents?tab=channels&anchor=web-chat" },
-          { outcome: "first_conversation", dashboardUrl: "/w/acme/agents?tab=channels&anchor=web-chat" },
         ],
       },
     });
@@ -136,7 +155,7 @@ describe("workspace setup context contributor", () => {
   it("reports the hand-off as a destination that has not been tested, as a typed detail", async () => {
     const context = new WorkspaceSetupContext({ workspaceSetupState: port(freshSummary({ handOffDestination: true })) });
     const block = await context.contribute(scope());
-    expect((block?.data as { outcomes: unknown[] }).outcomes).toContainEqual({ outcome: "hand_off_tested", status: "in_progress", detail: { kind: "destination_only" } });
+    expect((block?.data as { outcomes: unknown[] }).outcomes).toContainEqual({ outcome: "hand_off_tested", status: "in_progress", detail: { kind: "destination_only", to: "owner" } });
   });
 
   it("lets Ray talk about conversations when the workspace has them on a channel other than the link or embed", async () => {

@@ -15,6 +15,7 @@ export const deriveWorkspaceSetupGuidance = (summary: CopilotWorkspaceSetupSigna
     dismissed: summary.setup.dismissed,
     skippedOutcomes: summary.setup.skippedOutcomes,
     actionable: copilotActionableSetupOutcomes,
+    onboardingState: summary.setup.onboarding.state,
     conversationsExist: summary.hasProductionConversation,
   });
 

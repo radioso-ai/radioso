@@ -43,7 +43,7 @@ export type CopilotEvalWorkspaceRequirement =
  * from the server's setup state, so a case names the state instead of restating what the context
  * should say; the fixtures live beside the runner and go through the real contributor.
  */
-export const copilotEvalSetupStates = ["fresh", "partly_set_up", "complete", "dismissed_before_first_conversation"] as const;
+export const copilotEvalSetupStates = ["fresh", "partly_set_up", "complete", "dismissed_before_first_conversation", "hand_off_sent_unconfirmed"] as const;
 export type CopilotEvalSetupState = (typeof copilotEvalSetupStates)[number];
 
 /**

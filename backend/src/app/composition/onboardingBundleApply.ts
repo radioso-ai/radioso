@@ -16,6 +16,7 @@ import {
   JobDescriptionService,
   type JobDescriptionAgentFacts,
   type JobDescriptionAgentState,
+  type JobDescriptionHandOffReader,
   type JobDescriptionFollowUp,
   type JobDescriptionSigned,
   type JobDescriptionSigning,
@@ -41,6 +42,8 @@ export interface JobDescriptionCompositionInput {
   readonly agentWrites: Pick<AgentService, "completeExternalWrite">;
   readonly telemetry?: Pick<TelemetryService, "emit"> | null;
   readonly logger: Pick<AppLogger, "warn">;
+  /** Where notices go, for the hand-off line of a draft. */
+  readonly handOff?: JobDescriptionHandOffReader;
 }
 
 type Target = Pick<JobDescriptionSigning, "workspaceId" | "agentId">;
@@ -176,7 +179,9 @@ export const buildJobDescriptionService = (deps: JobDescriptionCompositionInput)
   return new JobDescriptionService({
     briefs: new OnboardingBriefRepository(deps.db),
     agents,
+    ...(deps.handOff ? { handOff: deps.handOff } : {}),
     unitOfWork: { sign: (input) => signJobDescription(deps, input) },
     telemetry: deps.telemetry ?? null,
+    logger: deps.logger,
   });
 };

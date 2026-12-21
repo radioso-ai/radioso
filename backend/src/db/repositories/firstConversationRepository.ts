@@ -6,8 +6,12 @@ import {
   type VisitorSourceChannel,
 } from "../../modules/onboarding/contracts/firstConversation.js";
 import { HAND_OFF_DELIVERY_KINDS } from "../../modules/onboarding/contracts/setupOutcomes.js";
+import { latestNoticeOf } from "../../modules/onboarding/domain/handOffDelivery.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
 import { visitorConversationsOf } from "./visitorConversations.js";
+
+/** A notice leaves a row per address and one for its webhook; this reads the newest few. */
+const NOTICE_ROW_LIMIT = 10;
 
 const channelOf = (value: string | null): VisitorSourceChannel | null => (value === "anonymous" || value === "website_embed" ? value : null);
 const routineOutcomeOf = (value: string | null): RoutineRunOutcome | null => routineRunOutcomes.find((outcome) => outcome === value) ?? null;
@@ -47,18 +51,24 @@ export class FirstConversationRepository implements FirstConversationSource {
       .executeTakeFirst();
     const channel = channelOf(conversation?.source_channel ?? null);
     if (!conversation || channel === null) return null;
-    const [latestRun, handedOff, delivery] = await Promise.all([
+    const [latestRun, handedOff, deliveries] = await Promise.all([
       this.db.selectFrom("routine_runs").select(["routine_id", "outcome"])
         .where("workspace_id", "=", workspaceId).where("conversation_id", "=", conversationId)
         .orderBy("started_at", "desc").orderBy("execution_id", "desc").limit(1).executeTakeFirst(),
       this.db.selectFrom("routine_runs").select("execution_id")
         .where("workspace_id", "=", workspaceId).where("conversation_id", "=", conversationId).where("outcome", "=", "handoff")
         .limit(1).executeTakeFirst(),
-      this.db.selectFrom("notification_deliveries").select(["outcome", "recipient_email"])
+      // Both channels: one notice leaves a row per address and one for its webhook.
+      this.db.selectFrom("notification_deliveries").select(["request_id", "outcome", "channel", "recipient_email", "webhook_host"])
         .where("workspace_id", "=", workspaceId).where("conversation_id", "=", conversationId).where("kind", "in", HAND_OFF_DELIVERY_KINDS)
-        .where("channel", "=", "email")
-        .orderBy("created_at", "desc").orderBy("id", "desc").limit(1).executeTakeFirst(),
+        .orderBy("created_at", "desc").orderBy("id", "desc").limit(NOTICE_ROW_LIMIT).execute(),
     ]);
+    const delivery = latestNoticeOf(deliveries.map((row) => ({
+      requestId: row.request_id,
+      outcome: row.outcome,
+      channel: row.channel === "webhook" ? "webhook" as const : "email" as const,
+      recipient: row.recipient_email ?? row.webhook_host,
+    })));
     return {
       conversationId: conversation.id,
       startedAt: new Date(conversation.created_at),
@@ -66,7 +76,7 @@ export class FirstConversationRepository implements FirstConversationSource {
       routine: latestRun ? { routineId: latestRun.routine_id, outcome: routineOutcomeOf(latestRun.outcome) } : null,
       routineHandedOff: handedOff !== undefined,
       latestDelivery: delivery?.outcome ?? null,
-      latestDeliveryRecipient: delivery?.recipient_email ?? null,
+      latestDeliveryRecipient: delivery?.recipient ?? null,
     };
   }
 }

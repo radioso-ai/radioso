@@ -615,6 +615,32 @@ describe("RoutineSkillExecutorDispatcher", () => {
     expect(captured?.context?.sensitiveInputKeys).toEqual(["message"]);
   });
 
+  it("names an input that joins several slots as sensitive when any one of them is (#1821)", async () => {
+    let captured: SkillInvocation | undefined;
+    const dispatcher = new RoutineSkillExecutorDispatcher(
+      new StaticRoutineSkillResolver([skillNamed("book_meeting")]),
+      registryWith(
+        settledExecutor({ status: "completed" } as unknown as SkillOutcome, (invocation) => {
+          captured = invocation;
+        }),
+      ),
+    );
+
+    await dispatcher.dispatch({
+      skillName: "book_meeting",
+      state: routineState({ topic: "knee pain", diagnosis: "sore knee", region: "Oslo" }),
+      inputBindings: {
+        message: { kind: "variableRefs", refs: ["topic", "diagnosis"] },
+        place: { kind: "variableRefs", refs: ["region", "topic"] },
+      },
+      sensitiveSlotKeys: ["diagnosis"],
+      turn,
+    });
+
+    expect(captured?.collected).toEqual({ message: "knee pain sore knee", place: "Oslo knee pain" });
+    expect(captured?.context?.sensitiveInputKeys).toEqual(["message"]);
+  });
+
   it("resolves context-variable input bindings from the turn staged context", async () => {
     let captured: SkillInvocation | undefined;
     const dispatcher = new RoutineSkillExecutorDispatcher(

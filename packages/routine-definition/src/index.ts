@@ -31,6 +31,8 @@ export const ROUTINE_DEFINITION_LIMITS = {
   exposureDescription: 500,
   operatorNoticeSubject: 200,
   operatorNoticeIntro: 2000,
+  // Slots one `variableRefs` input binding may join (#1821).
+  joinedSlotRefs: 6,
 } as const;
 
 // Reentry policy for a completed routine instance within a conversation (issue #746).
@@ -158,6 +160,16 @@ export const routineInputBindingSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("contextVariableRef"),
     contextVariable: routineVariableNameSchema,
+  }).strict(),
+  // Several slots joined into one text input, in order, with empty ones skipped (#1821): a
+  // retrieve step searches on a brief's facts without a slot of its own for the search line.
+  // One slot is a `variableRef`. A slot listed twice would only repeat its words.
+  z.object({
+    kind: z.literal("variableRefs"),
+    refs: z.array(routineVariableNameSchema).min(2).max(ROUTINE_DEFINITION_LIMITS.joinedSlotRefs).refine(
+      (refs) => new Set(refs).size === refs.length,
+      "A joined binding cannot list a variable twice",
+    ),
   }).strict(),
 ]);
 

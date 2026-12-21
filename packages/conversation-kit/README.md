@@ -225,7 +225,9 @@ needs guaranteed retry should retain the report and force the skill on its next
 turn with selection metadata or `SelectedSkill.input`.
 
 Routines run skills too. A `skill` step names the skill, `inputBindings` builds its
-arguments from a literal, a routine variable (`variableRef`), or a turn context
+arguments from a literal, a routine variable (`variableRef`), several routine
+variables joined into one text value (`variableRefs`: in order, one space apart,
+empty ones skipped, omitted when all are empty), or a turn context
 variable (`contextVariableRef`), and `outputAssignments` stores result fields back
 into routine variables — which `{{slot.<name>}}` in a later step's instruction reads.
 The step is transit: the routine dispatches it and advances on the same turn,

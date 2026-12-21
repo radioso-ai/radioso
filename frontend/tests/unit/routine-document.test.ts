@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { branchIsImplicitFallThrough, defaultVariableBindingRef, documentDiagnosticText, documentTextToSegments, formatBindingLine, formatBranchTargetLabel, guardToSentence, instructionToProseParagraphs, proseParagraphsToInstruction, sanitizeDraftContentForSave } from '@/lib/routine-document'
+import { branchIsImplicitFallThrough, defaultJoinedBindingRefs, defaultVariableBindingRef, documentDiagnosticText, documentTextToSegments, formatBindingLine, formatBranchTargetLabel, guardToSentence, instructionToProseParagraphs, proseParagraphsToInstruction, joinedBindingRefLocked, sanitizeDraftContentForSave, toggleJoinedBindingRef } from '@/lib/routine-document'
+import { ROUTINE_DEFINITION_LIMITS } from '@radioso/routine-definition'
 import type { RoutineBlockBranch, RoutineBlockInstructionSegment } from '@/lib/routine-prose'
 
 describe('routine document helpers', () => {
@@ -81,6 +82,11 @@ describe('routine document helpers', () => {
       },
       { customer_id: 'customerId' },
     )).toBe('uses email = email, source = context.conversation_id, retry = true → sets customer_id = customerId')
+  })
+
+  it('names each field an input joins in the uses-to-sets line (#1821)', () => {
+    expect(formatBindingLine({ query: { kind: 'variableRefs', refs: ['style', 'region'] } }, {}))
+      .toBe('uses query = style + region → sets nothing')
   })
 
   it('omits an empty uses-to-sets line', () => {
@@ -289,6 +295,45 @@ describe('step instruction prose mapping', () => {
   it('reads an empty document as a single empty instruction segment', () => {
     expect(proseParagraphsToInstruction([])).toEqual([{ kind: 'text', text: '' }])
     expect(instructionToProseParagraphs([])).toEqual([{ segments: [{ kind: 'text', text: '' }] }])
+  })
+})
+
+describe('defaultJoinedBindingRefs', () => {
+  it('starts with the first two fields that are not sensitive, never a sensitive one (#1821, #1543)', () => {
+    expect(defaultJoinedBindingRefs(['injury', 'style', 'region', 'rooms'], ['injury'])).toEqual(['style', 'region'])
+  })
+
+  it('starts with fewer when fewer fields are not sensitive', () => {
+    expect(defaultJoinedBindingRefs(['injury', 'style'], ['injury'])).toEqual(['style'])
+    expect(defaultJoinedBindingRefs([], [])).toEqual([])
+  })
+})
+
+describe('toggleJoinedBindingRef', () => {
+  it('adds a checked field last and keeps the order the author wrote (#1821)', () => {
+    expect(toggleJoinedBindingRef(['region', 'style'], 'rooms', true)).toEqual(['region', 'style', 'rooms'])
+  })
+
+  it('removes an unchecked field without moving the others', () => {
+    expect(toggleJoinedBindingRef(['region', 'style', 'rooms'], 'style', false)).toEqual(['region', 'rooms'])
+  })
+
+  it('moves a field to the end when it is checked again, and never lists it twice', () => {
+    expect(toggleJoinedBindingRef(['region', 'style'], 'region', true)).toEqual(['style', 'region'])
+  })
+})
+
+describe('joinedBindingRefLocked', () => {
+  it('keeps the last two checked fields locked, so a joined binding never drops to one (#1821)', () => {
+    expect(joinedBindingRefLocked(['style', 'region'], 'style')).toBe(true)
+    expect(joinedBindingRefLocked(['style', 'region'], 'rooms')).toBe(false)
+    expect(joinedBindingRefLocked(['style', 'region', 'rooms'], 'style')).toBe(false)
+  })
+
+  it('locks the unchecked fields once the limit is reached', () => {
+    const full = Array.from({ length: ROUTINE_DEFINITION_LIMITS.joinedSlotRefs }, (_, index) => `field_${index}`)
+    expect(joinedBindingRefLocked(full, 'another')).toBe(true)
+    expect(joinedBindingRefLocked(full, 'field_0')).toBe(false)
   })
 })
 

@@ -7620,6 +7620,10 @@ export interface components {
                             /** @enum {string} */
                             kind: "contextVariableRef";
                             contextVariable: string;
+                        } | {
+                            /** @enum {string} */
+                            kind: "variableRefs";
+                            refs: string[];
                         };
                     };
                     outputAssignments?: {
@@ -7761,6 +7765,10 @@ export interface components {
                             /** @enum {string} */
                             kind: "contextVariableRef";
                             contextVariable: string;
+                        } | {
+                            /** @enum {string} */
+                            kind: "variableRefs";
+                            refs: string[];
                         };
                     };
                     outputAssignments?: {
@@ -7913,6 +7921,10 @@ export interface components {
                             /** @enum {string} */
                             kind: "contextVariableRef";
                             contextVariable: string;
+                        } | {
+                            /** @enum {string} */
+                            kind: "variableRefs";
+                            refs: string[];
                         };
                     };
                     outputAssignments?: {
@@ -8081,6 +8093,10 @@ export interface components {
                                 /** @enum {string} */
                                 kind: "contextVariableRef";
                                 contextVariable: string;
+                            } | {
+                                /** @enum {string} */
+                                kind: "variableRefs";
+                                refs: string[];
                             };
                         };
                         outputAssignments?: {
@@ -8592,6 +8608,10 @@ export interface components {
                                 /** @enum {string} */
                                 kind: "contextVariableRef";
                                 contextVariable: string;
+                            } | {
+                                /** @enum {string} */
+                                kind: "variableRefs";
+                                refs: string[];
                             };
                         };
                         outputAssignments?: {

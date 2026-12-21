@@ -151,7 +151,7 @@ describe('the hand-off row', () => {
     const tested = read({ handOffTested: true, handOffCheckedAt: '2026-12-21T10:00:00.000Z' })!
     const untested = read({ handOffTested: false, handOffCheckedAt: '2026-12-21T10:00:00.000Z' })!
     expect(handOffNote(tested, copy)).toBe('Tested on Dec 21, 2026')
-    expect(handOffNote(untested, copy)).toBe('Not tested on Dec 21, 2026')
+    expect(handOffNote(untested, copy)).toBe('Not tested as of Dec 21, 2026')
     expect(handOffNote(read({})!, copy)).toBe('Not tested yet')
   })
 })

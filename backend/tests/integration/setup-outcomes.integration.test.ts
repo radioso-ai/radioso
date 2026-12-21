@@ -214,9 +214,9 @@ describeIntegration("setup outcomes (Postgres)", () => {
         await insertTest({ email: OWNER, outcome: "sent" });
         await insertTest({ webhookHost: "old.stillwater.example", outcome: "sent" });
         destination = scopeOf({ emails: ["duty@stillwater.example"] });
-        expect(outcome(await read(), "hand_off_tested").detail).toEqual({ kind: "destination_only" });
+        expect(outcome(await read(), "hand_off_tested").detail).toEqual({ kind: "destination_only", to: "recipients" });
         destination = scopeOf({ webhookHost: "hooks.stillwater.example", changedAt: new Date(Date.now() - 60_000) });
-        expect(outcome(await read(), "hand_off_tested").detail).toEqual({ kind: "destination_only" });
+        expect(outcome(await read(), "hand_off_tested").detail).toEqual({ kind: "destination_only", to: "webhook" });
         destination = scopeOf({ emails: [OWNER] });
         expect(outcome(await read(), "hand_off_tested").detail).toEqual({ kind: "notice_sent" });
       });
@@ -307,7 +307,7 @@ describeIntegration("setup outcomes (Postgres)", () => {
       await insertDelivery(probe, "sent");
       const visitor = await insertConversation({ agent: otherAgentId, channel: "anonymous" });
       await insertDelivery(visitor, "sent", "handoff", otherAgentId);
-      expect(outcome(await read(), "hand_off_tested").detail).toEqual({ kind: "destination_only" });
+      expect(outcome(await read(), "hand_off_tested").detail).toEqual({ kind: "destination_only", to: "owner" });
     });
 
     it("reads documents of its own workspace: a ready one is done, a unfinished one is in progress", async () => {

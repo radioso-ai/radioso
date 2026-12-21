@@ -142,7 +142,15 @@ describe("setup outcomes", () => {
     });
 
     it("counts the owner fallback as a destination, still untested", async () => {
-      expect(await handOffOf(freshFacts())).toEqual({ id: "hand_off_tested", state: "in_progress", detail: { kind: "destination_only" } });
+      expect(await handOffOf(freshFacts())).toEqual({ id: "hand_off_tested", state: "in_progress", detail: { kind: "destination_only", to: "owner" } });
+    });
+
+    it("says where notices go: the owner, the recipients set on the agent, or a webhook alone", async () => {
+      const to = async (destination: HandOffDestination) => (await handOffOf(freshFacts(), destination))?.detail;
+      expect(await to(toOwner)).toEqual({ kind: "destination_only", to: "owner" });
+      expect(await to({ emails: ["duty@stillwater.example"], webhookHost: null, changedAt: null, via: "contact_human" })).toEqual({ kind: "destination_only", to: "recipients" });
+      expect(await to({ emails: ["duty@stillwater.example"], webhookHost: "hooks.stillwater.example", changedAt: null, via: "agent_setting" })).toEqual({ kind: "destination_only", to: "recipients" });
+      expect(await to({ emails: [], webhookHost: "hooks.stillwater.example", changedAt: null, via: "contact_human" })).toEqual({ kind: "destination_only", to: "webhook" });
     });
 
     it.each([
@@ -181,7 +189,7 @@ describe("setup outcomes", () => {
 
     it("does not count a webhook delivered before the destination last changed", async () => {
       const delivered = { host: "hooks.stillwater.example", at: new Date("2026-12-09T09:00:00Z") };
-      expect(await handOffOf(freshFacts({ handOff: { ...noProof, webhookDelivered: [delivered] } }), toWebhook)).toMatchObject({ state: "in_progress", detail: { kind: "destination_only" } });
+      expect(await handOffOf(freshFacts({ handOff: { ...noProof, webhookDelivered: [delivered] } }), toWebhook)).toMatchObject({ state: "in_progress", detail: { kind: "destination_only", to: "webhook" } });
     });
 
     it("does not count a webhook delivered to a host that is no longer the destination", async () => {
@@ -227,7 +235,7 @@ describe("setup outcomes", () => {
       };
       const snapshot = await new SetupOutcomesService({ facts: store, handOff: { describe: described } }).read({ workspaceId: WORKSPACE_ID, dismissed: false });
       expect(described).toHaveBeenCalledTimes(1);
-      expect(outcome(snapshot, "hand_off_tested")?.detail).toEqual({ kind: "destination_only" });
+      expect(outcome(snapshot, "hand_off_tested")?.detail).toEqual({ kind: "destination_only", to: "owner" });
     });
 
     it("answers no_hand_off for a workspace with no agent, whatever the destination says", async () => {

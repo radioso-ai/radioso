@@ -140,7 +140,7 @@ const itemsOf = (content: Omit<JobDescriptionContent, "payload">, taken: JobDesc
     item({
       itemKey: "hand_off", kind: "hand_off", lifecycle: "fixed", excludable: false,
       line: handOff && handOff.places.length > 0 ? handOff.places.join(", ") : null,
-      ...(handOff ? { handOffTested: handOff.tested } : {}),
+      ...(handOff ? { handOffTested: handOff.tested, handOffCheckedAt: handOff.checkedAt.toISOString() } : {}),
     }),
   ];
 };

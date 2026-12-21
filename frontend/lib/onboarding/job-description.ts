@@ -21,6 +21,8 @@ export interface JobDescriptionItem {
   nameTaken: boolean
   /** On the hand-off item: whether a test proved where notices go when the description was drafted. */
   handOffTested?: boolean
+  /** When that was checked (ISO), so the line stays true after a later edit. */
+  handOffCheckedAt?: string
 }
 
 export interface JobDescription {
@@ -54,6 +56,8 @@ const readItem = (value: unknown): JobDescriptionItem | null => {
     origin: typeof value.origin === 'string' ? value.origin : null,
     exactText: typeof value.exactText === 'string' ? value.exactText : null,
     nameTaken: value.nameTaken === true,
+    ...(typeof value.handOffTested === 'boolean' ? { handOffTested: value.handOffTested } : {}),
+    ...(typeof value.handOffCheckedAt === 'string' ? { handOffCheckedAt: value.handOffCheckedAt } : {}),
   }
 }
 
@@ -106,6 +110,13 @@ export const sectionsOf = (description: JobDescription): ItemSection[] => {
     ? [{ id: 'now', items: live }, { id: 'later', items: draft }]
     : [{ id: 'later', items: [...live, ...draft] }]
   return [...sections, { id: 'fixed' as const, items: fixed }].filter((section) => section.items.length > 0)
+}
+
+/** The hand-off row's note: whether a test proved where notices go, dated, since the line outlives later edits. */
+export const handOffNote = (item: JobDescriptionItem, copy: Pick<LaunchCopy, 'jdHandOffTested' | 'jdHandOffUntested' | 'jdDate'>): string => {
+  const date = item.handOffCheckedAt ? copy.jdDate(item.handOffCheckedAt) : ''
+  if (item.handOffTested === true && date) return copy.jdHandOffTested(date)
+  return copy.jdHandOffUntested(date || null)
 }
 
 /** What the card says about an item: its own line, or the kind's label for an item the card words itself. */

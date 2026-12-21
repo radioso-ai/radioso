@@ -2,6 +2,7 @@ import {
   setupOutcomeIds,
   type HandOffDestination,
   type HandOffDestinationPort,
+  type HandOffTarget,
   type OnboardingState,
   type SetupOutcome,
   type SetupOutcomeDetail,
@@ -41,6 +42,9 @@ const materialRead = ({ material }: SetupOutcomeFacts): SetupOutcome => {
 
 const outcomeOf = (state: SetupOutcome["state"], detail: SetupOutcomeDetail): SetupOutcome => ({ id: "hand_off_tested", state, detail });
 
+const handOffTargetOf = (destination: HandOffDestination): HandOffTarget =>
+  destination.emails.length === 0 ? "webhook" : destination.via === "workspace_owner" ? "owner" : "recipients";
+
 const sameAddress = (left: string, right: string): boolean => left.trim().toLowerCase() === right.trim().toLowerCase();
 
 /**
@@ -61,7 +65,7 @@ const handOffTested = (facts: SetupOutcomeFacts, destination: HandOffDestination
     return outcomeOf("done", { kind: "webhook_delivered" });
   }
   if (inboxChoice) return outcomeOf("in_progress", { kind: "inbox_only" });
-  if (latestNotice === null) return outcomeOf("in_progress", { kind: "destination_only" });
+  if (latestNotice === null) return outcomeOf("in_progress", { kind: "destination_only", to: handOffTargetOf(destination) });
   const notice = handOffDeliveryOf(latestNotice.outcome);
   switch (notice.outcome) {
     case "sent": return outcomeOf("in_progress", { kind: "notice_sent" });

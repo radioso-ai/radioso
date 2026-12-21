@@ -365,6 +365,13 @@ components:
               type: string
               format: uuid
               description: "With kind processing_file: the document still being read."
+            to:
+              type: string
+              enum:
+                - owner
+                - recipients
+                - webhook
+              description: "With kind destination_only: where notices go. owner is the workspace owner, recipients are the addresses set on the agent, webhook is a webhook with no address."
             reason:
               type: string
               enum:
@@ -426,7 +433,7 @@ components:
         hasNotifyDeliveryConfirmed:
           type: boolean
           deprecated: true
-          description: "Deprecated: computed from the setup outcomes. True when the latest hand-off notice was sent."
+          description: "Deprecated: computed from the setup outcomes. True when hand-off tested reads notice_sent, received, or webhook_delivered: the latest notice to the current destination went out, or was confirmed or delivered."
         hasCredential:
           type: boolean
         agentId:

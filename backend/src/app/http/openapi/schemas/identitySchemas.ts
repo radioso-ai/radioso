@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { noticeRefusalReasons, setupOutcomeDetailKinds, setupOutcomeIds, setupOutcomeStates } from "../../../../modules/onboarding/contracts/setupOutcomes.js";
+import { handOffTargets, noticeRefusalReasons, setupOutcomeDetailKinds, setupOutcomeIds, setupOutcomeStates } from "../../../../modules/onboarding/contracts/setupOutcomes.js";
 import {
   emailVerificationResendSchema,
   emailVerificationVerifySchema,
@@ -154,6 +154,7 @@ export const registerIdentitySchemas = (registry: OpenAPIRegistry, schemas: Open
         pagesReady: z.number().int().min(0).optional().openapi({ description: "With kind reading: pages read so far." }),
         pagesKnown: z.number().int().min(0).optional().openapi({ description: "With kind reading: pages found so far." }),
         documentId: z.string().uuid().optional().openapi({ description: "With kind processing_file: the document still being read." }),
+        to: z.enum(handOffTargets).optional().openapi({ description: "With kind destination_only: where notices go. owner is the workspace owner, recipients are the addresses set on the agent, webhook is a webhook with no address." }),
         reason: z.enum(noticeRefusalReasons).optional().openapi({ description: "With kind notice_refused: why the notice was not sent." }),
       }).nullable().openapi({ description: "A typed description of what the outcome looks like now; null when the state says it all." }),
     }),
@@ -169,7 +170,7 @@ export const registerIdentitySchemas = (registry: OpenAPIRegistry, schemas: Open
       shouldShowFirstRun: z.boolean().openapi({ description: "True while onboarding.state is eligible or open." }),
       hasDirectivesOrRoutines: z.boolean(),
       hasNotifyDestination: z.boolean().openapi(legacyStep("True when the hand_off_tested outcome has a destination, the workspace owner included.")),
-      hasNotifyDeliveryConfirmed: z.boolean().openapi(legacyStep("True when the latest hand-off notice was sent.")),
+      hasNotifyDeliveryConfirmed: z.boolean().openapi(legacyStep("True when hand-off tested reads notice_sent, received, or webhook_delivered: the latest notice to the current destination went out, or was confirmed or delivered.")),
       hasCredential: z.boolean(),
       agentId: z.string().uuid().nullable().openapi({ description: "The agent the outcomes describe: the agent of the workspace's open onboarding brief, else its default agent." }),
       outcomes: z.array(SetupOutcomeSchema).openapi({ description: "The five setup outcomes in flow order." }),

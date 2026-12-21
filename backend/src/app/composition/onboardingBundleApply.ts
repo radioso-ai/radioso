@@ -182,5 +182,6 @@ export const buildJobDescriptionService = (deps: JobDescriptionCompositionInput)
     ...(deps.handOff ? { handOff: deps.handOff } : {}),
     unitOfWork: { sign: (input) => signJobDescription(deps, input) },
     telemetry: deps.telemetry ?? null,
+    logger: deps.logger,
   });
 };

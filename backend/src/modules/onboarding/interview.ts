@@ -290,7 +290,7 @@ export class OnboardingInterview {
     | { state: "not_ready"; waitingFor: readonly JobDescriptionWait[] }
   > {
     const brief = await this.requireThreadBrief(scope);
-    const draft = await this.deps.jobDescription.draft({ workspaceId: brief.workspaceId, briefId: brief.id });
+    const draft = await this.deps.jobDescription.draft({ workspaceId: brief.workspaceId, briefId: brief.id }, { forDisplay: true });
     if (draft.state === "signed") throw jobDescriptionSigned();
     // A description Ray waits for is offered in the thread by the job that ends the wait.
     await markJobDescriptionAwaited(this.deps.briefs, brief, draft.state === "not_ready");

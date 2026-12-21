@@ -38,7 +38,8 @@ export type SetupOutcomeDetail =
   | { readonly kind: "crawl_failed" }
   | { readonly kind: "nothing_readable" }
   | { readonly kind: "no_hand_off" }
-  | { readonly kind: "destination_only" }
+  /** A destination exists and no notice has gone to it; `to` says where notices go, so the wording is true for a webhook-only agent too. */
+  | { readonly kind: "destination_only"; readonly to: HandOffTarget }
   | { readonly kind: "notice_sent" }
   | { readonly kind: "mail_not_sent" }
   /** A notice was refused or failed; `reason` is the delivery's own outcome, absent on a snapshot older than the field. */
@@ -171,6 +172,10 @@ export interface SetupOutcomeFactsStore {
    */
   read(workspaceId: string, destinationOf: (agentId: string) => Promise<HandOffDestination>): Promise<SetupOutcomeFacts>;
 }
+
+/** Where notices go, as the plan words it: to the workspace owner, to addresses the operator set, or to a webhook alone. */
+export const handOffTargets = ["owner", "recipients", "webhook"] as const;
+export type HandOffTarget = (typeof handOffTargets)[number];
 
 /** Where an agent's hand-offs go right now, asked of the resolver that delivers notices. */
 export interface HandOffDestination {

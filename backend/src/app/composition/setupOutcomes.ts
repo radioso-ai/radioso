@@ -65,6 +65,7 @@ export const buildJobDescriptionHandOff = (input: {
     return {
       places: [...destination.emails, ...(destination.webhookHost === null ? [] : [destination.webhookHost])],
       tested: handOff?.state === "done",
+      checkedAt: new Date(),
     };
   },
 });

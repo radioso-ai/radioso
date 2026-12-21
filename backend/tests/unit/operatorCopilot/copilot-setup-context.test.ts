@@ -155,7 +155,7 @@ describe("workspace setup context contributor", () => {
   it("reports the hand-off as a destination that has not been tested, as a typed detail", async () => {
     const context = new WorkspaceSetupContext({ workspaceSetupState: port(freshSummary({ handOffDestination: true })) });
     const block = await context.contribute(scope());
-    expect((block?.data as { outcomes: unknown[] }).outcomes).toContainEqual({ outcome: "hand_off_tested", status: "in_progress", detail: { kind: "destination_only" } });
+    expect((block?.data as { outcomes: unknown[] }).outcomes).toContainEqual({ outcome: "hand_off_tested", status: "in_progress", detail: { kind: "destination_only", to: "owner" } });
   });
 
   it("lets Ray talk about conversations when the workspace has them on a channel other than the link or embed", async () => {

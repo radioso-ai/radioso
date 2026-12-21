@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { noticeRefusalReasons, setupOutcomeDetailKinds, setupOutcomeIds, type OnboardingState, type SetupOutcome } from "../../onboarding/contracts/setupOutcomes.js";
+import { handOffTargets, noticeRefusalReasons, setupOutcomeDetailKinds, setupOutcomeIds, type OnboardingState, type SetupOutcome } from "../../onboarding/contracts/setupOutcomes.js";
 import type { CopilotToolDescriptor } from "../contracts.js";
 
 /** The setup facts Ray reads: outcomes the server observed, never a count of what the workspace holds. */
@@ -35,7 +35,7 @@ const outcomeSchema = z.object({
   id: z.enum(setupOutcomeIds),
   state: z.enum(["todo", "in_progress", "done"]),
   detail: z.object({
-    kind: z.enum(setupOutcomeDetailKinds), pagesReady: z.number().int().optional(), pagesKnown: z.number().int().optional(), documentId: z.string().optional(), reason: z.enum(noticeRefusalReasons).optional(),
+    kind: z.enum(setupOutcomeDetailKinds), pagesReady: z.number().int().optional(), pagesKnown: z.number().int().optional(), documentId: z.string().optional(), reason: z.enum(noticeRefusalReasons).optional(), to: z.enum(handOffTargets).optional(),
   }).strict().nullable(),
 }).strict();
 

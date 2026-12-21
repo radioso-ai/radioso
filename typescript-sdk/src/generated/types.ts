@@ -6095,6 +6095,11 @@ export interface components {
                  */
                 documentId?: string;
                 /**
+                 * @description With kind destination_only: where notices go. owner is the workspace owner, recipients are the addresses set on the agent, webhook is a webhook with no address.
+                 * @enum {string}
+                 */
+                to?: "owner" | "recipients" | "webhook";
+                /**
                  * @description With kind notice_refused: why the notice was not sent.
                  * @enum {string}
                  */
@@ -6121,7 +6126,7 @@ export interface components {
             hasNotifyDestination: boolean;
             /**
              * @deprecated
-             * @description Deprecated: computed from the setup outcomes. True when the latest hand-off notice was sent.
+             * @description Deprecated: computed from the setup outcomes. True when hand-off tested reads notice_sent, received, or webhook_delivered: the latest notice to the current destination went out, or was confirmed or delivered.
              */
             hasNotifyDeliveryConfirmed: boolean;
             hasCredential: boolean;

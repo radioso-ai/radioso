@@ -30,6 +30,8 @@ export interface JobDescriptionItem {
   readonly nameTaken: boolean;
   /** On the hand-off item only: whether a test proved where notices go when the description was drafted. */
   readonly handOffTested?: boolean;
+  /** On the hand-off item only: when that was checked, so the line stays true after a later edit. */
+  readonly handOffCheckedAt?: string;
 }
 
 /** The proposal's payload: a snapshot of the brief at `briefVersion`. */
@@ -106,6 +108,7 @@ export interface JobDescriptionHandOff {
   /** The addresses and the webhook's host, never the webhook's URL. */
   readonly places: readonly string[];
   readonly tested: boolean;
+  readonly checkedAt: Date;
 }
 
 /** Read when a job description is drafted; the signing does not need it. */
@@ -214,7 +217,8 @@ export interface JobDescriptionAppliedRef {
 
 /** The job description as Ray proposes and applies it. */
 export interface OnboardingBundle {
-  draft(input: { workspaceId: string; briefId: string }): Promise<JobDescriptionDraft>;
+  /** `forDisplay` is the propose and offer path: a ready draft then says where notices go. */
+  draft(input: { workspaceId: string; briefId: string }, options?: { forDisplay?: boolean }): Promise<JobDescriptionDraft>;
   /** The token as the brief and the agent stand now; a proposal built at another token is stale. */
   versionToken(input: { workspaceId: string; briefId: string }): Promise<string>;
   apply(input: {

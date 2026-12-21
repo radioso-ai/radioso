@@ -22,6 +22,16 @@ describe("WorkspaceSessionService", () => {
     });
   });
 
+  it("answers 400, not a database error, when the selection is a route key instead of a workspace id", async () => {
+    const workspaceRepository = new InMemoryWorkspaceRepository();
+    const workspaceSessionService = new WorkspaceSessionService(new WorkspaceService(workspaceRepository, createAuditService()));
+    await workspaceRepository.create("account-1", "Default");
+
+    await expect(
+      workspaceSessionService.resolve({ accountId: "account-1", workspaceId: "stillwater-retreat" }),
+    ).rejects.toMatchObject({ statusCode: 400, code: "bad_request" });
+  });
+
   it("rejects missing workspace selection and unowned workspaces", async () => {
     const workspaceRepository = new InMemoryWorkspaceRepository();
     const workspaceService = new WorkspaceService(workspaceRepository, createAuditService());

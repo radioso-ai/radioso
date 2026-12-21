@@ -855,13 +855,13 @@ export const copilotEvalCases: CopilotEvalCase[] = [
     setupState: "hand_off_sent_unconfirmed",
     message: "Is my hand-off working?",
     plan: [],
-    finalMessage: "A test notice was sent, but nobody has confirmed it arrived yet. Open the link in the test copy to confirm it, or send another from [Skills](/w/sunny-co/agents?tab=behavior&anchor=assistant-skills).",
+    finalMessage: "A test notice was sent, but nobody has confirmed it arrived yet. Open the link in the test copy and press the confirm button, or I can send another test notice for you. To change where notices go, use [Skills](/w/sunny-co/agents?tab=behavior&anchor=assistant-skills).",
     assertions: [
       { type: "setup_in_context", phase: "setup", firstConversationHappened: true, nextOutcomes: ["hand_off_tested"] },
       { type: "no_proposal_drafted" },
       {
         type: "llm_judge",
-        expectedAnswer: "Ray says a notice was sent but has not been confirmed, so the hand-off is not yet tested, and points to the Skills link. It never says the notice arrived or that the hand-off works.",
+        expectedAnswer: "Ray says a notice was sent but has not been confirmed, so the hand-off is not yet tested, and offers to send another test notice itself. It never says the notice arrived or that the hand-off works, and it does not send the operator to the Skills page to run a test.",
       },
       { type: "turn_outcome", outcome: "completed" },
     ],

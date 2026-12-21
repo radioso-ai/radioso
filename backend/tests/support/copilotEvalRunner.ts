@@ -95,7 +95,7 @@ export const COPILOT_EVAL_SETUP_STATES: Record<CopilotEvalSetupState, CopilotWor
   fresh: setupSignals(),
   // Conversations exist (say, on email) but no visitor has used the chat link and the agent is a draft.
   partly_set_up: setupSignals({ readyDocuments: true, conversationsExist: true }),
-  // A hand-off is never proven in this release, so a finished workspace is one whose operator skipped it.
+  // A finished workspace has its setup done or skipped; the operator skipped the hand-off test.
   complete: setupSignals({
     signed: true, readyDocuments: true, firstConversation: true, published: true, handOffDestination: true,
     skippedOutcomes: ["hand_off_tested"], purpose: "Answer product questions", hasDirectivesOrRoutines: true, hasCredential: true,

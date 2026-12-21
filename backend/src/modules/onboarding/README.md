@@ -408,13 +408,19 @@ reads a visitor's words.
   (`webhook_delivered`); the Inbox choice is `in_progress` (`inbox_only`, which guidance
   reports as `skipped`); then the latest test or real notice (`notice_sent`, `mail_not_sent`
   for the `log` driver's `not_dispatched`, `notice_refused` with its `reason`); else
-  `destination_only`. The facts (`SetupOutcomeFacts.handOff`) come from bounded reads on
-  `notification_deliveries_agent_idx`: real notices through their production conversation,
-  test notices (no conversation) without it. `deriveSetupOutcomes` takes the Inbox choice as an
+  `destination_only` (with `to`: `owner`, `recipients` or `webhook`). The facts
+  (`SetupOutcomeFacts.handOff`) are read for the destination the agent has now: mail rows to its
+  addresses and webhook rows to its host only, so a notice sent before the destination changed is
+  neither the latest notice nor proof. A real notice's webhook proof is also bounded by the release
+  its conversation is pinned to. The reads start at `notification_deliveries_agent_idx` (real
+  notices through their production conversation, test notices without it); the walk over one
+  agent's rows is unbounded, and a partial index on `(agent_id, created_at DESC, id DESC) WHERE
+  kind = 'test' OR channel = 'webhook'` is the follow-up that bounds it. `deriveSetupOutcomes` takes the Inbox choice as an
   optional input; the brief has no slot for it yet, so every caller leaves it off.
 - The job description's hand-off item lists where notices go (addresses and the webhook's
-  host, never its URL) and whether setup calls the hand-off tested, read through
-  `JobDescriptionHandOffReader` when a draft is made. It is display only: it is not in the
+  host, never its URL) and whether setup called the hand-off tested, with the day it checked,
+  read through `JobDescriptionHandOffReader` when a ready draft is proposed or offered. A
+  failing read leaves the line out. It is display only: it is not in the
   version token and the signing never reads it.
 - `onboarding.state` is `eligible` (no brief, not dismissed, nothing published,
   nothing counted), `open` (a brief in progress), `done` or `ineligible`. A dismissal

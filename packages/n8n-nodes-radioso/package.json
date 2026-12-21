@@ -48,7 +48,7 @@
     ]
   },
   "devDependencies": {
-    "@n8n/node-cli": "^0.57.4",
+    "@n8n/node-cli": "^0.59.16",
     "@n8n/tournament": "1.16.0",
     "@types/node": "^24.3.0",
     "eslint": "^9.39.0",

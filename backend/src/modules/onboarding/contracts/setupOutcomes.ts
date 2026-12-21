@@ -137,9 +137,14 @@ export interface SetupMaterialFacts {
 export interface HandOffProofFacts {
   /** Addresses a test copy was confirmed at (at most 25, newest first), lowercased. */
   readonly receivedEmails: ReadonlyArray<string>;
-  /** Webhook notices the receiver answered, test or production (at most 10, newest first). */
+  /**
+   * Webhook notices the current host answered after the destination last changed (at most 10,
+   * newest first). `at` is when the notice was created, or for a real notice the earlier of that
+   * and the release its conversation was pinned to being published: a release published before
+   * the change posts through the skill as it was then.
+   */
   readonly webhookDelivered: ReadonlyArray<{ readonly host: string; readonly at: Date }>;
-  /** The latest test or production notice: its stored outcome, as the table holds it, and its channel. */
+  /** The latest test or production notice to the current destination: its stored outcome, as the table holds it, and its channel. */
   readonly latestNotice: { readonly outcome: string; readonly channel: NoticeChannel } | null;
 }
 
@@ -159,7 +164,12 @@ export interface SetupOutcomeFacts {
 
 /** The rows setup is read from. Every read is scoped to the workspace and, where it names one, the agent. */
 export interface SetupOutcomeFactsStore {
-  read(workspaceId: string): Promise<SetupOutcomeFacts>;
+  /**
+   * `destinationOf` says where the setup agent's hand-offs go now, once the store has found the
+   * agent: the delivery log is read only for that destination, so a notice sent elsewhere before
+   * the destination changed is neither proof nor the latest notice.
+   */
+  read(workspaceId: string, destinationOf: (agentId: string) => Promise<HandOffDestination>): Promise<SetupOutcomeFacts>;
 }
 
 /** Where an agent's hand-offs go right now, asked of the resolver that delivers notices. */

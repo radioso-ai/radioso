@@ -163,6 +163,7 @@ describeIntegration("setup outcomes (Postgres)", () => {
     it("reads the latest notice across both channels, a webhook post being a notice too", async () => {
       await database.query("DELETE FROM notification_deliveries WHERE workspace_id = $1", [workspaceId]);
       const visitor = await insertConversation({ channel: "anonymous", messages: [{ role: "user" }] });
+      destination = { emails: [OWNER], webhookHost: "hooks.stillwater.example", changedAt: null, via: "agent_setting" };
       await insertDelivery(visitor, "not_dispatched");
       await new Promise((resolve) => setTimeout(resolve, 5));
       await database.query(
@@ -179,44 +180,63 @@ describeIntegration("setup outcomes (Postgres)", () => {
       );
       const clear = () => database.query("DELETE FROM notification_deliveries WHERE workspace_id = $1", [workspaceId]);
 
+      const scopeOf = (overrides: Partial<HandOffDestination>): HandOffDestination => ({ emails: [], webhookHost: null, changedAt: null, via: "contact_human", ...overrides });
+      const proofFor = (dest: HandOffDestination) => facts.read(workspaceId, async () => dest).then((read) => read.handOff);
+
       it("reads a test copy that was received, with no conversation and without the production join", async () => {
         await clear();
         await insertTest({ email: "jo@stillwater.example", receivedAt: new Date() });
         await insertTest({ email: "unopened@stillwater.example" });
         await insertTest({ email: "other-agent@stillwater.example", receivedAt: new Date(), agent: otherAgentId });
-        expect((await facts.read(workspaceId)).handOff.receivedEmails).toEqual(["jo@stillwater.example"]);
-        destination = { emails: ["jo@stillwater.example"], webhookHost: null, changedAt: null, via: "contact_human" };
+        destination = scopeOf({ emails: ["jo@stillwater.example"] });
+        expect((await proofFor(destination)).receivedEmails).toEqual(["jo@stillwater.example"]);
         expect(outcome(await read(), "hand_off_tested")).toEqual({ id: "hand_off_tested", state: "done", detail: { kind: "received" } });
       });
 
-      it("drops the proof once the address is no longer in the destination", async () => {
-        destination = { emails: [OWNER], webhookHost: null, changedAt: null, via: "contact_human" };
+      it("drops the proof once the address is no longer in the destination, and keeps it while it is", async () => {
+        destination = scopeOf({ emails: [OWNER] });
         expect(outcome(await read(), "hand_off_tested").state).toBe("in_progress");
+        destination = scopeOf({ emails: ["jo@stillwater.example", OWNER] });
+        expect(outcome(await read(), "hand_off_tested").detail).toEqual({ kind: "received" });
       });
 
       it("reads the latest test notice as the notice, and an unopened copy as sent", async () => {
         await clear();
+        destination = scopeOf({ emails: [OWNER, "wait@stillwater.example"] });
         await insertTest({ email: OWNER, outcome: "sent" });
         expect(outcome(await read(), "hand_off_tested").detail).toEqual({ kind: "notice_sent" });
-        const requestId = randomUUID();
-        await insertTest({ email: "wait@stillwater.example", outcome: "skipped_unconfirmed", requestId, createdAt: new Date(Date.now() + 50) });
+        await insertTest({ email: "wait@stillwater.example", outcome: "skipped_unconfirmed", createdAt: new Date(Date.now() + 50) });
         expect(outcome(await read(), "hand_off_tested").detail).toEqual({ kind: "notice_refused", reason: "skipped_unconfirmed" });
       });
 
-      it("reads a webhook the receiver answered, test or production, only for the current host and after the change", async () => {
+      it("reads a notice sent to an address or host that is no longer the destination as no notice at all", async () => {
+        await clear();
+        await insertTest({ email: OWNER, outcome: "sent" });
+        await insertTest({ webhookHost: "old.stillwater.example", outcome: "sent" });
+        destination = scopeOf({ emails: ["duty@stillwater.example"] });
+        expect(outcome(await read(), "hand_off_tested").detail).toEqual({ kind: "destination_only" });
+        destination = scopeOf({ webhookHost: "hooks.stillwater.example", changedAt: new Date(Date.now() - 60_000) });
+        expect(outcome(await read(), "hand_off_tested").detail).toEqual({ kind: "destination_only" });
+        destination = scopeOf({ emails: [OWNER] });
+        expect(outcome(await read(), "hand_off_tested").detail).toEqual({ kind: "notice_sent" });
+      });
+
+      it("reads a webhook the receiver answered only for the current host and after the change, whatever old-host traffic follows", async () => {
         await clear();
         const changedAt = new Date(Date.now() - 60_000);
-        destination = { emails: [], webhookHost: "hooks.stillwater.example", changedAt, via: "contact_human" };
-        await insertTest({ webhookHost: "old.stillwater.example", createdAt: new Date() });
+        destination = scopeOf({ webhookHost: "hooks.stillwater.example", changedAt });
         await insertTest({ webhookHost: "hooks.stillwater.example", createdAt: new Date(changedAt.getTime() - 1000) });
         expect(outcome(await read(), "hand_off_tested").state).toBe("in_progress");
-        await insertTest({ webhookHost: "hooks.stillwater.example", createdAt: new Date() });
+        await insertTest({ webhookHost: "hooks.stillwater.example", createdAt: new Date(Date.now() - 5000) });
+        // Twelve newer deliveries to an old host must not push the current host's proof out of the read.
+        for (let index = 0; index < 12; index += 1) await insertTest({ webhookHost: "old.stillwater.example", createdAt: new Date(Date.now() - index * 10) });
+        expect((await proofFor(destination)).webhookDelivered.map((entry) => entry.host)).toEqual(["hooks.stillwater.example"]);
         expect(outcome(await read(), "hand_off_tested")).toEqual({ id: "hand_off_tested", state: "done", detail: { kind: "webhook_delivered" } });
       });
 
       it("counts a production webhook through its production conversation, and not one of an operator test conversation", async () => {
         await clear();
-        destination = { emails: [], webhookHost: "hooks.stillwater.example", changedAt: null, via: "agent_setting" };
+        destination = scopeOf({ webhookHost: "hooks.stillwater.example", via: "agent_setting" });
         const probe = await insertConversation({ channel: "operator_copilot_probe", purpose: "operator_test" });
         const insertWebhook = (conversationId: string) => database.query(
           "INSERT INTO notification_deliveries (workspace_id, agent_id, conversation_id, request_id, kind, channel, webhook_host, outcome) VALUES ($1,$2,$3,$4,'handoff','webhook','hooks.stillwater.example','sent')",
@@ -228,28 +248,60 @@ describeIntegration("setup outcomes (Postgres)", () => {
         expect(outcome(await read(), "hand_off_tested").detail).toEqual({ kind: "webhook_delivered" });
       });
 
+      it("bounds a production webhook by the release its conversation is pinned to", async () => {
+        await clear();
+        const changedAt = new Date(Date.now() - 60_000);
+        destination = scopeOf({ webhookHost: "hooks.stillwater.example", changedAt });
+        const release = async (publishedAt: Date) => {
+          const id = randomUUID();
+          await database.query(
+            "INSERT INTO agent_revisions (id, agent_id, workspace_id, snapshot, source_draft_generation, published_at, published_version) VALUES ($1,$2,$3,'{}'::jsonb,1,$4,(SELECT coalesce(max(published_version), 0) + 1 FROM agent_revisions WHERE agent_id = $2))",
+            [id, agentId, workspaceId, publishedAt],
+          );
+          return id;
+        };
+        const pinned = async (revisionId: string) => {
+          const conversationId = await insertConversation({ channel: "anonymous", messages: [{ role: "user" }] });
+          await database.query("UPDATE conversations SET agent_revision_id = $1 WHERE id = $2", [revisionId, conversationId]);
+          await database.query(
+            "INSERT INTO notification_deliveries (workspace_id, agent_id, conversation_id, request_id, kind, channel, webhook_host, outcome) VALUES ($1,$2,$3,$4,'handoff','webhook','hooks.stillwater.example','sent')",
+            [workspaceId, agentId, conversationId, randomUUID()],
+          );
+        };
+        // Delivered now, but through a release published before the destination changed.
+        await pinned(await release(new Date(changedAt.getTime() - 3_600_000)));
+        expect(outcome(await read(), "hand_off_tested").state).toBe("in_progress");
+        await pinned(await release(new Date(changedAt.getTime() + 1000)));
+        expect(outcome(await read(), "hand_off_tested").detail).toEqual({ kind: "webhook_delivered" });
+      });
+
       it("bounds each read, whatever the log holds", async () => {
         await clear();
-        for (let index = 0; index < 30; index += 1) await insertTest({ email: `copy${index}@stillwater.example`, receivedAt: new Date(), createdAt: new Date(Date.now() - index * 1000) });
-        const proof = (await facts.read(workspaceId)).handOff;
+        const emails = Array.from({ length: 30 }, (_, index) => `copy${index}@stillwater.example`);
+        for (const [index, email] of emails.entries()) await insertTest({ email, receivedAt: new Date(), createdAt: new Date(Date.now() - index * 1000) });
+        const proof = await proofFor(scopeOf({ emails }));
         expect(proof.receivedEmails).toHaveLength(25);
         expect(proof.receivedEmails[0]).toBe("copy0@stillwater.example");
       });
 
-      it("reads from notification_deliveries_agent_idx, never a sequential scan of the table", async () => {
-        const plan = await database.withTransaction(async (client) => {
-          await client.query("SET LOCAL enable_seqscan = off");
-          const result = await client.query<{ "QUERY PLAN": string }>(
-            "EXPLAIN SELECT nd.request_id, nd.outcome, nd.channel FROM notification_deliveries nd LEFT JOIN conversations c ON c.id = nd.conversation_id WHERE nd.workspace_id = $1 AND nd.agent_id = $2 AND nd.kind IN ('handoff','contact_request','test') AND (nd.kind = 'test' OR (c.workspace_id = $1 AND c.purpose = 'production')) ORDER BY nd.created_at DESC, nd.id DESC LIMIT 10",
-            [workspaceId, agentId],
-          );
-          return result.rows;
-        });
-        expect(plan.map((row) => row["QUERY PLAN"]).join("\n")).toContain("notification_deliveries_agent_idx");
+      it("plans every read through notification_deliveries_agent_idx, never a sequential scan of the table", async () => {
+        const queries = facts.handOffQueries({ workspaceId, agentId, destination: scopeOf({ emails: [OWNER], webhookHost: "hooks.stillwater.example", changedAt: new Date() }) });
+        for (const [name, query] of Object.entries(queries)) {
+          expect(query, name).not.toBeNull();
+          const compiled = query!.compile();
+          const plan = await database.withTransaction(async (client) => {
+            await client.query("SET LOCAL enable_seqscan = off");
+            const result = await client.query<{ "QUERY PLAN": string }>(`EXPLAIN ${compiled.sql}`, [...compiled.parameters]);
+            return result.rows.map((row) => row["QUERY PLAN"]).join("\n");
+          });
+          expect(plan, name).toContain("notification_deliveries_agent_idx");
+          expect(plan, name).not.toMatch(/Seq Scan on notification_deliveries/u);
+        }
       });
     });
 
     it("ignores a delivery of an operator test conversation and one of another agent", async () => {
+      destination = { emails: [OWNER], webhookHost: null, changedAt: null, via: "workspace_owner" };
       const probe = await insertConversation({ channel: "operator_copilot_probe", purpose: "operator_test" });
       await database.query("DELETE FROM notification_deliveries WHERE workspace_id = $1", [workspaceId]);
       await insertDelivery(probe, "sent");
@@ -368,7 +420,7 @@ describeIntegration("setup outcomes (Postgres)", () => {
   describe("production conversations and bounded reads (unrun locally: needs the integration database)", () => {
     const busyWorkspaceId = randomUUID();
     const busyAgentId = randomUUID();
-    const busyFacts = () => facts.read(busyWorkspaceId);
+    const busyFacts = () => facts.read(busyWorkspaceId, async () => ({ emails: [OWNER], webhookHost: null, changedAt: null, via: "workspace_owner" }));
 
     beforeAll(async () => {
       await database.query("INSERT INTO workspaces (id, account_id, name, public_route_key) VALUES ($1,$2,$3,$4)", [busyWorkspaceId, accountId, "Busy", `busy-${busyWorkspaceId}`]);

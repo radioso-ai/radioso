@@ -10,21 +10,12 @@ import type { CopilotContextBlock, CopilotContextContributor, CopilotContextScop
 /** What Ray needs to know about setup, derived from the five outcomes and nothing else. */
 export type WorkspaceSetupGuidance = SetupGuidance;
 
-/**
- * An untested hand-off steers setup only while setup is in progress: a workspace whose brief
- * completed setup (`done`), or that went live without one (`ineligible`), is never taken back into
- * setup because its owner-fallback destination was never tested. The other outcomes stay as before.
- */
-const actionableOutcomesFor = (onboardingState: CopilotWorkspaceSetupSignals["setup"]["onboarding"]["state"]) =>
-  onboardingState === "done" || onboardingState === "ineligible"
-    ? copilotActionableSetupOutcomes.filter((outcome) => outcome !== "hand_off_tested")
-    : copilotActionableSetupOutcomes;
-
 export const deriveWorkspaceSetupGuidance = (summary: CopilotWorkspaceSetupSignals): WorkspaceSetupGuidance =>
   deriveSetupGuidance(summary.setup, {
     dismissed: summary.setup.dismissed,
     skippedOutcomes: summary.setup.skippedOutcomes,
-    actionable: actionableOutcomesFor(summary.setup.onboarding.state),
+    actionable: copilotActionableSetupOutcomes,
+    onboardingState: summary.setup.onboarding.state,
     conversationsExist: summary.hasProductionConversation,
   });
 

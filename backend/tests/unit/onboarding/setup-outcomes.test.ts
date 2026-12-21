@@ -217,6 +217,19 @@ describe("setup outcomes", () => {
       });
     });
 
+    it("reads the delivery log for the destination it describes, describing it once for the log and the rule", async () => {
+      const described = vi.fn(async () => toOwner);
+      const store: SetupOutcomeFactsStore = {
+        read: vi.fn(async (_workspaceId, destinationOf) => {
+          expect(await destinationOf(AGENT_ID)).toBe(toOwner);
+          return freshFacts();
+        }),
+      };
+      const snapshot = await new SetupOutcomesService({ facts: store, handOff: { describe: described } }).read({ workspaceId: WORKSPACE_ID, dismissed: false });
+      expect(described).toHaveBeenCalledTimes(1);
+      expect(outcome(snapshot, "hand_off_tested")?.detail).toEqual({ kind: "destination_only" });
+    });
+
     it("answers no_hand_off for a workspace with no agent, whatever the destination says", async () => {
       expect(await handOffOf(freshFacts({ agentId: null }), toOwner)).toEqual({ id: "hand_off_tested", state: "todo", detail: { kind: "no_hand_off" } });
     });
@@ -313,6 +326,16 @@ describe("setup guidance", () => {
     expect(guidance.outcomes.find((entry) => entry.outcome === "hand_off_tested")).toMatchObject({ status: "skipped", detail: { kind: "inbox_only" } });
     expect(guidance.phase).toBe("open");
     expect(guidance.nextOutcomes).toEqual([]);
+  });
+
+  it.each(["done", "ineligible"] as const)("never reopens setup for an untested hand-off once onboarding is %s", async (onboardingState) => {
+    const snapshot = await snapshotOf(freshFacts({ live: { published: true, hasPublicDoor: true }, hasFirstConversation: true, material: { ...freshFacts().material, hasReadyDocument: true } }), { destination: true });
+    const guidance = guide(snapshot, { actionable: ["material_read", "hand_off_tested", "live", "first_conversation"], onboardingState });
+    expect(guidance.outcomes.find((entry) => entry.outcome === "hand_off_tested")?.status).toBe("in_progress");
+    expect(guidance.phase).toBe("open");
+    expect(guidance.nextOutcomes).toEqual([]);
+    // Still offered while onboarding is open, and the other outcomes are unaffected either way.
+    expect(guide(snapshot, { actionable: ["hand_off_tested"], onboardingState: "open" }).nextOutcomes).toEqual(["hand_off_tested"]);
   });
 
   it("offers hand_off_tested while it is in progress and actionable", async () => {

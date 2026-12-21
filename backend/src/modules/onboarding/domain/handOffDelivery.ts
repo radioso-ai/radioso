@@ -29,16 +29,26 @@ interface NoticeRow {
 }
 
 /**
+ * How well a row speaks for its notice: a mail that went out names the person it reached, then a
+ * webhook that answered, then a mail only recorded (the `log` driver still gets its mail-setup
+ * hint), then the rest.
+ */
+const noticeRank = (row: NoticeRow): number => {
+  if (row.outcome === "sent") return row.channel === "email" ? 0 : 1;
+  return row.outcome === "not_dispatched" ? 2 : 3;
+};
+
+/**
  * The latest notice among delivery rows listed newest first. One notice leaves a row per address
- * and one for its webhook, so the rows that share the newest row's request are one notice, and it
- * counts as sent when any of its copies went out: a notice that reached the webhook is not "not
- * sent" because its mail was recorded only. Otherwise the newest row speaks for it.
+ * and one for its webhook, so the rows that share the newest row's request are one notice, and the
+ * row that speaks for it is the best by `noticeRank`, the newest among equals.
  */
 export const latestNoticeOf = <Row extends NoticeRow>(rows: ReadonlyArray<Row>): Row | null => {
   const [newest] = rows;
   if (newest === undefined) return null;
-  const notice = rows.filter((row) => row.requestId === newest.requestId);
-  return notice.find((row) => row.outcome === "sent") ?? newest;
+  return rows
+    .filter((row) => row.requestId === newest.requestId)
+    .reduce((best, row) => (noticeRank(row) < noticeRank(best) ? row : best));
 };
 
 /** What the first conversation's card says about the conversation's hand-off. */

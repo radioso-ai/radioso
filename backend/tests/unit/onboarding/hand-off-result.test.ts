@@ -69,6 +69,15 @@ describe("latestNoticeOf", () => {
     expect(latestNoticeOf([row("b", "not_dispatched"), row("b", "sent", "webhook"), row("a", "failed")])).toEqual(row("b", "sent", "webhook"));
   });
 
+  it("names the person: a sent mail speaks for the notice before a sent webhook, whatever their order", () => {
+    expect(latestNoticeOf([row("b", "sent", "webhook"), row("b", "sent", "email")])).toEqual(row("b", "sent", "email"));
+  });
+
+  it("keeps the mail-setup hint: a recorded mail outranks a failed webhook, and a failed row never beats it", () => {
+    expect(latestNoticeOf([row("b", "failed", "webhook"), row("b", "not_dispatched", "email")])).toEqual(row("b", "not_dispatched", "email"));
+    expect(latestNoticeOf([row("b", "not_dispatched", "email"), row("b", "failed", "webhook")])).toEqual(row("b", "not_dispatched", "email"));
+  });
+
   it("falls back to the newest row of a notice none of whose copies went out", () => {
     expect(latestNoticeOf([row("b", "skipped_unconfirmed"), row("b", "skipped_cap")])).toEqual(row("b", "skipped_unconfirmed"));
   });

@@ -105,8 +105,15 @@ export class SetupOutcomesService implements SetupOutcomesReader {
   constructor(private readonly deps: { readonly facts: SetupOutcomeFactsStore; readonly handOff: HandOffDestinationPort }) {}
 
   async read(input: { readonly workspaceId: string; readonly dismissed: boolean }): Promise<SetupOutcomesSnapshot> {
-    const facts = await this.deps.facts.read(input.workspaceId);
-    const destination = facts.agentId === null ? NO_DESTINATION : await this.deps.handOff.describe({ workspaceId: input.workspaceId, agentId: facts.agentId });
+    // One description serves both the delivery-log read and the rule.
+    const described = new Map<string, Promise<HandOffDestination>>();
+    const destinationOf = (agentId: string): Promise<HandOffDestination> => {
+      const known = described.get(agentId) ?? this.deps.handOff.describe({ workspaceId: input.workspaceId, agentId });
+      described.set(agentId, known);
+      return known;
+    };
+    const facts = await this.deps.facts.read(input.workspaceId, destinationOf);
+    const destination = facts.agentId === null ? NO_DESTINATION : await destinationOf(facts.agentId);
     return {
       agentId: facts.agentId,
       briefId: facts.brief?.id ?? null,
@@ -156,7 +163,14 @@ const NEXT_OUTCOME_LIMIT = 3;
  */
 export const deriveSetupGuidance = (
   snapshot: Pick<SetupOutcomesSnapshot, "outcomes">,
-  options: { readonly dismissed: boolean; readonly skippedOutcomes: ReadonlyArray<SetupOutcomeId>; readonly actionable: ReadonlyArray<SetupOutcomeId>; readonly conversationsExist: boolean },
+  options: {
+    readonly dismissed: boolean;
+    readonly skippedOutcomes: ReadonlyArray<SetupOutcomeId>;
+    readonly actionable: ReadonlyArray<SetupOutcomeId>;
+    readonly conversationsExist: boolean;
+    /** Where the workspace's onboarding stands; a workspace whose setup is over is never taken back into it for the hand-off test. */
+    readonly onboardingState?: OnboardingState;
+  },
 ): SetupGuidance => {
   const outcomes = snapshot.outcomes.map(({ id, state, detail }) => ({
     outcome: id,
@@ -165,8 +179,12 @@ export const deriveSetupGuidance = (
     // The Inbox choice is a choice, not a proof: it is reported as skipped so it never holds setup open.
     status: state === "done" ? "done" as const : options.skippedOutcomes.includes(id) || detail?.kind === "inbox_only" ? "skipped" as const : state === "in_progress" ? "in_progress" as const : "todo" as const,
   }));
+  // An untested hand-off steers setup only while setup is in progress: a workspace whose brief
+  // completed setup (`done`), or that went live without one (`ineligible`), keeps its owner-fallback
+  // destination untested without being reopened. The other outcomes stay as they were.
+  const setupOver = options.onboardingState === "done" || options.onboardingState === "ineligible";
   const completable = outcomes
-    .filter((entry) => (entry.status === "todo" || entry.status === "in_progress") && options.actionable.includes(entry.outcome))
+    .filter((entry) => (entry.status === "todo" || entry.status === "in_progress") && options.actionable.includes(entry.outcome) && !(setupOver && entry.outcome === "hand_off_tested"))
     .map((entry) => entry.outcome);
   const phase = !options.dismissed && completable.length > 0 ? "setup" : "open";
   return {

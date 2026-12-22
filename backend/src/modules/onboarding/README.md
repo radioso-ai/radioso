@@ -138,7 +138,10 @@ enums only. A job whose precondition is gone is skipped with a typed reason.
   `first_answer`; a cited source whose URL runs past 2,048 characters is kept
   without its URL and counted. A retry reads a completed turn back, waits on a
   running one, and retries a failed one: the first retry comes after 20 seconds,
-  the second after 330, past Test Chat's 300-second lease. A usage-limit refusal or
+  the second after 330, past Test Chat's 300-second lease. Before it asks, the job
+  claims a turn from `OnboardingTurnRoom` under the turn's own key, so a retry costs
+  nothing; a `turn_cap` refusal ends the answer as `usage_limit` without asking the
+  draft. A usage-limit refusal or
   a dead letter records `observed.firstAnswerEnded` for the question it ran, and
   only while that question is still the brief's; the gate then reads closed with
   `usage_limit` or `answer_failed` until the operator records the question again,
@@ -287,8 +290,12 @@ the result carries `followUp: "side_effects_incomplete"`.
 
 `interview.ts` is the brief as its Ray conversation works it. A turn runs in the
 onboarding mode while an open brief is bound to that conversation and to the
-operator taking the turn; the mode carries every onboarding conversation of the
-workspace, which the onboarding turn cap counts across. Each turn reads
+operator taking the turn. The onboarding turn cap is one count: the operator
+messages in the workspace's brief threads plus the probe turns on its briefs
+(`observed.probeTurns`, one key per claimed turn). The mode port's
+`onboardingTurnsUsed` and `OnboardingTurnRoom.claim` (`contracts/turnRoom.ts`) both
+read it through `OnboardingTurnLedgerRepository`, and a claim runs under a
+workspace lock so parallel probes cannot pass the limit together. Each turn reads
 `OnboardingRayContext`: the brief's outcomes, sources and their reading states,
 slot summaries (300 characters at most), the first-answer gate, the card the brief
 waits on (`openCard`), the cards Ray may show next (`allowedCards`), the name the

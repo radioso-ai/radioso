@@ -23,7 +23,8 @@ export type OnboardingSkipReason =
   | "stale_answer"
   | "stale_conversation"
   | "limited_by_plan"
-  | "usage_limit";
+  | "usage_limit"
+  | "turn_cap";
 
 export type OnboardingJobResult = { readonly outcome: "completed" } | { readonly outcome: "skipped"; readonly reason: OnboardingSkipReason };
 

@@ -165,7 +165,7 @@ describe("workspace setup context contributor", () => {
   it("leaves an onboarding thread to the brief's own block", async () => {
     const setupPort = port(freshSummary());
     const context = new WorkspaceSetupContext({ workspaceSetupState: setupPort });
-    expect(await context.contribute(scope(undefined, { mode: "onboarding", briefId: "brief-1", threadIds: ["conversation-1"] }))).toBeNull();
+    expect(await context.contribute(scope(undefined, { mode: "onboarding", briefId: "brief-1" }))).toBeNull();
     expect(setupPort.getSetupSignals).not.toHaveBeenCalled();
   });
 

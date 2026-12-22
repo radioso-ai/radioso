@@ -65,6 +65,7 @@ const toObserved = (value: unknown): BriefObserved => {
   const firstAnswerEnded = toFirstAnswerEnded(raw.firstAnswerEnded);
   const notesIngestEnded = toNotesIngestEnded(raw.notesIngestEnded);
   const cardAnswers = toCardAnswers(raw.cardAnswers);
+  const probeTurns = stringList(raw.probeTurns);
   return {
     ...(outcomes ? { outcomes } : {}),
     ...(firstReadDocumentIds ? { firstReadDocumentIds } : {}),
@@ -73,6 +74,7 @@ const toObserved = (value: unknown): BriefObserved => {
     ...(firstAnswerEnded ? { firstAnswerEnded } : {}),
     ...(notesIngestEnded ? { notesIngestEnded } : {}),
     ...(cardAnswers ? { cardAnswers } : {}),
+    ...(probeTurns ? { probeTurns } : {}),
     ...(raw.jobDescriptionAwaited === true ? { jobDescriptionAwaited: true as const } : {}),
   };
 };
@@ -167,11 +169,6 @@ export class OnboardingBriefRepository implements BriefStore, BriefSigning {
   async findByConversation({ workspaceId, conversationId }: { workspaceId: string; conversationId: string }): Promise<BriefRecord | null> {
     const row = await this.db.selectFrom("onboarding_briefs").selectAll().where("workspace_id", "=", workspaceId).where("copilot_conversation_id", "=", conversationId).executeTakeFirst();
     return row ? toBrief(row) : null;
-  }
-
-  async listConversationIds(workspaceId: string): Promise<string[]> {
-    const rows = await this.db.selectFrom("onboarding_briefs").select("copilot_conversation_id").where("workspace_id", "=", workspaceId).where("copilot_conversation_id", "is not", null).execute();
-    return rows.flatMap((row) => (row.copilot_conversation_id ? [row.copilot_conversation_id] : []));
   }
 
   async bindConversation({ briefId, conversationId }: { briefId: string; conversationId: string }): Promise<boolean> {

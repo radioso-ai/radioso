@@ -3,6 +3,7 @@ export { SetupOutcomesService, deriveSetupGuidance, deriveSetupOutcomes, legacyS
 export type { SetupGuidance } from "./setupOutcomes.js";
 export * from "./contracts/briefs.js";
 export * from "./contracts/reading.js";
+export * from "./contracts/turnRoom.js";
 export { OnboardingService, type AddSourceInput, type BriefAnswerInput } from "./briefService.js";
 export { answerableSlotKeys, answerTextMaxLength, type AnswerableSlotKey } from "./contracts/slots.js";
 export type { OnboardingObservability } from "./observability.js";

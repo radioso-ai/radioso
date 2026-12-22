@@ -30,7 +30,7 @@ describe("whyOfTurn", () => {
     ["coverage was not assessed, and it cites a source", { grounding: "grounded", citationCount: 1 }, "answered"],
     ["coverage was not assessed, and it cites nothing", { grounding: "grounded" }, "answered_without_sources"],
   ])("%s", (_name, given, why) => {
-    expect(whyOfTurn(facts(given), 0)).toBe(why);
+    expect(whyOfTurn(facts(given), 99)).toBe(why);
   });
 
   it("puts a hand-off before a conflicting-evidence verdict, and a conflict before a scope boundary", () => {

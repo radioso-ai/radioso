@@ -473,7 +473,7 @@ describe("TrustedTestExecutionRunnerAdapter", () => {
   it("reports the replay's typed facts with the answer: coverage, grounding, decline reason, routine and citation count", async () => {
     const declined = {
       answer: "I could not find that.", messageId: "ephemeral-message", continuation,
-      groundingSummary: { protocolVersion: 2, parseStatus: "valid_v2", verdict: "no_support", claimCount: 0, sourcedClaimCount: 0, unsourcedClaimCount: 0, invalidSourceCount: 0, assertionMismatch: false, declineReason: "content_gap" },
+      grounding: "no_support", declineReason: "content_gap",
       turnTrace: {
         version: 1,
         spine: { traceId: "t", startedAt: "2026-12-22T10:00:00.000Z", stages: [{ id: "answer_coverage_head", kind: "answer_coverage_head", status: "applied", outputs: { availability: "assessed", coverage: "unanswered", reason: "insufficient_evidence" } }] },

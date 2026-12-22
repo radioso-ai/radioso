@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { declineReasonOfSkillOutcome, SKILL_TURN_OUTCOME } from "../../src/modules/chat/services/assistantTurnOutcomeTypes.js";
 import type { TurnTraceEnvelope } from "../../src/modules/chat/services/turnTraceEnvelope.js";
-import { testTurnFactsOfReplay } from "../../src/modules/chat/services/testTurnFacts.js";
+import { replayTurnReport, testTurnFactsOfReplay } from "../../src/modules/chat/services/testTurnFacts.js";
 import { parseTestTurnFacts, type TestTurnFacts } from "../../src/shared/domain/testTurnFacts.js";
 
 const trace = (stages: ConversationTraceStage[]): TurnTraceEnvelope => ({
@@ -25,10 +25,6 @@ const grounding = (verdict: "grounded" | "degraded" | "no_support", declineReaso
 
 const cite = { documentId: "doc-1", chunkId: "chunk-1", title: "Parking", sourceUrl: null } as never;
 
-const routineState = (status: "active" | "completed") => ({
-  kind: "save" as const,
-  state: { sessionId: "s", routineId: "r", path: ["ask"], variables: {}, status },
-});
 
 describe("testTurnFactsOfReplay", () => {
   it("reads a grounded answer: its coverage, its verdict and how many sources it cites", () => {
@@ -47,7 +43,7 @@ describe("testTurnFactsOfReplay", () => {
 
   it("reads a no-context decline: unanswered, no support, a content gap, nothing cited", () => {
     expect(testTurnFactsOfReplay({
-      groundingSummary: grounding("no_support", "content_gap"),
+      grounding: "no_support",
       declineReason: "content_gap",
       turnTrace: trace([assessed("unanswered", "insufficient_evidence")]),
     })).toEqual<TestTurnFacts>({
@@ -62,7 +58,7 @@ describe("testTurnFactsOfReplay", () => {
   it("reads conflicting evidence from the coverage head", () => {
     const facts = testTurnFactsOfReplay({
       citations: [cite],
-      groundingSummary: grounding("degraded"),
+      grounding: "degraded",
       turnTrace: trace([assessed("partial", "conflicting_evidence")]),
     });
     expect(facts.coverage).toEqual({ coverage: "partial", reason: "conflicting_evidence" });
@@ -88,24 +84,28 @@ describe("testTurnFactsOfReplay", () => {
   });
 
   it("reads a routine that is still collecting details", () => {
-    expect(testTurnFactsOfReplay({ routineStateTransition: routineState("active") }).routine).toBe("collecting");
+    expect(testTurnFactsOfReplay({ routineEnd: "collecting" }).routine).toBe("collecting");
   });
 
   it("reads a routine that ended by handing the conversation to a person", () => {
     const facts = testTurnFactsOfReplay({
-      routineStateTransition: routineState("completed"),
+      routineEnd: "completed",
       handoff: { routineId: "r", stepId: "end", terminalKind: "handoff", collected: {} } as never,
     });
     expect(facts.routine).toBe("handed_off");
   });
 
   it("reads a routine that ended without a hand-off as completed", () => {
-    expect(testTurnFactsOfReplay({ routineStateTransition: routineState("completed") }).routine).toBe("completed");
+    expect(testTurnFactsOfReplay({ routineEnd: "completed" }).routine).toBe("completed");
   });
 
-  it("reads a routine that was cleared, or none at all, as none", () => {
-    expect(testTurnFactsOfReplay({ routineStateTransition: { kind: "clear", sessionId: "s" } }).routine).toBe("none");
-    expect(testTurnFactsOfReplay({ routineStateTransition: null }).routine).toBe("none");
+  it("reads no routine as none", () => {
+    expect(testTurnFactsOfReplay({}).routine).toBe("none");
+  });
+
+  it("prefers the presented answer's grounding verdict, which a system-composed decline carries without a summary", () => {
+    expect(testTurnFactsOfReplay({ grounding: "no_support" }).grounding).toBe("no_support");
+    expect(testTurnFactsOfReplay({ grounding: "degraded", groundingSummary: grounding("grounded") }).grounding).toBe("degraded");
   });
 
   it("reads a decline the grounding summary does not carry from the turn's own decline reason", () => {
@@ -116,6 +116,23 @@ describe("testTurnFactsOfReplay", () => {
   it("never carries the answer, a quote or a title", () => {
     const facts = testTurnFactsOfReplay({ citations: [cite], groundingSummary: grounding("grounded"), turnTrace: trace([assessed("answered", "sufficient_evidence")]) });
     expect(JSON.stringify(facts)).not.toContain("Parking");
+  });
+});
+
+describe("replayTurnReport", () => {
+  const saved = (status: "active" | "completed") => ({ kind: "save" as const, state: { sessionId: "s", routineId: "r", path: ["ask"], variables: { secret: "x" }, status } });
+
+  it("reports only enums: where the routine ended up, why the turn declined, and its grounding verdict", () => {
+    expect(replayTurnReport({ skillName: "assistant.chat", skillOutcome: "x" }, saved("active"))).toEqual({ routineEnd: "collecting" });
+    expect(replayTurnReport({ skillName: "assistant.chat", skillOutcome: "x" }, saved("completed"))).toEqual({ routineEnd: "completed" });
+    expect(replayTurnReport({ skillName: "retrieval.answer", skillOutcome: "no_context", grounding: "no_support" }, null))
+      .toEqual({ declineReason: "content_gap", grounding: "no_support" });
+  });
+
+  it("reports no routine position for a cleared routine or none, and never a slot value", () => {
+    expect(replayTurnReport({ skillName: "a", skillOutcome: "b" }, { kind: "clear", sessionId: "s" })).toEqual({});
+    expect(replayTurnReport({ skillName: "a", skillOutcome: "b" }, undefined)).toEqual({});
+    expect(JSON.stringify(replayTurnReport({ skillName: "a", skillOutcome: "b" }, saved("active")))).not.toContain("secret");
   });
 });
 

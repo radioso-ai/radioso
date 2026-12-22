@@ -30,7 +30,6 @@ export interface SkillTurnOutcome {
   fallback?: { skillName: string; failureReason?: string };
 }
 
-
 export const SKILL_TURN_OUTCOME = {
   ASSISTANT_CONVERSATIONAL: {
     skillName: "assistant.chat",

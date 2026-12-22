@@ -127,7 +127,7 @@ const ONBOARDING_COPY_EN = {
   stillReading: 'Reading continues, so later answers can use more pages.',
   answerWhy: {
     failed: 'The answer could not be produced.',
-    handed_off: 'It handed this over to a person.',
+    handed_off: 'It would hand this over to a person.',
     took_details: 'It started taking details.',
     material_disagrees: 'Your material disagrees on this.',
     out_of_scope: 'This is outside what it is set up to answer.',
@@ -274,11 +274,11 @@ const ONBOARDING_COPY_DE: OnboardingCopy = {
   stillReading: 'Es wird weiter gelesen, spätere Antworten können also mehr Seiten nutzen.',
   answerWhy: {
     failed: 'Die Antwort konnte nicht erstellt werden.',
-    handed_off: 'Es hat das Anliegen an eine Person übergeben.',
-    took_details: 'Es hat begonnen, Angaben aufzunehmen.',
+    handed_off: 'Er würde das an eine Person übergeben.',
+    took_details: 'Er hat begonnen, Angaben aufzunehmen.',
     material_disagrees: 'Ihr Material widerspricht sich hier.',
     out_of_scope: 'Das liegt außerhalb dessen, wofür der Assistent gedacht ist.',
-    unclear_question: 'Es war sich nicht sicher, was die Frage meint.',
+    unclear_question: 'Er war sich nicht sicher, was die Frage meint.',
     not_in_material: 'In Ihrem Material steht dazu nichts.',
     partly_answered: 'Ihr Material deckt nur einen Teil davon ab.',
     answered_without_sources: 'Keine Seite wurde zitiert.',

@@ -1,6 +1,6 @@
 # Build spec: Slice 3, things to check across sources, and a rehearsal (#2051)
 
-**Branch**: `feat/onboarding-things-to-check` (this spec ships with PR 1)
+**Branch**: `feat/test-turn-reasons` (PR 1, where this spec ships). Later PRs use their own branches
 **Created**: 2026-12-21
 **Status**: Draft. Waiting on the owner decisions in section 15
 **Issue**: #2051, slice 3 of #1153. The parent spec is `spec.md`, and slice 2's is `slice-2.md`. This spec reuses the brief, the cards, the modes, proactive messages, jobs, the hand-off card and the assume pace without restating them.
@@ -112,7 +112,7 @@ The slot keys follow the identifier pattern from slice 1 (`spec.md` §2.3). Thei
 - `never_list` grows from 6 to 9 items, and an item's origin gains `finding`.
 - `first_answer` gains an optional `why`.
 
-**`observed`.** It gains `knowledgeReview: {run: 0 | 1, ended: null | failed | no_material}`, `probeTurns: string[]` (≤ 40 keys, 7), `notesDocumentId` and `rehearsalEnded: null | failed | nothing_to_ask`. The repository's `toObserved` must carry each new field, with a test for each: slice 1's real-stack run lost `jobDescriptionAwaited` exactly this way (build log, 6b bug 1).
+**`observed`.** It gains `knowledgeReview: {run: 0 | 1, ended: null | failed | no_material}`, `probeTurns: string[]` (7; the workspace's turn cap bounds it), `notesDocumentId` and `rehearsalEnded: null | failed | nothing_to_ask`. The repository's `toObserved` must carry each new field, with a test for each: slice 1's real-stack run lost `jobDescriptionAwaited` exactly this way (build log, 6b bug 1).
 
 **No visitor content.** The slots hold the operator's material, quoted, and the operator's own words. A rehearsal answer's text stays in Test Chat's store, under Test Chat's retention, as the first answer's does.
 
@@ -238,11 +238,13 @@ The payload is `{workspaceId, briefId, run, rowKey?}`. The key is one per brief 
 | `unclear_question` | `coverage.reason: ambiguous_request`, or `coverage.coverage: unclear` | — |
 | `not_in_material` | `coverage.coverage: unanswered`, `declineReason: content_gap`, or `grounding: no_support` | — |
 | `partly_answered` | `coverage.coverage: partial` | — |
-| `answered` | `coverage.coverage: answered` and `citationCount > 0` | `answer` |
+| `answered` | `coverage.coverage: answered` or coverage not assessed, and `citationCount > 0` | `answer` |
 | `answered_without_sources` | Text and no citations, otherwise | — |
 
    `TestTurnFacts` is `{coverage: {coverage, reason} | null, grounding: GroundingVerdict | null, declineReason: TurnDeclineReason | null, routine: none | collecting | handed_off | completed, citationCount}`.
-   - The chat runner adapter fills it from the replay: `groundingSummary`, the coverage head stage (read as `turnTraceSummary.ts:121-125` reads it), and `handoff` with the routine transition.
+   - The chat runner adapter fills it from the replay: the coverage head stage (read as `turnTraceSummary.ts:121-125` reads it), the grounding verdict, and `handoff`.
+   - The replay reports three enums beside its answer (`replayTurnReport`): `grounding` (the presented answer's verdict, since system-composed declines have no grounding summary), `routineEnd` (`collecting` or `completed`, so a routine's slot values never leave the replay) and `declineReason`.
+   - The decline reason is the grounding summary's, and falls back to the one the presented answer's skill outcome stands for.
    - It is stored on the attempt result and on the history entry, and is never presented. An entry stored before this slice reads `facts: null`, which maps to `answered_without_sources` or `answered` by its citations.
 5. **The judge.** A row that carries a `fact` reads its answer (`readAnswer`). One rewrite-tier call (`backend/prompts/onboarding/recheck.md`) then compares the settled fact, the losing claim and the answer, and returns `{verdict: agrees | still_losing | silent}`. A `still_losing` row is never counted as expected.
 6. **Storing.** It writes the slot, then posts `onboarding.rehearsal_ready` with the card (once per run). It enqueues `onboarding.go_live` with `trigger: rehearsal` (4.6).

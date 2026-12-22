@@ -3,12 +3,12 @@ import type { TurnWhy } from "../contracts/slots.js";
 
 /**
  * Why a turn answered as it did, read from the typed facts its pipeline produced; the first match
- * wins, and no text is read. An entry stored before turns reported facts (`null`) reads by its
- * citations alone. A turn whose coverage was not assessed still reads as answered when it cites a
+ * wins, and no text is read. An entry stored before turns reported facts (`null`) reads by
+ * `citedWithoutFacts`, the citations it stored, alone; with facts, their own `citationCount` counts. A turn whose coverage was not assessed still reads as answered when it cites a
  * source, since nothing says it did not.
  */
-export const whyOfTurn = (facts: TestTurnFacts | null, citationCount: number): TurnWhy => {
-  if (!facts) return citationCount > 0 ? "answered" : "answered_without_sources";
+export const whyOfTurn = (facts: TestTurnFacts | null, citedWithoutFacts: number): TurnWhy => {
+  if (!facts) return citedWithoutFacts > 0 ? "answered" : "answered_without_sources";
   const { coverage, declineReason, grounding, routine } = facts;
   if (declineReason === "generation_unavailable") return "failed";
   if (routine === "handed_off") return "handed_off";
@@ -18,5 +18,6 @@ export const whyOfTurn = (facts: TestTurnFacts | null, citationCount: number): T
   if (coverage?.reason === "ambiguous_request" || coverage?.coverage === "unclear") return "unclear_question";
   if (coverage?.coverage === "unanswered" || declineReason === "content_gap" || grounding === "no_support") return "not_in_material";
   if (coverage?.coverage === "partial") return "partly_answered";
-  return facts.citationCount > 0 && (coverage === null || coverage.coverage === "answered") ? "answered" : "answered_without_sources";
+  // Only answered or unassessed coverage reaches here: every other verdict returned above.
+  return facts.citationCount > 0 ? "answered" : "answered_without_sources";
 };

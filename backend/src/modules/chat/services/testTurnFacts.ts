@@ -1,4 +1,5 @@
 import { parseTestTurnCoverage, type TestTurnFacts, type TestTurnRoutineState } from "../../../shared/domain/testTurnFacts.js";
+import type { GroundingVerdict } from "../../../shared/domain/groundingDiagnostic.js";
 import type { TurnDeclineReason } from "../../../shared/domain/turnDeclineReason.js";
 import type { ChatCitation } from "../contracts/answerTypes.js";
 import { declineReasonOfSkillOutcome } from "./assistantTurnOutcomeTypes.js";
@@ -8,21 +9,33 @@ import type { CapturedRoutineTransition } from "./routines/deferredRoutineStore.
 import type { TurnTraceEnvelope } from "./turnTraceEnvelope.js";
 
 /**
- * What a replayed turn reports for its facts, beyond its answer: the routine position it saved or
- * cleared, and why it declined when its grounding summary does not say. Server-only.
+ * What a replayed turn reports for its facts, beyond its answer, as enums only: where its routine
+ * ended up, why it declined, and how well its evidence supported it. A routine's slot values never
+ * leave the replay through this report. Server-only.
  */
 export interface ReplayTurnReport {
-  routineStateTransition?: CapturedRoutineTransition | null;
+  routineEnd?: "collecting" | "completed";
   declineReason?: TurnDeclineReason;
+  /** The presented answer's verdict: system-composed declines carry it here and have no grounding summary. */
+  grounding?: GroundingVerdict;
 }
 
-/** A presented answer's part of the report: the decline its skill outcome stands for, none for an answer. */
+/**
+ * A presented answer's part of the report: the decline its skill outcome stands for (none for an
+ * answer), its grounding verdict, and the routine position the turn saved (none when it saved no
+ * routine or cleared it).
+ */
 export const replayTurnReport = (
-  presentation: { skillName: string; skillOutcome: string },
+  presentation: { skillName: string; skillOutcome: string; grounding?: GroundingVerdict },
   routineStateTransition: CapturedRoutineTransition | null | undefined,
 ): ReplayTurnReport => {
   const declineReason = declineReasonOfSkillOutcome({ skillName: presentation.skillName, outcome: presentation.skillOutcome });
-  return { ...(routineStateTransition ? { routineStateTransition } : {}), ...(declineReason ? { declineReason } : {}) };
+  const saved = routineStateTransition?.kind === "save" ? routineStateTransition.state.status : null;
+  return {
+    ...(saved ? { routineEnd: saved === "completed" ? "completed" as const : "collecting" as const } : {}),
+    ...(declineReason ? { declineReason } : {}),
+    ...(presentation.grounding ? { grounding: presentation.grounding } : {}),
+  };
 };
 
 /** What a replayed turn reports about how it went; every part is optional, since a turn reports only what it ran. */
@@ -49,9 +62,7 @@ const coverageOf = (turnTrace: TestTurnReplaySource["turnTrace"]): TestTurnFacts
 
 const routineOf = (replayed: TestTurnReplaySource): TestTurnRoutineState => {
   if (replayed.handoff) return "handed_off";
-  const transition = replayed.routineStateTransition;
-  if (transition?.kind !== "save") return "none";
-  return transition.state.status === "completed" ? "completed" : "collecting";
+  return replayed.routineEnd ?? "none";
 };
 
 /**
@@ -61,7 +72,7 @@ const routineOf = (replayed: TestTurnReplaySource): TestTurnRoutineState => {
  */
 export const testTurnFactsOfReplay = (replayed: TestTurnReplaySource): TestTurnFacts => ({
   coverage: coverageOf(replayed.turnTrace),
-  grounding: replayed.groundingSummary?.verdict ?? null,
+  grounding: replayed.grounding ?? replayed.groundingSummary?.verdict ?? null,
   declineReason: replayed.groundingSummary?.declineReason ?? replayed.declineReason ?? null,
   routine: routineOf(replayed),
   citationCount: replayed.citations?.length ?? 0,

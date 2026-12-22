@@ -62,8 +62,8 @@ export interface TestExecutionHistoryEntry {
   answerSegments?: readonly AnswerSegment[];
   /** The runner's own record of an assistant message ({@link TestExecutionRunnerResult.messageMetadata}); never presented. */
   messageMetadata?: unknown;
-  /** How the turn went ({@link TestExecutionRunnerResult.facts}); never presented. An entry stored before facts existed has none. */
-  facts?: TestTurnFacts;
+  /** How the turn went ({@link TestExecutionRunnerResult.facts}), as stored; never presented. Opaque here: a reader parses it (`parseTestTurnFacts`). */
+  facts?: unknown;
   attemptId: string;
   createdAt: Date;
   /** The operator spoke this turn on a call, and heard its answer; absent on a typed turn. */

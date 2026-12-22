@@ -21,6 +21,7 @@ import type {
 } from "../../src/modules/onboarding/contracts/reading.js";
 import { OnboardingService, type OnboardingServiceDependencies } from "../../src/modules/onboarding/briefService.js";
 import type { AgentLiveSurface } from "../../src/modules/onboarding/contracts/setupOutcomes.js";
+import type { OnboardingTurnRoom } from "../../src/modules/onboarding/contracts/turnRoom.js";
 import { LaunchCards } from "../../src/modules/onboarding/launchCards.js";
 import { FakeFirstConversations } from "./inMemoryFirstConversation.js";
 import { JobDescriptionService } from "../../src/modules/onboarding/jobDescription.js";
@@ -30,6 +31,9 @@ import type { BackgroundJobEnqueueReceipt, BackgroundJobRequest } from "../../sr
 import { fixedSetupOutcomes } from "./setupSignals.js";
 
 /** The four onboarding tables in memory, with the same write rules the repository enforces. */
+/** A turn room with room to spare: every claim is a new turn. */
+export const openTurnRoom: OnboardingTurnRoom = { claim: async () => "claimed" };
+
 export class InMemoryBriefStore implements BriefStore {
   readonly briefs = new Map<string, BriefRecord>();
   readonly sources: BriefSourceRecord[] = [];

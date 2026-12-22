@@ -51,6 +51,8 @@ export interface BriefObserved {
    * sources. It is asked again only for another question or once a source is added.
    */
   readonly firstAnswerEnded?: { readonly questionDigest: string; readonly reason: FirstAnswerEndReason; readonly sources: number };
+  /** The keys of the probe turns this brief took from the onboarding turn cap; a key is claimed once. */
+  readonly probeTurns?: readonly string[];
   /** The signed notes became no document, and why. */
   readonly notesIngestEnded?: { readonly reason: NotesIngestEndReason };
   /** The cards answered on the brief's thread, each with its answer's digest, so a card keeps its first answer. */

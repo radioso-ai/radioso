@@ -129,7 +129,7 @@ describe("the onboarding mode", () => {
     const brief = await w.start();
     await w.start(OPERATOR, SECOND_AGENT);
 
-    expect(await w.interview.modeFor(w.scope())).toEqual({ briefId: brief.id, threadIds: [THREAD, SECOND_THREAD] });
+    expect(await w.interview.modeFor(w.scope())).toEqual({ briefId: brief.id });
   });
 
   it("answers default for a teammate, an unbound thread, and a brief whose setup is complete", async () => {

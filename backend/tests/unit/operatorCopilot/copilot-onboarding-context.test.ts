@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { OnboardingContext } from "../../../src/modules/operatorCopilot/context/onboarding.js";
 import type { CopilotTurnMode } from "../../../src/modules/operatorCopilot/contracts/onboardingAuthoring.js";
 
-const onboardingMode: CopilotTurnMode = { mode: "onboarding", briefId: "brief-1", threadIds: ["conversation-1"] };
+const onboardingMode: CopilotTurnMode = { mode: "onboarding", briefId: "brief-1" };
 
 const scope = (mode: CopilotTurnMode, permissions: string[] = ["workspace.agents.read"]) => ({
   workspaceId: "workspace-1",

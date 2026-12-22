@@ -15,7 +15,7 @@ import { OperatorCopilotService } from "../../src/modules/operatorCopilot/public
 import { copilotProactiveMessageJob, createCopilotProactiveMessageHandler } from "../../src/modules/operatorCopilot/proactiveMessages.js";
 import { firstPartyCopilotProposalTargetTypes, noContributedCopilotProposals } from "../../src/modules/operatorCopilot/proposalContribution.js";
 import { Database } from "../../src/shared/infra/database.js";
-import { draftingJobDescription, RecordingJobQueue, publishedLaunchCards, publishedSurface } from "../support/inMemoryOnboarding.js";
+import { draftingJobDescription, RecordingJobQueue, publishedLaunchCards, publishedSurface, openTurnRoom } from "../support/inMemoryOnboarding.js";
 import { resolveIntegrationDatabase } from "./support/integrationDatabase.js";
 
 const { describeIntegration, integrationDatabaseUrl } = await resolveIntegrationDatabase();
@@ -70,9 +70,9 @@ describeIntegration("the onboarding brief's Ray thread (Postgres)", () => {
     const service = new OnboardingService({ briefs, progress: material, websites, documents: { createText: async () => ({ documentId }) }, jobs, outcomes, messages: threadMessages.messages });
     const launch = publishedLaunchCards(briefs);
     const interview = new OnboardingInterview({ briefs, progress: material, outcomes, service, answers: { readAnswer: async () => ANSWER }, websites, jobDescription, live: publishedSurface, proposals: onboardingBundleProposals(conversations) });
-    const copilot = buildOnboardingCopilot({ interview, launch, threads, queue: jobs, messages: threadMessages });
+    const copilot = buildOnboardingCopilot({ interview, launch, threads, onboardingTurnsUsed: async () => 0, queue: jobs, messages: threadMessages });
     const probe = { ask: async () => ({ outcome: "answered" as const, testSessionId: randomUUID(), turnId: randomUUID(), attemptId: randomUUID(), citations: [] }) };
-    const firstAnswer = createFirstAnswerJobHandler({ briefs, progress: material, probe, excerpts: material, jobs, messages: threadMessages.messages });
+    const firstAnswer = createFirstAnswerJobHandler({ briefs, progress: material, probe, room: openTurnRoom, excerpts: material, jobs, messages: threadMessages.messages });
     const proactive = createCopilotProactiveMessageHandler({
       threads,
       cards: copilot.cards,
@@ -150,6 +150,7 @@ describeIntegration("the onboarding brief's Ray thread (Postgres)", () => {
       crawlRefusedSourceIds: [randomUUID()],
       crawlStartFailedSourceIds: [randomUUID()],
       firstAnswerEnded: { questionDigest: questionDigest(QUESTION), reason: "usage_limit", sources: 1 },
+      probeTurns: [`onboarding.first_answer:${brief.id}:${questionDigest(QUESTION)}`],
       notesIngestEnded: { reason: "limited_by_plan" },
       cardAnswers: { [randomUUID()]: "digest" },
       jobDescriptionAwaited: true,

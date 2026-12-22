@@ -15,16 +15,17 @@ export type CopilotTurnMode =
   | {
       readonly mode: "onboarding";
       readonly briefId: string;
-      /**
-       * Every Ray conversation one of the workspace's onboarding briefs is bound to, this one
-       * included. The onboarding turn cap counts the operator turns across all of them.
-       */
-      readonly threadIds: readonly string[];
     };
 
 /** Decides a turn's mode from the conversation it runs in: onboarding when an open brief is bound to it and to this operator. */
 export interface CopilotTurnModePort {
   modeFor(input: { workspaceId: string; operatorUserId: string; conversationId: string }): Promise<CopilotTurnMode>;
+  /**
+   * The onboarding turns the workspace has used against its plan's cap: Ray's operator turns
+   * across its onboarding threads, and the turns onboarding ran on the draft. The same number
+   * the probes are refused by.
+   */
+  onboardingTurnsUsed(input: { workspaceId: string }): Promise<number>;
 }
 
 /**

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { BriefRecord } from "../../../src/modules/onboarding/contracts/briefs.js";
+import type { ProbeTurnClaim } from "../../../src/modules/onboarding/contracts/turnRoom.js";
 import type { DraftAnswer, OnboardingModelCalls, WebsiteSources } from "../../../src/modules/onboarding/contracts/reading.js";
 import { createFirstAnswerJobHandler } from "../../../src/modules/onboarding/firstAnswerJob.js";
 import { createFirstReadJobHandler } from "../../../src/modules/onboarding/firstReadJob.js";
@@ -358,7 +359,7 @@ describe("onboarding.first_answer", () => {
     ],
   };
 
-  const ready = async (answer: DraftAnswer = answered) => {
+  const ready = async (answer: DraftAnswer = answered, claim: ProbeTurnClaim = "claimed") => {
     const w = await world();
     const site = await w.addSite();
     await w.addFile();
@@ -375,9 +376,10 @@ describe("onboarding.first_answer", () => {
     const excerpts = { firstExcerpts: vi.fn(), chunkPages: vi.fn(async () => new Map<string, number | null>([["chunk-page", null], ["chunk-page-2", 7], ["chunk-brochure", 12]])) };
     const messages = { openThread: vi.fn(), post: vi.fn(async () => undefined), offerJobDescription: vi.fn() };
     await w.briefs.bindConversation({ briefId: w.brief.id, conversationId: THREAD });
-    const handler = createFirstAnswerJobHandler({ ...w.observability, briefs: w.briefs, progress: w.progress, probe, excerpts, jobs: w.jobs, messages });
+    const room = { claim: vi.fn(async () => claim) };
+    const handler = createFirstAnswerJobHandler({ ...w.observability, briefs: w.briefs, progress: w.progress, probe, excerpts, jobs: w.jobs, messages, room });
     const payload = { workspaceId: WORKSPACE, briefId: w.brief.id, questionDigest: questionDigest(QUESTION) };
-    return { ...w, probe, handler, payload, messages };
+    return { ...w, probe, handler, payload, messages, room };
   };
 
   it("posts the first-answer card to the brief's thread once the answer is on the brief", async () => {
@@ -485,6 +487,31 @@ describe("onboarding.first_answer", () => {
     const failed = await ready({ outcome: "failed", failureCode: "provider_unavailable" });
     await expect(failed.handler.run(failed.payload, context())).rejects.toThrow();
     expect(failed.briefs.slotValue(failed.brief.id, "first_answer")).toBeUndefined();
+  });
+
+  it("claims one turn under the answer's own key before asking the draft", async () => {
+    const w = await ready();
+    await w.handler.run(w.payload, context());
+    expect(w.room.claim).toHaveBeenCalledWith({ workspaceId: WORKSPACE, briefId: w.brief.id, key: `onboarding.first_answer:${w.brief.id}:${questionDigest(QUESTION)}` });
+    expect(w.room.claim.mock.invocationCallOrder[0]).toBeLessThan(w.probe.ask.mock.invocationCallOrder[0]);
+    expect(w.observability.metrics.incrementCounter).toHaveBeenCalledWith("onboarding_probe_turns_total", expect.objectContaining({ labels: { kind: "first_answer", outcome: "claimed" } }));
+  });
+
+  it("asks again, free, for a turn it already claimed", async () => {
+    const w = await ready(answered, "already_claimed");
+    await w.handler.run(w.payload, context());
+    expect(w.probe.ask).toHaveBeenCalledTimes(1);
+    expect(w.observability.metrics.incrementCounter).toHaveBeenCalledWith("onboarding_probe_turns_total", expect.objectContaining({ labels: { kind: "first_answer", outcome: "already_claimed" } }));
+  });
+
+  it("refuses the first answer when the onboarding turns are spent, without asking the draft", async () => {
+    const w = await ready(answered, "turn_cap");
+    await expect(w.handler.run(w.payload, context())).resolves.toEqual({ skipped: "turn_cap" });
+    expect(w.probe.ask).not.toHaveBeenCalled();
+    expect(w.briefs.slotValue(w.brief.id, "first_answer")).toBeUndefined();
+    expect(w.current().observed.firstAnswerEnded).toEqual({ questionDigest: questionDigest(QUESTION), reason: "usage_limit", sources: 2 });
+    expect(w.observability.metrics.incrementCounter).toHaveBeenCalledWith("onboarding_probe_turns_total", expect.objectContaining({ labels: { kind: "first_answer", outcome: "turn_cap" } }));
+    expect(JSON.stringify(w.observability.logger.warn.mock.calls)).not.toContain(QUESTION);
   });
 
   it("keeps the current question's end when an earlier question's job gives up", async () => {

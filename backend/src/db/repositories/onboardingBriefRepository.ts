@@ -65,6 +65,7 @@ const toObserved = (value: unknown): BriefObserved => {
   const firstAnswerEnded = toFirstAnswerEnded(raw.firstAnswerEnded);
   const notesIngestEnded = toNotesIngestEnded(raw.notesIngestEnded);
   const cardAnswers = toCardAnswers(raw.cardAnswers);
+  const probeTurns = stringList(raw.probeTurns);
   return {
     ...(outcomes ? { outcomes } : {}),
     ...(firstReadDocumentIds ? { firstReadDocumentIds } : {}),
@@ -73,6 +74,7 @@ const toObserved = (value: unknown): BriefObserved => {
     ...(firstAnswerEnded ? { firstAnswerEnded } : {}),
     ...(notesIngestEnded ? { notesIngestEnded } : {}),
     ...(cardAnswers ? { cardAnswers } : {}),
+    ...(probeTurns ? { probeTurns } : {}),
     ...(raw.jobDescriptionAwaited === true ? { jobDescriptionAwaited: true as const } : {}),
   };
 };

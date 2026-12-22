@@ -1,5 +1,6 @@
 import { CopilotThreadRepository } from "../../../db/repositories/copilotThreadRepository.js";
 import { buildContactDeliveryResolver } from "../../composition/contactDelivery.js";
+import { buildOnboardingTurns } from "../../composition/onboardingTurns.js";
 import { buildOnboardingComposition, type OnboardingCompositionInput } from "../../composition/onboarding.js";
 import { buildJobDescriptionService, type JobDescriptionCompositionInput } from "../../composition/onboardingBundleApply.js";
 import { createCopilotWorkspaceAccountResolver } from "../../composition/copilotToolCatalog.js";
@@ -51,7 +52,9 @@ export const buildOnboardingServices = (input: {
     proposals: { proposalRepository: repositories.copilotRepository, auditService: infrastructure.auditService },
     accountOf: (workspaceId) => accounts.resolveAccountId(workspaceId),
   });
+  const turns = buildOnboardingTurns({ db: infrastructure.database.kysely, workspaces: repositories.workspaceRepository, usageLimitPolicy: infrastructure.usageLimitPolicy });
   const onboarding = buildOnboardingComposition({
+    turnRoom: turns.room,
     db: infrastructure.database.kysely,
     queue: input.queue,
     workspaces: repositories.workspaceRepository,
@@ -82,6 +85,7 @@ export const buildOnboardingServices = (input: {
     interview: onboarding.interview,
     launch: onboarding.launch,
     threads: new CopilotThreadRepository(infrastructure.database.kysely),
+    onboardingTurnsUsed: turns.onboardingTurnsUsed,
     queue: input.queue,
     messages: threadMessages,
   });

@@ -20,6 +20,7 @@ import type { AssistantClientContextCapabilities } from "../types/assistantApi.j
 import type { ItemSelection } from "../../../shared/domain/chatInputMetadata.js";
 import { readItemSelection, type SelectedItem } from "./replyBlocks/itemSelection.js";
 import type { ConversationClassificationService } from "../../contextClassification/public.js";
+import { testTurnFactsOfReplay } from "./testTurnFacts.js";
 import { classifyTestChatTurn, testChatAttributeInputs, testChatUsageAttribution, type TestChatAttributeState } from "./testChatClassification.js";
 
 type TestExecutionRunInput = Parameters<TrustedTestExecutionRunnerPort["stream"]>[0];
@@ -161,6 +162,7 @@ export class TrustedTestExecutionRunnerAdapter implements TrustedTestExecutionRu
       continuation: withTestChatAttributeState(replayed.continuation, carried),
       ...(replayed.blocks?.length ? { blocks: replayed.blocks } : {}),
       ...(replayed.messageReplyBlocks ? { messageMetadata: replayed.messageReplyBlocks } : {}),
+      facts: testTurnFactsOfReplay(replayed),
     };
   }
 

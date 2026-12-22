@@ -29,7 +29,7 @@ import {
   composeGroundedAnswerSystemPrompt,
 } from "./groundedAnswerPromptComposer.js";
 import type { ComposedDecline, FallbackReplyComposer } from "./fallbackReplyComposer.js";
-import type { TurnDeclineReason } from "./assistantTurnOutcomeTypes.js";
+import type { TurnDeclineReason } from "../../../shared/domain/turnDeclineReason.js";
 import { buildPreparedTurnOutcome } from "./preparedTurnOutcome.js";
 import { DEFAULT_SUGGESTED_QUESTIONS_COUNT } from "../../settings/contracts/retrieval.js";
 import { builtInAnswerSkills } from "./builtInAnswerSkills.js";

@@ -167,7 +167,11 @@ describe("TrustedTestExecutionRunnerAdapter", () => {
       signal: abort.signal,
     }))).resolves.toEqual({
       deltas: ["actual ", "answer"],
-      result: { answer: "actual answer", messageId: "ephemeral-message", continuation },
+      result: {
+        answer: "actual answer", messageId: "ephemeral-message", continuation,
+        // A replay that reported nothing about its turn leaves every fact unknown.
+        facts: { coverage: null, grounding: null, declineReason: null, routine: "none", citationCount: 0 },
+      },
     });
 
     expect(replay.stream).toHaveBeenCalledWith(expect.objectContaining({
@@ -464,5 +468,32 @@ describe("TrustedTestExecutionRunnerAdapter", () => {
       conversationId: "private-side-1", attemptId: "attempt-1", message: "continue", history: [], continuation: original, testValues: [], executionMode: "safe_test", skillEffects: "suppressed",
     }))).rejects.toThrow("provider unavailable");
     expect(original.routineState?.variables).toEqual({ cart: "gold" });
+  });
+
+  it("reports the replay's typed facts with the answer: coverage, grounding, decline reason, routine and citation count", async () => {
+    const declined = {
+      answer: "I could not find that.", messageId: "ephemeral-message", continuation,
+      groundingSummary: { protocolVersion: 2, parseStatus: "valid_v2", verdict: "no_support", claimCount: 0, sourcedClaimCount: 0, unsourcedClaimCount: 0, invalidSourceCount: 0, assertionMismatch: false, declineReason: "content_gap" },
+      turnTrace: {
+        version: 1,
+        spine: { traceId: "t", startedAt: "2026-12-22T10:00:00.000Z", stages: [{ id: "answer_coverage_head", kind: "answer_coverage_head", status: "applied", outputs: { availability: "assessed", coverage: "unanswered", reason: "insufficient_evidence" } }] },
+      },
+    };
+    const adapter = new TrustedTestExecutionRunnerAdapter({
+      replay: { stream: vi.fn(async function* () { return declined; }) } as unknown as Pick<WorkbenchReplayRunner, "stream">,
+      liveAgentConfig: { find: async () => ({}) as InternalAgentConfig },
+      revisions: { findRevision: async () => revision },
+    });
+
+    const { result } = await collect(adapter.stream({
+      workspaceId: "ws-1", agentId: "agent-1", accountId: null, candidateRevision: revision,
+      conversationId: "private-side-1", attemptId: "attempt-1", message: "Is there a shuttle?", history: [], continuation, testValues: [],
+      executionMode: "safe_test", skillEffects: "suppressed",
+    }));
+
+    expect(result.facts).toEqual({
+      coverage: { coverage: "unanswered", reason: "insufficient_evidence" },
+      grounding: "no_support", declineReason: "content_gap", routine: "none", citationCount: 0,
+    });
   });
 });

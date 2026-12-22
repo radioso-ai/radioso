@@ -1,3 +1,5 @@
+import type { TurnDeclineReason } from "../../../shared/domain/turnDeclineReason.js";
+
 export const ASSISTANT_TURN_OUTCOME = {
   GROUNDED_SUCCESS: "grounded_success",
   NO_CONTEXT_REFUSAL: "no_context_refusal",
@@ -28,22 +30,6 @@ export interface SkillTurnOutcome {
   fallback?: { skillName: string; failureReason?: string };
 }
 
-/**
- * Why a turn declined to answer.
- *
- * `content_gap` — the request is the kind of thing this agent covers and nothing
- * supported an answer. Actionable: an operator can close it by ingesting content.
- * `out_of_scope` — the request falls outside the agent's configured remit, so
- * declining is correct behavior rather than a defect.
- * `generation_unavailable` — the system could not obtain a usable model-authored
- * reply. Ingesting content cannot fix a missing model configuration or provider
- * failure, so this must not enter the grounding-gap queue.
- *
- * `content_gap` is the default. `out_of_scope` requires positive evidence from the
- * classifying model, so an unclassifiable decline counts against the agent rather
- * than being silently excluded from its quality numbers.
- */
-export type TurnDeclineReason = "content_gap" | "out_of_scope" | "generation_unavailable";
 
 export const SKILL_TURN_OUTCOME = {
   ASSISTANT_CONVERSATIONAL: {
@@ -77,6 +63,17 @@ export const SKILL_TURN_OUTCOME = {
     status: "failed",
   },
 } as const satisfies Record<string, SkillTurnOutcome>;
+
+/** The decline a retrieval skill outcome stands for; none for an answer or any other skill's outcome. */
+export const declineReasonOfSkillOutcome = (skillTurnOutcome: Pick<SkillTurnOutcome, "skillName" | "outcome">): TurnDeclineReason | undefined => {
+  if (skillTurnOutcome.skillName !== SKILL_TURN_OUTCOME.RETRIEVAL_NO_CONTEXT.skillName) return undefined;
+  switch (skillTurnOutcome.outcome) {
+    case SKILL_TURN_OUTCOME.RETRIEVAL_NO_CONTEXT.outcome: return "content_gap";
+    case SKILL_TURN_OUTCOME.RETRIEVAL_OUT_OF_SCOPE.outcome: return "out_of_scope";
+    case SKILL_TURN_OUTCOME.RETRIEVAL_UNAVAILABLE.outcome: return "generation_unavailable";
+    default: return undefined;
+  }
+};
 
 export const legacyAnswerOutcomeForSkillTurnOutcome = (
   skillTurnOutcome: SkillTurnOutcome,

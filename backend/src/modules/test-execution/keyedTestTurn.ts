@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import type { ChatCitation } from "../../shared/domain/answerCitation.js";
+import { parseTestTurnFacts, type TestTurnFacts } from "../../shared/domain/testTurnFacts.js";
 import type { SkillEffectPolicy } from "../../shared/domain/turnExecutionMode.js";
 import type { TestExecutionAnswerUsage, TestExecutionService } from "./testExecution.js";
 import type { TestExecutionTurn } from "./testExecutionTurns.js";
@@ -14,6 +15,8 @@ export type KeyedTestTurn =
     /** The attempt whose answer the test stores. */
     readonly attemptId: string;
     readonly citations: readonly ChatCitation[];
+    /** How the turn went, as typed enums; null for an entry stored before turns reported them. */
+    readonly facts: TestTurnFacts | null;
   }
   /** Another attempt is still running it; ask again once its lease has run out. */
   | { readonly state: "in_progress" }
@@ -72,6 +75,6 @@ export const createKeyedTestTurns = (executions: KeyedExecutions): KeyedTestTurn
     const answer = (await executions.detail({ workspaceId, agentId, executionId })).execution.sides[0]?.history
       .find((entry) => entry.role === "assistant" && entry.turnId === turnId);
     if (!answer) return { state: "failed", failureCode: null };
-    return { state: "completed", executionId, turnId, attemptId: answer.attemptId, citations: answer.citations ?? [] };
+    return { state: "completed", executionId, turnId, attemptId: answer.attemptId, citations: answer.citations ?? [], facts: parseTestTurnFacts(answer.facts) };
   },
 });

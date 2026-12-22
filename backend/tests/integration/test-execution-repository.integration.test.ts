@@ -80,6 +80,24 @@ describeDb("test execution repository", () => {
     expect(history[1]).not.toHaveProperty("messageMetadata");
   });
 
+  it("keeps a turn's typed facts on its assistant entry, and none on an entry stored without them", async () => {
+    const executionId = randomUUID(), sideId = randomUUID(), factsTurn = randomUUID(), plainTurn = randomUUID();
+    const facts = { coverage: { coverage: "unanswered" as const, reason: "insufficient_evidence" as const }, grounding: "no_support" as const, declineReason: "content_gap" as const, routine: "none" as const, citationCount: 0 };
+    await repository.create({ id: executionId, workspaceId, agentId, mode: "single", generation: 1, testValues: [], skillEffects: "suppressed", idempotencyKey: executionId, sides: [{ id: sideId, executionId, revision: frozenRevision(), conversationId: randomUUID(), state: "ready", retryable: false, history: [], continuation: null }] });
+    const answer = async (turnId: string, result: { answer: string; facts?: typeof facts }, at: number) => {
+      const claimed = await repository.claimTurn({ workspaceId, agentId, executionId, sideIds: [sideId], generation: 1, turnId, attemptId: turnId, message: "Is there a shuttle?", inputFingerprint: turnId, now: new Date(at), leaseMs: 30_000, retry: false });
+      if (typeof claimed === "string") throw new Error(`claim failed: ${claimed}`);
+      await repository.complete({ workspaceId, agentId, executionId, sideId, turnId, attemptId: turnId, fence: claimed.claims[0].attempt.fence, result: { ...result, messageId: randomUUID(), continuation: null }, now: new Date(at + 100) });
+    };
+
+    await answer(factsTurn, { answer: "I could not find that.", facts }, 1000);
+    await answer(plainTurn, { answer: "Anything else?" }, 2000);
+
+    const history = (await repository.find({ workspaceId, agentId, executionId }))!.sides[0].history.filter((entry) => entry.role === "assistant");
+    expect(history[0]).toMatchObject({ turnId: factsTurn, facts });
+    expect(history[1]).not.toHaveProperty("facts");
+  });
+
   it("lists private execution evidence only inside its workspace and retains turn attempt metadata", async () => {
     const executionId = randomUUID(), sideId = randomUUID(), turnId = randomUUID(), attemptId = randomUUID();
     await repository.create({ id: executionId, workspaceId, agentId, mode: "single", generation: 1, testValues: [{ name: "tier", value: "gold" } as never], skillEffects: "suppressed", idempotencyKey: executionId, sides: [{ id: sideId, executionId, revision: frozenRevision(), conversationId: randomUUID(), state: "ready", retryable: false, history: [], continuation: null }] });

@@ -2,7 +2,7 @@ import type { PreparedSession } from "./chatSessionPreparer.js";
 import { admitsPageEvidence } from "./pageRead/pageReadSessionOutcome.js";
 import type { GroundedAnswerEnvelope } from "./groundedAnswerEnvelope.js";
 import type { ComposedDecline } from "./fallbackReplyComposer.js";
-import type { TurnDeclineReason } from "./assistantTurnOutcomeTypes.js";
+import type { TurnDeclineReason } from "../../../shared/domain/turnDeclineReason.js";
 import {
   committedDeclineOutcome,
   declineReasonForCommittedOutcome,

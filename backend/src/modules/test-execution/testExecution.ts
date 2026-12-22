@@ -13,6 +13,7 @@ import type { AgentRevision } from "../agents/public.js";
 import { revisionTakesPhotos, type VisitorImageRevisionSwitch } from "../visitorImages/contracts/revisionSwitch.js";
 import type { VisitorImageClaim, VisitorImageOwner } from "../visitorImages/contracts/turnInput.js";
 import type { SkillEffectPolicy } from "../../shared/domain/turnExecutionMode.js";
+import type { TestTurnFacts } from "../../shared/domain/testTurnFacts.js";
 import type { ItemSelection, MessageImageInput } from "../../shared/domain/chatInputMetadata.js";
 import { visibleMessageText } from "../../shared/domain/visibleMessageText.js";
 import { clipAtGraphemeBoundary } from "../../shared/text/clipAtGraphemeBoundary.js";
@@ -61,6 +62,8 @@ export interface TestExecutionHistoryEntry {
   answerSegments?: readonly AnswerSegment[];
   /** The runner's own record of an assistant message ({@link TestExecutionRunnerResult.messageMetadata}); never presented. */
   messageMetadata?: unknown;
+  /** How the turn went ({@link TestExecutionRunnerResult.facts}); never presented. An entry stored before facts existed has none. */
+  facts?: TestTurnFacts;
   attemptId: string;
   createdAt: Date;
   /** The operator spoke this turn on a call, and heard its answer; absent on a typed turn. */
@@ -323,6 +326,8 @@ export interface TestExecutionRunnerResult {
   messageMetadata?: unknown;
   /** The runner's presentation trace stays with the private execution evidence. */
   turnTrace?: unknown;
+  /** How the turn went, as typed enums, stored with the answer and never presented. Absent on a result a runner reported none for. */
+  facts?: TestTurnFacts;
   /** Opaque, versioned runtime continuation owned by the runner adapter. */
   continuation: unknown;
 }

@@ -298,6 +298,8 @@ describe("the interview's cards", () => {
       answer: "Yes: twelve spaces behind the barn, and a shuttle meets the 10:40 train.",
       testSessionId: SESSION,
       cited: [],
+      // The seeded slot predates `why`: nothing was cited, so the card reads it as no source.
+      why: "answered_without_sources",
       readSoFar: { pages: 2, files: 0 },
       stillReading: false,
       verdict: null,
@@ -323,6 +325,17 @@ describe("the interview's cards", () => {
 
     expect((await w.interview.context({ workspaceId: WORKSPACE, briefId: brief.id }))?.openCard).toEqual({ card: "first_answer" });
     expect(await w.interview.presentCard({ workspaceId: WORKSPACE, cardType: "first_answer", cardRef: { briefId: brief.id, questionDigest: questionDigest(SECOND_QUESTION) } })).toMatchObject({ question: SECOND_QUESTION, verdict: null });
+  });
+});
+
+describe("the first answer's why", () => {
+  it("presents the stored why, so the card says why the draft could not answer", async () => {
+    const w = world();
+    const brief = await w.start();
+    await w.answer(brief.id);
+    await w.slot(brief.id, "first_answer", { question: QUESTION, testSessionId: SESSION, turnId: TURN, attemptId: ATTEMPT, readSoFar: { pages: 2, files: 0 }, cited: [], why: "not_in_material" }, "generated", "settled");
+    expect(await w.interview.presentCard({ workspaceId: WORKSPACE, cardType: "first_answer", cardRef: { briefId: brief.id, questionDigest: questionDigest(QUESTION) } }))
+      .toMatchObject({ why: "not_in_material" });
   });
 });
 

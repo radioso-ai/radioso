@@ -2,7 +2,7 @@ import type { MetricsRegistry } from "../../../shared/observability/metrics/metr
 import type { UnwrappedLinkReason } from "../../../shared/text/givenLinkTargets.js";
 import { answerCoverageHeadParseOutcome } from "../../../shared/domain/steeringRule.js";
 import type { AnswerCoverageAssessment } from "../contracts/answerCoverage.js";
-import type { TurnDeclineReason } from "./assistantTurnOutcomeTypes.js";
+import type { TurnDeclineReason } from "../../../shared/domain/turnDeclineReason.js";
 import type { GroundedAnswerEnvelope } from "./groundedAnswerEnvelope.js";
 import type { CommittedDeclineOutcome, GroundingSummary } from "./groundingAssertions.js";
 

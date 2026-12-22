@@ -154,8 +154,6 @@ export interface BriefStore {
   find(input: { workspaceId: string; briefId: string }): Promise<BriefRecord | null>;
   /** The brief bound to this Ray conversation, open or not. */
   findByConversation(input: { workspaceId: string; conversationId: string }): Promise<BriefRecord | null>;
-  /** Every Ray conversation one of the workspace's briefs is bound to. */
-  listConversationIds(workspaceId: string): Promise<string[]>;
   /** Binds the brief to a Ray conversation while it has none; false when one is bound already. */
   bindConversation(input: { briefId: string; conversationId: string }): Promise<boolean>;
   listSources(briefId: string): Promise<BriefSourceRecord[]>;

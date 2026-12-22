@@ -6,6 +6,8 @@ import { buildOnboardingTurns } from "../../src/app/composition/onboardingTurns.
 import { CopilotRepository } from "../../src/db/repositories/copilotRepository.js";
 import { OnboardingBriefRepository } from "../../src/db/repositories/onboardingBriefRepository.js";
 import { firstPartyCopilotProposalTargetTypes } from "../../src/modules/operatorCopilot/proposalContribution.js";
+import { NoopUsageLimitPolicy } from "../../src/shared/domain/usageLimitPolicy.js";
+import { transactionAdvisoryLock } from "../../src/shared/infra/kysely/sqlHelpers.js";
 import { Database } from "../../src/shared/infra/database.js";
 import { resolveIntegrationDatabase } from "./support/integrationDatabase.js";
 
@@ -37,7 +39,7 @@ describeIntegration("the onboarding turn cap's ledger (Postgres)", () => {
   const turnsFor = (limit: number | null) => buildOnboardingTurns({
     db: database.kysely,
     workspaces: { findById: async () => ({ accountId }) as never },
-    usageLimitPolicy: { getOnboardingTurnLimit: async () => limit },
+    usageLimitPolicy: new (class extends NoopUsageLimitPolicy { async getOnboardingTurnLimit() { return limit; } })(),
   });
 
   beforeAll(async () => {
@@ -92,6 +94,30 @@ describeIntegration("the onboarding turn cap's ledger (Postgres)", () => {
     expect(await turnsFor(null).room.claim({ workspaceId, briefId: brief.id, key: "free" })).toBe("claimed");
     expect(await turnsFor(1).room.claim({ workspaceId, briefId: brief.id, key: "second" })).toBe("turn_cap");
     expect(await turnsFor(0).room.claim({ workspaceId, briefId: brief.id, key: "none" })).toBe("turn_cap");
+  });
+
+  it("records a key on a plan with no limit without taking the workspace lock or counting, and still frees a repeat", async () => {
+    const workspaceId = await newWorkspace();
+    const { brief } = await newBrief(workspaceId, false);
+    const turns = turnsFor(null);
+    let outcome: string | null = null;
+    // A claim holding the workspace lock would wait here; the unlimited claim must not.
+    await database.kysely.transaction().execute(async (trx) => {
+      await transactionAdvisoryLock(`onboarding_turns:${workspaceId}`).execute(trx);
+      outcome = await turns.room.claim({ workspaceId, briefId: brief.id, key: "unlimited" });
+      expect(await turns.room.claim({ workspaceId, briefId: brief.id, key: "unlimited" })).toBe("already_claimed");
+    });
+    expect(outcome).toBe("claimed");
+    expect((await briefs.find({ workspaceId, briefId: brief.id }))!.observed.probeTurns).toEqual(["unlimited"]);
+  });
+
+  it("throws for a brief of another workspace, whatever the plan's limit, and records nothing", async () => {
+    const workspaceId = await newWorkspace();
+    const elsewhere = await newBrief(await newWorkspace(), false);
+    for (const limit of [null, 80]) {
+      await expect(turnsFor(limit).room.claim({ workspaceId, briefId: elsewhere.brief.id, key: "wrong-workspace" })).rejects.toThrow("is gone");
+    }
+    expect((await briefs.find({ workspaceId: elsewhere.brief.workspaceId, briefId: elsewhere.brief.id }))!.observed.probeTurns).toBeUndefined();
   });
 
   it("lets only the turns that fit pass when probes race at the limit, across the workspace's briefs", async () => {

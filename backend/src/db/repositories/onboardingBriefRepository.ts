@@ -171,11 +171,6 @@ export class OnboardingBriefRepository implements BriefStore, BriefSigning {
     return row ? toBrief(row) : null;
   }
 
-  async listConversationIds(workspaceId: string): Promise<string[]> {
-    const rows = await this.db.selectFrom("onboarding_briefs").select("copilot_conversation_id").where("workspace_id", "=", workspaceId).where("copilot_conversation_id", "is not", null).execute();
-    return rows.flatMap((row) => (row.copilot_conversation_id ? [row.copilot_conversation_id] : []));
-  }
-
   async bindConversation({ briefId, conversationId }: { briefId: string; conversationId: string }): Promise<boolean> {
     const updated = await this.db
       .updateTable("onboarding_briefs")

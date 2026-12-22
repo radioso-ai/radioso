@@ -11,11 +11,13 @@ import { firstAnswerJob, offerJobDescriptionJob, questionDigest } from "../../sr
 import { OnboardingInterview, OnboardingService, createFirstAnswerJobHandler, createJobDescriptionOffer, createOfferJobDescriptionJobHandler, type SetupOutcomesReader } from "../../src/modules/onboarding/public.js";
 import { createAssembleJobHandler } from "../../src/modules/onboarding/assembleJob.js";
 import type { BriefObserved } from "../../src/modules/onboarding/contracts/briefs.js";
+import { buildOnboardingTurns } from "../../src/app/composition/onboardingTurns.js";
+import { NoopUsageLimitPolicy } from "../../src/shared/domain/usageLimitPolicy.js";
 import { OperatorCopilotService } from "../../src/modules/operatorCopilot/public.js";
 import { copilotProactiveMessageJob, createCopilotProactiveMessageHandler } from "../../src/modules/operatorCopilot/proactiveMessages.js";
 import { firstPartyCopilotProposalTargetTypes, noContributedCopilotProposals } from "../../src/modules/operatorCopilot/proposalContribution.js";
 import { Database } from "../../src/shared/infra/database.js";
-import { draftingJobDescription, RecordingJobQueue, publishedLaunchCards, publishedSurface, openTurnRoom } from "../support/inMemoryOnboarding.js";
+import { draftingJobDescription, RecordingJobQueue, publishedLaunchCards, publishedSurface } from "../support/inMemoryOnboarding.js";
 import { resolveIntegrationDatabase } from "./support/integrationDatabase.js";
 
 const { describeIntegration, integrationDatabaseUrl } = await resolveIntegrationDatabase();
@@ -59,7 +61,7 @@ describeIntegration("the onboarding brief's Ray thread (Postgres)", () => {
   };
 
   /** Onboarding and Ray wired as composition wires them, over Postgres, with every job run by hand and no realtime channel. */
-  const world = async () => {
+  const world = async (options: { turnLimit?: number } = {}) => {
     const documentId = await readyDocument();
     const jobs = new RecordingJobQueue();
     const snapshot: { briefId: string | null } = { briefId: null };
@@ -68,11 +70,13 @@ describeIntegration("the onboarding brief's Ray thread (Postgres)", () => {
     const jobDescription = draftingJobDescription(briefs);
     const threadMessages = createOnboardingThreadMessages(conversations, { proposals: { proposalRepository: conversations, auditService: { record: async () => {} } }, accountOf: async () => accountId });
     const service = new OnboardingService({ briefs, progress: material, websites, documents: { createText: async () => ({ documentId }) }, jobs, outcomes, messages: threadMessages.messages });
+    const policy = new (class extends NoopUsageLimitPolicy { async getOnboardingTurnLimit() { return options.turnLimit ?? null; } })();
+    const turns = buildOnboardingTurns({ db: database.kysely, workspaces: { findById: async () => ({ accountId }) as never }, usageLimitPolicy: policy });
     const launch = publishedLaunchCards(briefs);
     const interview = new OnboardingInterview({ briefs, progress: material, outcomes, service, answers: { readAnswer: async () => ANSWER }, websites, jobDescription, live: publishedSurface, proposals: onboardingBundleProposals(conversations) });
-    const copilot = buildOnboardingCopilot({ interview, launch, threads, onboardingTurnsUsed: async () => 0, queue: jobs, messages: threadMessages });
+    const copilot = buildOnboardingCopilot({ interview, launch, threads, onboardingTurnsUsed: turns.onboardingTurnsUsed, queue: jobs, messages: threadMessages });
     const probe = { ask: async () => ({ outcome: "answered" as const, testSessionId: randomUUID(), turnId: randomUUID(), attemptId: randomUUID(), citations: [] }) };
-    const firstAnswer = createFirstAnswerJobHandler({ briefs, progress: material, probe, room: openTurnRoom, excerpts: material, jobs, messages: threadMessages.messages });
+    const firstAnswer = createFirstAnswerJobHandler({ briefs, progress: material, probe, room: turns.room, excerpts: material, jobs, messages: threadMessages.messages });
     const proactive = createCopilotProactiveMessageHandler({
       threads,
       cards: copilot.cards,
@@ -88,7 +92,7 @@ describeIntegration("the onboarding brief's Ray thread (Postgres)", () => {
       threads,
       mode: copilot,
       capabilityRunner: { runStreaming: () => { throw new Error("no turn runs in this test"); } },
-      usageLimitPolicy: { reserveAnswer: async () => ({ commit: async () => {}, release: async () => {} }) } as unknown as ConstructorParameters<typeof OperatorCopilotService>[0]["usageLimitPolicy"],
+      usageLimitPolicy: policy,
       auditService: { record: async () => {} },
       workspaceRouteKeyResolver: { resolveWorkspaceKey: async () => "barn-inn" },
       prompt: "You are Ray.",
@@ -106,10 +110,10 @@ describeIntegration("the onboarding brief's Ray thread (Postgres)", () => {
       snapshot.briefId = brief.id;
       return brief;
     };
-    return { jobs, service, interview, copilot, firstAnswer, proactive, ray, run, start, threadMessages, jobDescription };
+    return { turns, jobs, service, interview, copilot, firstAnswer, proactive, ray, run, start, threadMessages, jobDescription };
   };
 
-  it("binds a brief to one Ray thread, finds it by that thread, and lists the workspace's onboarding threads", async () => {
+  it("binds a brief to one Ray thread, and finds it by that thread", async () => {
     const { brief } = await briefs.findOrCreate({ workspaceId, agentId, operatorUserId, operatorLanguage: "en" });
     const first = await conversations.createConversation({ workspaceId, operatorUserId, title: null });
     const second = await conversations.createConversation({ workspaceId, operatorUserId, title: null });
@@ -118,7 +122,6 @@ describeIntegration("the onboarding brief's Ray thread (Postgres)", () => {
     expect(await briefs.bindConversation({ briefId: brief.id, conversationId: second.id })).toBe(false);
     expect(await briefs.findByConversation({ workspaceId, conversationId: first.id })).toMatchObject({ id: brief.id, copilotConversationId: first.id });
     expect(await briefs.findByConversation({ workspaceId: randomUUID(), conversationId: first.id })).toBeNull();
-    expect(await briefs.listConversationIds(workspaceId)).toContain(first.id);
 
     await conversations.deleteConversation({ id: first.id, workspaceId, operatorUserId });
     expect(await briefs.findByConversation({ workspaceId, conversationId: first.id })).toBeNull();
@@ -275,5 +278,29 @@ describeIntegration("the onboarding brief's Ray thread (Postgres)", () => {
     await w.run(copilotProactiveMessageJob.kind, w.proactive);
     expect(reopened).not.toBe(thread);
     expect((await w.ray.get(workspaceId, operatorUserId, reopened))?.messages.map((message) => message.cards?.map((card) => card.cardType))).toEqual([["sources"], ["first_answer"]]);
+  });
+
+  it("refuses Ray's next turn with onboarding_turns once a probe has taken the last turn", async () => {
+    const options = { turnLimit: 1_000 };
+    const w = await world(options);
+    const brief = await w.start();
+    const thread = brief.copilotConversationId!;
+    await conversations.createMessage({ conversationId: thread, role: "operator", content: "Parking." });
+    // The plan's limit sits one turn above what the workspace has used: the probe takes the last one.
+    const before = await w.turns.onboardingTurnsUsed(workspaceId);
+    options.turnLimit = before + 1;
+    expect(await w.turns.room.claim({ workspaceId, briefId: brief.id, key: "first-answer-key" })).toBe("claimed");
+    expect(await w.turns.onboardingTurnsUsed(workspaceId)).toBe(before + 1);
+    expect(await w.turns.room.claim({ workspaceId, briefId: brief.id, key: "another-key" })).toBe("turn_cap");
+
+    const turn = async () => {
+      for await (const _event of w.ray.runTurn({
+        surface: "dashboard", workspaceId, accountId, operatorUserId, conversationId: thread, message: "And pets?",
+        pageContext: { view: "other", agentId: null, conversationId: null, selection: null, entities: [] },
+        permissions: new Set(["workspace.agents.manage", "workspace.agents.read"]),
+      })) { /* the refusal throws before any event */ }
+    };
+    await expect(turn()).rejects.toMatchObject({ statusCode: 429, code: "usage_limit_exceeded", details: { resource: "onboarding_turns", limit: before + 1, used: before + 1 } });
+    await database.query("DELETE FROM onboarding_briefs WHERE id = $1", [brief.id]);
   });
 });

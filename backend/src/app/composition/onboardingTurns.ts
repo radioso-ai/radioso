@@ -12,8 +12,8 @@ import type { Db } from "../../shared/infra/kysely/types.js";
 export const buildOnboardingTurns = (input: {
   readonly db: Db;
   readonly workspaces: Pick<WorkspaceRepositoryPort, "findById">;
-  /** The plan policy; a deployment without a cap reads `getOnboardingTurnLimit` as absent. */
-  readonly usageLimitPolicy: Partial<Pick<UsageLimitPolicy, "getOnboardingTurnLimit">> | object;
+  /** The plan policy; one without `getOnboardingTurnLimit` sets no cap. */
+  readonly usageLimitPolicy: UsageLimitPolicy;
 }): { readonly room: OnboardingTurnRoom; readonly onboardingTurnsUsed: (workspaceId: string) => Promise<number> } => {
   const ledger = new OnboardingTurnLedgerRepository(input.db);
   return {
@@ -21,7 +21,7 @@ export const buildOnboardingTurns = (input: {
     room: {
       claim: async ({ workspaceId, briefId, key }) => {
         const accountId = (await input.workspaces.findById(workspaceId))?.accountId ?? null;
-        const limit = (await (input.usageLimitPolicy as Partial<Pick<UsageLimitPolicy, "getOnboardingTurnLimit">>).getOnboardingTurnLimit?.({ accountId, workspaceId })) ?? null;
+        const limit = (await input.usageLimitPolicy.getOnboardingTurnLimit?.({ accountId, workspaceId })) ?? null;
         return ledger.claim({ workspaceId, briefId, key, limit });
       },
     },

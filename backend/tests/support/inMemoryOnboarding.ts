@@ -30,10 +30,10 @@ import { questionDigest as digestOf } from "../../src/modules/onboarding/jobs.js
 import type { BackgroundJobEnqueueReceipt, BackgroundJobRequest } from "../../src/shared/background-jobs/index.js";
 import { fixedSetupOutcomes } from "./setupSignals.js";
 
-/** The four onboarding tables in memory, with the same write rules the repository enforces. */
 /** A turn room with room to spare: every claim is a new turn. */
 export const openTurnRoom: OnboardingTurnRoom = { claim: async () => "claimed" };
 
+/** The four onboarding tables in memory, with the same write rules the repository enforces. */
 export class InMemoryBriefStore implements BriefStore {
   readonly briefs = new Map<string, BriefRecord>();
   readonly sources: BriefSourceRecord[] = [];
@@ -70,10 +70,6 @@ export class InMemoryBriefStore implements BriefStore {
 
   async findByConversation({ workspaceId, conversationId }: { workspaceId: string; conversationId: string }) {
     return [...this.briefs.values()].find((brief) => brief.workspaceId === workspaceId && brief.copilotConversationId === conversationId) ?? null;
-  }
-
-  async listConversationIds(workspaceId: string) {
-    return [...this.briefs.values()].flatMap((brief) => brief.workspaceId === workspaceId && brief.copilotConversationId ? [brief.copilotConversationId] : []);
   }
 
   async bindConversation({ briefId, conversationId }: { briefId: string; conversationId: string }) {

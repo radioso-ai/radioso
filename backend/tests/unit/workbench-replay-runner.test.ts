@@ -20,6 +20,8 @@ import { BlankChatAnswerError } from "../../src/modules/chat/services/chatAnswer
 import type { ConversationAgent } from "../../src/modules/agents/domain.js";
 import { projectInternalAgentConfig } from "../../src/modules/agents/agentConfig.js";
 import { WorkbenchReplayRunner } from "../../src/modules/chat/services/workbenchReplayRunner.js";
+import { testTurnFactsOfReplay } from "../../src/modules/chat/services/testTurnFacts.js";
+import type { TestTurnFacts } from "../../src/shared/domain/testTurnFacts.js";
 import { InMemoryRoutineStore } from "../../src/modules/chat/services/routines/inMemoryRoutineStore.js";
 import { AnswerCoverageHeadRecorder } from "../../src/modules/chat/services/answerCoverageHeadRecorder.js";
 import type { ChatRoutineProvider } from "../../src/modules/chat/services/chatService.js";
@@ -3383,5 +3385,130 @@ describe("WorkbenchReplayRunner turn debug", () => {
 
     expect(firstResult.turnTrace?.summary).toMatchObject({ totalLlmCalls: 2 });
     expect(secondResult.turnTrace?.summary).toMatchObject({ totalLlmCalls: 3 });
+  });
+});
+
+// What a Test Chat turn reports about how it went (`TestTurnFacts`), read off the real replay: the
+// real engine, runner and routine renderer, with only the answering skill stubbed to present what
+// the retrieval skill presents. A system-composed decline carries its verdict on the presented
+// answer and has no grounding summary, so none is invented here.
+describe("WorkbenchReplayRunner typed turn facts", () => {
+  const assessed = (coverage: "answered" | "unanswered", reason: "sufficient_evidence" | "insufficient_evidence"): AnswerCoverageAssessment => ({
+    availability: "assessed", coverage, reason, schemaVersion: 1, producer: "answer_head",
+  });
+
+  const presentingSkill = (presentation: Record<string, unknown>, coverage?: AnswerCoverageAssessment): TurnSkill => ({
+    definition: { name: "retrieval.answer", outcomeKinds: ["replay"] },
+    selects: () => true,
+    dispatch: (session) => ({
+      kind: "replay", skillName: "retrieval.answer", outcome: { status: "completed", answer: "x" },
+      stagedContext: session.stagedContext, steering: session.directiveSteering?.rules ?? [], trace: session.turnTrace,
+    }),
+    renderer: {
+      supports: (outcome) => outcome.kind === "replay",
+      render: async (_outcome, ctx) => {
+        if (coverage) await ctx.coverageVerdict?.report({ assessment: coverage });
+        return { answer: "An answer.", skillName: "retrieval.answer", skillOutcome: "grounded", skillStatus: "completed", ...presentation };
+      },
+    },
+  });
+
+  const collectingRoutine: Routine = {
+    id: "take_message",
+    rootStepId: "ask",
+    steps: [
+      { id: "ask", kind: "chat", action: "Ask for the visitor's email address." },
+      { id: "done", kind: "terminal", action: "Thank them.", metadata: { terminalKind: "complete" } },
+    ],
+    transitions: [{ from: "ask", to: "done", condition: "They gave an email address.", guard: { kind: "llm" } }],
+  };
+  const collectingRoutineProvider = (): ChatRoutineProvider => ({
+    describeStartable: async () => [],
+    async forTurn({ modelGateway, responseLanguage }) {
+      return {
+        routines: [collectingRoutine],
+        activator: { activate: async () => null },
+        runner: new DefaultRoutineRunner(
+          [collectingRoutine],
+          { select: async ({ currentStep }) => ({ nextStepId: currentStep.id }) },
+          new RoutineStepRenderer(modelGateway, { responseLanguage }),
+        ),
+      };
+    },
+  });
+
+  const runnerWith = (skill: TurnSkill, routineProvider?: ChatRoutineProvider) => new WorkbenchReplayRunner({
+    retrievalTurn: retrievalTurn([]),
+    auditService: createAuditService(),
+    turnSkills: [skill],
+    conversationEngine: new DefaultConversationEngine(),
+    turnRouter: stubTurnRouter("retrieval"),
+    chatGateway: { answer: vi.fn(async () => "Which email can we reach you at?") },
+    chatAnswerPresenter: presenterStub(),
+    coverageHeadRecorder: new AnswerCoverageHeadRecorder(),
+    ...(routineProvider ? { routineProvider } : {}),
+  });
+
+  const input = {
+    workspaceId: "ws-1",
+    executionMode: "safe_test" as const,
+    sourceAgentId: "agent-1",
+    conversationId: "private-side-1",
+    baselineAgentConfig: projectInternalAgentConfig(agent()),
+    query: "Is there a shuttle from the station?",
+    history: [],
+  };
+
+  /** The facts the turn reports, as run() and as stream() settle it. */
+  const factsOf = async (make: () => WorkbenchReplayRunner, extra: Record<string, unknown> = {}): Promise<[TestTurnFacts, TestTurnFacts]> => {
+    const ran = await make().run({ ...input, ...extra });
+    const { result: streamed } = await collect(make().stream({ ...input, ...extra }));
+    return [testTurnFactsOfReplay(ran), testTurnFactsOfReplay(streamed)];
+  };
+
+  it("reads a zero-context decline: unanswered, no support, a content gap, nothing cited", async () => {
+    const skill = presentingSkill({ skillOutcome: "no_context", grounding: "no_support" }, assessed("unanswered", "insufficient_evidence"));
+    for (const facts of await factsOf(() => runnerWith(skill))) {
+      expect(facts).toEqual({
+        coverage: { coverage: "unanswered", reason: "insufficient_evidence" },
+        grounding: "no_support", declineReason: "content_gap", routine: "none", citationCount: 0,
+      });
+    }
+  });
+
+  it("reads an unavailable generation as a generation_unavailable decline", async () => {
+    const skill = presentingSkill({ skillOutcome: "unavailable", skillStatus: "failed", grounding: "no_support" });
+    for (const facts of await factsOf(() => runnerWith(skill))) {
+      expect(facts).toMatchObject({ coverage: null, grounding: "no_support", declineReason: "generation_unavailable", routine: "none" });
+    }
+  });
+
+  it("reads a grounded answer: answered, grounded, cited, no decline", async () => {
+    const skill = presentingSkill({
+      grounding: "grounded",
+      citations: [{ documentId: "doc-1", chunkId: "chunk-1", title: "Getting here" }],
+    }, assessed("answered", "sufficient_evidence"));
+    for (const facts of await factsOf(() => runnerWith(skill))) {
+      expect(facts).toEqual({
+        coverage: { coverage: "answered", reason: "sufficient_evidence" },
+        grounding: "grounded", declineReason: null, routine: "none", citationCount: 1,
+      });
+    }
+  });
+
+  it("reads a routine still collecting details", async () => {
+    const extra = { query: "Please call me back.", routineStartState: { routineId: "take_message", path: ["ask"], variables: {}, status: "active" as const } };
+    for (const facts of await factsOf(() => runnerWith(presentingSkill({}), collectingRoutineProvider()), extra)) {
+      expect(facts.routine).toBe("collecting");
+    }
+  });
+
+  it("reads a routine that ended in a hand-off, and exposes no routine state on the result", async () => {
+    const extra = { query: "Yes, that is right.", routineStartState: { routineId: "book_accommodation", path: ["recap"], variables: {}, status: "active" as const } };
+    for (const facts of await factsOf(() => runnerWith(presentingSkill({}), handoffRoutineProvider()), extra)) {
+      expect(facts.routine).toBe("handed_off");
+    }
+    const result = await runnerWith(presentingSkill({}), handoffRoutineProvider()).run({ ...input, ...extra });
+    expect(result).not.toHaveProperty("routineStateTransition");
   });
 });

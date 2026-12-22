@@ -4,6 +4,7 @@
  * crawler's discovery and start, the documents' chunks and statuses, Test Chat for the draft's
  * answer, and the model tiers. Onboarding never learns how any of them works.
  */
+import type { TestTurnFacts } from "../../../shared/domain/testTurnFacts.js";
 import type { ReasoningEffort } from "../../../shared/infra/llm/providerTypes.js";
 import type { SlotValue } from "./slots.js";
 
@@ -138,6 +139,8 @@ export type DraftAnswer =
     readonly turnId: string;
     readonly attemptId: string;
     readonly citations: readonly DraftAnswerCitation[];
+    /** How the turn went, as typed enums; null for an answer stored before turns reported them. */
+    readonly facts: TestTurnFacts | null;
   }
   /** Another run of the job is still waiting on the turn. */
   | { readonly outcome: "in_progress" }

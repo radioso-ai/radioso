@@ -34,8 +34,8 @@ const photosOf = (imageIds: readonly string[] | undefined, principal: Authentica
   return { photos: { ids: imageIds, owner } };
 };
 
-/** A transcript entry as a client reads it: the runner's own record of a message stays on the server. */
-const presentHistoryEntry = ({ messageMetadata: _runnerOwned, ...entry }: TestExecution["sides"][number]["history"][number]) =>
+/** A transcript entry as a client reads it: the runner's own record of a message and the turn's typed facts stay on the server. */
+const presentHistoryEntry = ({ messageMetadata: _runnerOwned, facts: _serverOnly, ...entry }: TestExecution["sides"][number]["history"][number]) =>
   ({ ...entry, createdAt: entry.createdAt.toISOString() });
 
 const presentSides = (sides: readonly (TestExecution["sides"][number] | TestExecutionHistoryItem["sides"][number])[]) =>

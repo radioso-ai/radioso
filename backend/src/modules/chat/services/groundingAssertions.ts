@@ -1,4 +1,4 @@
-import type { TurnDeclineReason } from "./assistantTurnOutcomeTypes.js";
+import type { TurnDeclineReason } from "../../../shared/domain/turnDeclineReason.js";
 import type {
   GroundedAnswerEnvelope,
   GroundingEnvelopeOutcome,

@@ -48,6 +48,12 @@ export interface ActionRequestRecord {
   skillName: string | null;
 }
 
+const isJsonObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A request as its turn queued it, without anything its delivery wrote. */
+type QueuedActionRequest = Pick<ActionRequestRecord, "payload" | "skillName">;
+
 export interface EnqueueActionRequestInput {
   type: string;
   payload: Record<string, unknown>;
@@ -108,6 +114,27 @@ export class ActionRequestRepository implements BackgroundJobStore {
       .where("idempotency_key", "=", input.idempotencyKey!)
       .executeTakeFirstOrThrow();
     return { id: existing.id, duplicate: true };
+  }
+
+  /**
+   * The newest request of `type` a conversation queued, as it was queued: what it asked for, never
+   * how its delivery went.
+   */
+  async findLatestForConversation(input: {
+    workspaceId: string;
+    conversationId: string;
+    type: string;
+  }): Promise<QueuedActionRequest | null> {
+    const row = await this.db
+      .selectFrom("routine_action_requests")
+      .select(["payload", "skill_name"])
+      .where("conversation_id", "=", input.conversationId)
+      .where("workspace_id", "=", input.workspaceId)
+      .where("type", "=", input.type)
+      .orderBy("created_at", "desc")
+      .limit(1)
+      .executeTakeFirst();
+    return row ? { payload: isJsonObject(row.payload) ? row.payload : {}, skillName: row.skill_name } : null;
   }
 
   /** The idempotency keys among `keys` whose request is still due or being dispatched. */

@@ -25,6 +25,7 @@ export {
 } from "./notificationDeliveryAdmission.js";
 export {
   asString,
+  noticeReplyToFromPayload,
   routineEndingNotificationFromAction,
   type RoutineEndingNotificationSubject,
 } from "./routineEndingNotificationFromAction.js";

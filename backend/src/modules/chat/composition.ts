@@ -57,6 +57,7 @@ export {
   FetchContactWebhookHttpClient,
   WorkspaceOwnerContactRecipientResolver,
 } from "./services/actions/contactSendActionHandler.js";
+export { ConversationHandoffFollowUpReader } from "./services/actions/conversationHandoffFollowUp.js";
 export { RoutineEndingNotifyActionHandler } from "./services/actions/routineEndingNotifyActionHandler.js";
 export { ModelRoutineEndingNoticeSummaryGenerator } from "./services/actions/routineEndingNoticeSummary.js";
 export { RepositoryRoutineEndingNotificationSubjectResolver } from "./services/actions/routineEndingNotificationSubjectResolver.js";

@@ -38,10 +38,10 @@ import { AnswerCoverageHeadRecorder } from "../../../modules/chat/services/answe
 import { AnswerCoverageShadowAssessor } from "../../../modules/chat/services/answerCoverageShadowAssessor.js";
 import { WorkspaceRepository } from "../../../db/repositories/workspaceRepository.js";
 import { LlmResponseLanguageDetector } from "../../../shared/services/responseLanguageDetector.js";
-import { LlmHandoffWaitingMessageGenerator } from "../../../shared/services/handoffWaitingMessageGenerator.js";
 import { PostgresAssistantTurnPersistence } from "../../../modules/chat/infra/postgresAssistantTurnPersistence.js";
 import { ContactRequestRecordingOutbox } from "../../../modules/chat/infra/contactRequestRecordingOutbox.js";
 import { workspaceEventRecorder } from "../../composition/workspaceEventLog.js";
+import { buildHandoffWaiting } from "../../composition/handoffWaiting.js";
 import { createRoutineValueSaves } from "../../composition/routineValueSaves.js";
 import { conversationAttributeService, conversationReadSources } from "../../composition/conversationReadSources.js";
 import { AccountAccessService } from "../../../modules/account/public.js";
@@ -655,9 +655,6 @@ export const buildChatServices = (input: {
   const responseLanguageDetector = new LlmResponseLanguageDetector(
     input.llmRegistry.createRewriteInferencePipeline(input.usageEventRecorder),
   );
-  const handoffWaitingMessageGenerator = new LlmHandoffWaitingMessageGenerator(
-    input.llmRegistry.createRewriteInferencePipeline(input.usageEventRecorder),
-  );
   const routineStateRepository = new RoutineStateRepository(input.database.kysely);
   const directiveStateRepository = new DirectiveStateRepository(input.database.kysely);
   const conversationSummaryRepository = new ConversationSummaryRepository(input.database.kysely);
@@ -796,7 +793,7 @@ export const buildChatServices = (input: {
       ...(input.skillSettingsResolver ? { skillSettingsResolver: input.skillSettingsResolver } : {}),
     },
     responseLanguageDetector,
-    handoffWaitingMessageGenerator,
+    ...buildHandoffWaiting(input, actionOutbox),
     // The reusable conversation engine is the chat turn spine in every
     // environment. ChatService keeps an engine-less path for tests, but
     // composition always wires it.

@@ -229,7 +229,9 @@ jobs:
       - name: Build workspace packages
         # Type-aware rules resolve `@radioso/*` through each package's built .d.ts, so the
         # packages have to exist before linting or those rules silently see `any`.
-        run: pnpm --filter "./packages/*" --filter "./ee/packages/*" run build
+        # `@radioso/zapier` is left out here and below: its build packs the release upload with
+        # dependencies installed fresh from the registry, and no job reads the result.
+        run: pnpm --filter "./packages/*" --filter "!@radioso/zapier" --filter "./ee/packages/*" run build
 
       - name: Typecheck package tests
         # Each package's build compiles `src/` only; `typecheck` covers its tests too. The
@@ -774,7 +776,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build workspace packages
-        run: pnpm --filter "./packages/*" --filter "./ee/packages/*" run build
+        run: pnpm --filter "./packages/*" --filter "!@radioso/zapier" --filter "./ee/packages/*" run build
 
       - name: Test workspace packages
         # Every `packages/*` package that defines `test` runs here, so a new one is covered

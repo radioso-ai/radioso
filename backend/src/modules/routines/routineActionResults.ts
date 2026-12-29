@@ -5,6 +5,7 @@ import {
   comparableText,
   RECORDED_ACTION_RESULT_LIMITS,
   withoutEchoes,
+  type ActionResultCandidate,
   type RecordedActionResult,
 } from "../../shared/domain/recordedActionResult.js";
 import { readRetrievalResult } from "../retrieval/public.js";
@@ -32,29 +33,35 @@ const sensitiveTexts = (values: readonly unknown[]): string[] =>
 const UNCASED_LETTER = /\p{Lo}/u;
 
 /**
- * Whether a text holds a sensitive value, or is a part of one, such as an account's last digits.
- * A value shorter than any recorded output counts as a word of its own: inside a longer one it is
- * there by chance, as `4` is in `VLM-4821`. In a script that may have no spaces it counts anywhere.
+ * Whether a text holds a sensitive value. One shorter than any recorded output counts as a word of
+ * its own: inside a longer one it is there by chance, as `4` is in `VLM-4821`. In a script that may
+ * have no spaces it counts anywhere.
  */
-const revealsSensitiveValue = (text: string, sensitive: readonly string[]): boolean => {
-  const { minCharacters } = RECORDED_ACTION_RESULT_LIMITS;
-  const compared = comparableText(text);
+const holdsSensitiveValue = (text: string, sensitive: readonly string[]): boolean => {
   const words = text.toLowerCase().split(/[^\p{L}\p{N}]+/u);
   return sensitive.some((value) =>
-    value.length >= minCharacters || UNCASED_LETTER.test(value)
-      ? compared.includes(value) || (compared.length >= minCharacters && value.includes(compared))
+    value.length >= RECORDED_ACTION_RESULT_LIMITS.minCharacters || UNCASED_LETTER.test(value)
+      ? comparableText(text).includes(value)
       : words.includes(value));
 };
 
-/** The texts a result would keep: its value, and each name on the path to it. */
-const textsOf = ({ value, output }: RecordedActionResult): string[] => [value, ...output.split(".")];
+/** Whether a text is a part of a sensitive value, such as an account's last digits. */
+const isPartOfSensitiveValue = (text: string, sensitive: readonly string[]): boolean => {
+  const part = comparableText(text);
+  return part.length >= RECORDED_ACTION_RESULT_LIMITS.minCharacters && sensitive.some((value) => value.includes(part));
+};
+
+const revealsSensitiveValue = ({ value, path, names }: ActionResultCandidate, sensitive: readonly string[]): boolean =>
+  [value, path.join(" ")].some((text) => holdsSensitiveValue(text, sensitive))
+  || [value, ...names].some((text) => isPartOfSensitiveValue(text, sensitive));
 
 /**
  * Collects what a turn's routine tool steps returned. A completed step's outputs count, except a
  * search of the workspace's documents: a fact it found needs a finding again when it is asked
  * about, never a memory of it. An echo of a slot the routine held, or of the step's own input, is no
  * result of the step. An output that carries a sensitive slot's value, held before the step ran or
- * filled by it, is left out here too, where the slots' sensitivity is known.
+ * filled by it, in itself or in a name on the path to it is left out here too, where the slots'
+ * sensitivity is known.
  */
 export const createRoutineActionResults = (routines: readonly Routine[]): RoutineActionResults => {
   const collected: RecordedActionResult[] = [];
@@ -75,8 +82,9 @@ export const createRoutineActionResults = (routines: readonly Routine[]): Routin
             .map(([output]) => result.outputs?.[output]),
         ]);
         const given = [input.state.variables, skillStepArguments(input).values];
-        collected.push(...withoutEchoes(actionResultCandidates({ skillName: input.skillName, outputs: result.outputs }), given)
-          .filter((candidate) => !textsOf(candidate).some((text) => revealsSensitiveValue(text, sensitive))));
+        const candidates = actionResultCandidates({ skillName: input.skillName, outputs: result.outputs })
+          .filter((candidate) => !revealsSensitiveValue(candidate, sensitive));
+        collected.push(...withoutEchoes(candidates, given));
         return result;
       },
       actsOutsideConversation: (skillName) => dispatcher.actsOutsideConversation(skillName),

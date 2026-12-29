@@ -8,8 +8,8 @@ import { z } from "zod";
  */
 export const recordedActionResultSchema = z.object({
   skillName: z.string(),
-  /** The output's name: its path in the skill's outputs, joined with dots. */
-  output: z.string(),
+  /** The output's name: its path in the skill's outputs, joined with dots. Left out when it is no name a schema gives. */
+  output: z.string().optional(),
   value: z.string(),
 });
 export type RecordedActionResult = z.infer<typeof recordedActionResultSchema>;
@@ -20,7 +20,7 @@ export const RECORDED_ACTION_RESULT_LIMITS = {
    * up in replies that never meant it, and is too short to be compared with a sensitive value.
    */
   minCharacters: 4,
-  /** A longer value, or output name, is left out whole: a reference cut short is a wrong reference. */
+  /** A longer value is left out whole, as a longer output name is: a reference cut short is a wrong reference. */
   maxCharacters: 200,
   /** How many results one reply records, in the order the skills returned them. */
   perReply: 5,
@@ -54,35 +54,45 @@ const isRecordableValue = (value: string): boolean => {
     && !PLAIN_WORD.test(value);
 };
 
+/** A result before it is decided on, with the names on the way to it as the tool wrote them. Those are never stored. */
+export interface ActionResultCandidate extends RecordedActionResult {
+  /** Every name down to the value. */
+  path: readonly string[];
+  /** The path without a container that is all a skill returned, as MCP's `structuredContent` is: it names nothing. */
+  names: readonly string[];
+}
+
 /**
  * An output's name as a tool's schema writes it: a letter first, no spaces, and at most four digits.
- * Some tools key an object by the record itself, an account number or an email address. That name is
- * data nobody told the visitor, so a result under one is left out.
+ * Some tools label an output for people, or key an object by the record itself, such as an account
+ * number or an email address. A result under such a name keeps its value and goes without the name.
  */
 const isOutputName = (name: string): boolean =>
   /^[\p{L}_$][\p{L}\p{M}\p{N}_$-]*$/u.test(name) && (name.match(/\p{N}/gu)?.length ?? 0) <= 4;
 
+const outputNameOf = (names: readonly string[]): string | undefined => {
+  const output = names.join(".");
+  return names.every(isOutputName) && output.length <= RECORDED_ACTION_RESULT_LIMITS.maxCharacters ? output : undefined;
+};
+
 const collectScalars = (
   skillName: string,
   outputs: Record<string, unknown>,
-  path: readonly string[],
-  found: RecordedActionResult[],
+  { path, names }: Pick<ActionResultCandidate, "path" | "names">,
+  found: ActionResultCandidate[],
 ): void => {
   const entries = Object.entries(outputs);
-  // A container that is all a skill returned, as MCP's `structuredContent` is, names nothing.
   const wrapsEverything = entries.length === 1 && isRecord(entries[0][1]);
   for (const [name, output] of entries) {
-    if (!wrapsEverything && !isOutputName(name)) continue;
-    const outputPath = wrapsEverything ? path : [...path, name];
+    const at = { path: [...path, name], names: wrapsEverything ? names : [...names, name] };
     if (isRecord(output)) {
-      if (outputPath.length < RECORDED_ACTION_RESULT_LIMITS.outputDepth) {
-        collectScalars(skillName, output, outputPath, found);
+      if (at.names.length < RECORDED_ACTION_RESULT_LIMITS.outputDepth) {
+        collectScalars(skillName, output, at, found);
       }
     } else if (typeof output === "string" || (typeof output === "number" && Number.isFinite(output))) {
-      const outputName = outputPath.join(".");
       const value = collapseWhitespace(String(output));
-      if (isRecordableValue(value) && outputName.length <= RECORDED_ACTION_RESULT_LIMITS.maxCharacters) {
-        found.push({ skillName, output: outputName, value });
+      if (isRecordableValue(value)) {
+        found.push({ skillName, output: outputNameOf(at.names), value, ...at });
       }
     }
   }
@@ -96,9 +106,9 @@ const collectScalars = (
 export const actionResultCandidates = (action: {
   skillName: string;
   outputs?: Record<string, unknown>;
-}): RecordedActionResult[] => {
-  const found: RecordedActionResult[] = [];
-  collectScalars(action.skillName, action.outputs ?? {}, [], found);
+}): ActionResultCandidate[] => {
+  const found: ActionResultCandidate[] = [];
+  collectScalars(action.skillName, action.outputs ?? {}, { path: [], names: [] }, found);
   return found;
 };
 
@@ -121,14 +131,19 @@ const textsIn = (given: unknown): string[] => {
 };
 
 /**
- * The results without echoes. A value that already stands in what the skill was given, such as the
- * course the visitor asked about, is not something the action returned: recording it would let a
- * later answer cite an action for a fact about that course.
+ * The candidates as results, without echoes. A value that already stands in what the skill was
+ * given, such as the course the visitor asked about, is not something the action returned:
+ * recording it would let a later answer cite an action for a fact about that course. A name that
+ * is itself a value the skill was given goes the same way, and the result keeps its value.
  */
-export const withoutEchoes = (results: readonly RecordedActionResult[], given: unknown): RecordedActionResult[] => {
+export const withoutEchoes = (candidates: readonly ActionResultCandidate[], given: unknown): RecordedActionResult[] => {
   const texts = textsIn(given);
-  return results.filter(({ value }) =>
-    !texts.some((text) => comparableText(text) === comparableText(value) || wordsOf(text).includes(wordsOf(value))));
+  const repeats = (name: string): boolean => texts.some((text) => comparableText(text) === comparableText(name));
+  return candidates
+    .filter(({ value }) => !repeats(value) && !texts.some((text) => wordsOf(text).includes(wordsOf(value))))
+    .map(({ skillName, output, value, names }) => ({
+      skillName, ...(output === undefined || names.some(repeats) ? {} : { output }), value,
+    }));
 };
 
 /** A letter or digit of a script with letter case, alone or joined on: the value goes on past its edge. */

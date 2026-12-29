@@ -5,6 +5,8 @@ import { findCitationAnchorGroups } from "../citationAnchorParser.js";
 /** What a turn's answer rests on besides its instructions, and the prompt that shows it. */
 export interface AnswerEvidence {
   prompt: string;
+  /** The recorded action results, in the order they are numbered after the documents. */
+  actionResults: readonly RecordedActionResult[];
   /** The Results that are retrieved documents: numbers 1 to this. */
   documentCount: number;
   /** Every numbered Result: the documents, then the recorded action results. A sourced claim cites one of them. */
@@ -21,27 +23,27 @@ export interface AnswerEvidence {
  * The turn's evidence with its earlier action results numbered on from the documents, each quoted
  * as data. The prompt is unchanged when there are none.
  */
-export const answerEvidence = (input: {
-  documentCount: number;
-  /** The documents' Results alone. */
-  resultsPrompt: string;
-  /** Those Results with the turn's page and visitor context. */
+export const answerEvidence = ({ retrieval, prompt, actionResults }: {
+  /** The documents and the prompt that shows their Results alone. */
+  retrieval: { contexts: readonly unknown[]; prompt: string };
+  /** That prompt with the turn's page and visitor context. */
   prompt: string;
   actionResults: readonly RecordedActionResult[];
 }): AnswerEvidence => ({
-  prompt: input.actionResults.length === 0
-    ? input.prompt
-    : `${input.prompt}\n\n${renderPromptTemplate("chat/recorded-action-results.md", {
-        results: input.actionResults
+  prompt: actionResults.length === 0
+    ? prompt
+    : `${prompt}\n\n${renderPromptTemplate("chat/recorded-action-results.md", {
+        results: actionResults
           .map(({ skillName, output, value }, index) =>
-            `Result ${input.documentCount + index + 1} (recorded action result): ${JSON.stringify({ skill: skillName, output, value })}`)
+            `Result ${retrieval.contexts.length + index + 1} (recorded action result): ${JSON.stringify({ skill: skillName, output, value })}`)
           .join("\n"),
       })}`,
-  documentCount: input.documentCount,
-  resultCount: input.documentCount + input.actionResults.length,
-  basis: input.documentCount > 0
+  actionResults,
+  documentCount: retrieval.contexts.length,
+  resultCount: retrieval.contexts.length + actionResults.length,
+  basis: retrieval.contexts.length > 0
     ? "documents"
-    : input.prompt !== input.resultsPrompt ? "turn_context" : "recorded_results",
+    : prompt !== retrieval.prompt ? "turn_context" : "recorded_results",
 });
 
 /**

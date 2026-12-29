@@ -87,11 +87,11 @@ describeIntegration("a skill's result a later turn asks for again (Postgres, #20
   });
 
   /** The visitor requests a room, the reply says `told`, and they then ask for the reference. */
-  const askAgainAfter = async (told: string) => {
+  const askAgainAfter = async (told: string, returned: Record<string, unknown> = { reference: "VLM-4821" }) => {
     confirmation = told;
     const conversation = await harness.startConversation({
       definition: roomRequest,
-      skillOutputs: { [SEND_REQUEST_SKILL]: { reference: "VLM-4821", ledgerId: "INT-7777", status: "sent" } },
+      skillOutputs: { [SEND_REQUEST_SKILL]: { ...returned, ledgerId: "INT-7777", status: "sent" } },
       groundedOn: [GETTING_STARTED_DOC_ID],
     });
     await conversation.send("I need a room in January");
@@ -118,6 +118,14 @@ describeIntegration("a skill's result a later turn asks for again (Postgres, #20
     expect(JSON.stringify(reply)).not.toContain("[[");
     // The history API reads the replies, and never what was recorded beside them.
     expect(JSON.stringify(await conversation.reloaded())).not.toMatch(/action_?results/iu);
+  });
+
+  it("answers with a value whose name is no identifier, and leaves that name out", async () => {
+    const { stored, answer } = await askAgainAfter("Sent to our reception. Your reference is VLM-4821.", { "Booking Reference": "VLM-4821" });
+
+    expect(stored).toEqual([[{ skillName: SEND_REQUEST_SKILL, value: "VLM-4821" }]]);
+    expect(groundedCalls[0].prompt).toContain('(recorded action result): {"skill":"request_room","value":"VLM-4821"}');
+    expect(answer.answer).toBe("Your reference is VLM-4821.");
   });
 
   it("gives a later answer nothing the reply kept to itself, and declines a value nothing recorded", async () => {

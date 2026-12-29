@@ -10,7 +10,7 @@ import {
 } from "../../../src/shared/domain/recordedActionResult.js";
 
 const recorded = (outputs: Record<string, unknown>, reply: string) =>
-  statedActionResults(actionResultCandidates({ skillName: "open_ticket", outputs }), reply);
+  statedActionResults(withoutEchoes(actionResultCandidates({ skillName: "open_ticket", outputs }), null), reply);
 
 const values = (outputs: Record<string, unknown>, reply: string) => recorded(outputs, reply).map((result) => result.value);
 
@@ -71,18 +71,18 @@ describe("what a reply records of its turn's action results", () => {
   });
 
   it.each([
-    ["an account number", { DE89370400440532013000: "EUR 1,200.00", note: "Garden hall, 2nd floor" }],
-    ["an email address", { "dana@homes.example": "Row 4, seat 12", note: "Garden hall, 2nd floor" }],
-    ["a person's full name", { "Dana Whitfield": "Room 12, garden side", note: "Garden hall, 2nd floor" }],
-    ["a record's own number", { 48213377: "Left on 9 January", note: "Garden hall, 2nd floor" }],
-  ])("leaves out a result keyed by %s, which is data and not an output's name", (_label, outputs) => {
-    const kept = actionResultCandidates({ skillName: "open_ticket", outputs: { room: outputs, ok: true } });
-    expect(kept.map((result) => result.output)).toEqual(["room.note"]);
+    ["with a space", { "Booking Reference": "VLM-4821" }],
+    ["with a dot", { "booking.reference": "VLM-4821" }],
+    ["that is an email address", { "dana@homes.example": "VLM-4821" }],
+    ["that is a record's own number", { DE89370400440532013000: "VLM-4821" }],
+    ["too long to carry", { [`ref${"x".repeat(RECORDED_ACTION_RESULT_LIMITS.maxCharacters)}`]: "VLM-4821" }],
+  ])("keeps a value under a name %s, and leaves that name out", (_label, outputs) => {
+    expect(recorded({ room: outputs, ok: true }, "Your reference is VLM-4821.")).toEqual([{ skillName: "open_ticket", value: "VLM-4821" }]);
   });
 
   it("reads the names tools give their outputs, in any casing or script", () => {
     const outputs = { ticketId: "TCK-9001", "booking-ref": "BKG-9002", _links: "https://desk.homes.example", addressLine2: "Garden side 4", 予約番号: "RSV-9003" };
-    expect(actionResultCandidates({ skillName: "open_ticket", outputs }).map((result) => result.output)).toEqual(Object.keys(outputs));
+    expect(actionResultCandidates({ skillName: "open_ticket", outputs }).map((candidate) => candidate.output)).toEqual(Object.keys(outputs));
   });
 
   it("leaves lists alone: a search's rows are not the result of an action", () => {
@@ -109,7 +109,7 @@ describe("what a reply records of its turn's action results", () => {
 
 describe("a result that repeats what the skill was given", () => {
   const kept = (value: string, given: unknown) =>
-    withoutEchoes([{ skillName: "open_ticket", output: "reference", value }], given).length === 1;
+    withoutEchoes([{ skillName: "open_ticket", output: "reference", path: ["reference"], names: ["reference"], value }], given).length === 1;
 
   it.each([
     ["in another casing and spacing", "IT60X0542811101", { account: "it60 x054 2811 101" }],
@@ -130,10 +130,24 @@ describe("a result that repeats what the skill was given", () => {
   });
 });
 
+describe("a result's name that repeats what the skill was given", () => {
+  const named = (given: unknown) =>
+    withoutEchoes(actionResultCandidates({ skillName: "find_seat", outputs: { seats: { Barcelona: "Row 4, seat 12" }, ok: true } }), given);
+
+  it("is left out, and the value it returned is kept", () => {
+    expect(named({ city: "barcelona" })).toEqual([{ skillName: "find_seat", value: "Row 4, seat 12" }]);
+  });
+
+  it("stays when the visitor's words only happen to contain it", () => {
+    expect(named({ message: "Which seats are left in Barcelona?" })).toEqual([{ skillName: "find_seat", output: "seats.Barcelona", value: "Row 4, seat 12" }]);
+  });
+});
+
 describe("reading stored results back", () => {
   it("reads what was written and skips an entry of another shape", () => {
     const stored = { skillName: "open_ticket", output: "reference", value: "VLM-4821" };
     expect(readRecordedActionResults([stored, { value: 4 }, "x", { ...stored, extra: "dropped" }])).toEqual([stored, stored]);
+    expect(readRecordedActionResults([{ skillName: "open_ticket", value: "VLM-4821" }])).toEqual([{ skillName: "open_ticket", value: "VLM-4821" }]);
     expect(readRecordedActionResults(null)).toEqual([]);
     expect(readRecordedActionResults({ skillName: "x" })).toEqual([]);
   });

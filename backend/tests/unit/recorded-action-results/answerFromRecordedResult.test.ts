@@ -69,6 +69,8 @@ const compose = async (input: {
   raw: string;
   session: PreparedSession;
   recorded?: RecordedActionResult[];
+  /** Whether a routine that starts on an unanswered question takes the turn. */
+  routineOnUnanswered?: boolean;
 }) => {
   const sent: ChatGatewayInput[] = [];
   const reported: AnswerCoverageAssessment[] = [];
@@ -97,7 +99,8 @@ const compose = async (input: {
   const sink = {
     report: async ({ assessment }: { assessment: AnswerCoverageAssessment }) => {
       reported.push(assessment);
-      return { decision: "proceed" as const };
+      const takesTurn = input.routineOnUnanswered === true && assessment.availability === "assessed" && assessment.coverage === "unanswered";
+      return { decision: takesTurn ? "yield_turn" as const : "proceed" as const };
     },
   };
   const query = "what was my reference number again?";
@@ -186,8 +189,15 @@ describe.each(["whole", "streamed"] as const)("a %s answer about an earlier acti
   });
 
   describe("when a recorded result is all there is to answer from", () => {
-    const recordedOnly = (raw: string, citationHoldEnabled?: boolean) =>
-      compose({ transport, session: session({ contexts: 0, citationHoldEnabled }), recorded: [ROOM_REFERENCE], raw });
+    const recordedOnly = (raw: string, over: { citationHoldEnabled?: boolean; recorded?: RecordedActionResult[]; routineOnUnanswered?: boolean } = {}) =>
+      compose({
+        transport,
+        session: session({ contexts: 0, citationHoldEnabled: over.citationHoldEnabled }),
+        recorded: over.recorded ?? [ROOM_REFERENCE],
+        routineOnUnanswered: over.routineOnUnanswered,
+        raw,
+      });
+    const UNANSWERED = expect.objectContaining({ coverage: "unanswered", reason: "insufficient_evidence", producer: "deterministic" });
 
     it("lets the model judge the turn, and ships its cited answer whole once it is finished", async () => {
       const turn = await recordedOnly(envelope({ answer: "Your reference number is VLM-4821[[1]].", claims: [[1]] }));
@@ -199,7 +209,7 @@ describe.each(["whole", "streamed"] as const)("a %s answer about an earlier acti
     });
 
     it.each([true, false])("declines an uncited draft before any of it is shown, with the citation hold set to %s", async (citationHoldEnabled) => {
-      const turn = await recordedOnly(UNCITED_POOL, citationHoldEnabled);
+      const turn = await recordedOnly(UNCITED_POOL, { citationHoldEnabled });
 
       expect(turn.presented.answer).toBe(DECLINE);
       expect(turn.streamedText).toBe("");
@@ -213,6 +223,8 @@ describe.each(["whole", "streamed"] as const)("a %s answer about an earlier acti
       ["an envelope of another shape", JSON.stringify({ answer: "Your reference is VLM-4821[[1]].", claims: "1" })],
       ["an envelope with an unknown outcome", envelope({ answer: "Your reference is VLM-4821[[1]].", claims: [[1]], outcome: "maybe" })],
       ["an answer without text", envelope({ answer: "" })],
+      ["a claim cited to a result that does not say it", envelope({ answer: "We have a heated pool[[1]].", claims: [[1]] })],
+      ["a recorded value without a citation", envelope({ answer: "Your reference is VLM-4821." })],
       ["a decline the model wrote itself", envelope({ answer: "The pool is closed on Mondays.", coverage: "unanswered_no_evidence", outcome: "no_support" })],
     ])("declines %s, as a turn with nothing recorded does", async (_label, raw) => {
       const turn = await recordedOnly(raw);
@@ -221,7 +233,42 @@ describe.each(["whole", "streamed"] as const)("a %s answer about an earlier acti
       expect(turn.presented.answerOutcome).toBe("no_context_refusal");
       expect(turn.streamedText).toBe("");
       expect(turn.declines).toHaveBeenCalledTimes(1);
+      expect(turn.reported).toEqual([UNANSWERED]);
     });
+
+    it("reads the value of the result an answer cites, not of another one", async () => {
+      const recorded = [ROOM_REFERENCE, { skillName: "open_ticket", output: "id", value: "TCK-9001" }];
+
+      expect((await recordedOnly(envelope({ answer: "Your ticket is TCK-9001[[1]].", claims: [[1]] }), { recorded })).presented.answer).toBe(DECLINE);
+      expect((await recordedOnly(envelope({ answer: "Your ticket is TCK-9001[[2]].", claims: [[2]] }), { recorded })).presented.answer).toBe("Your ticket is TCK-9001.");
+    });
+
+    it.each([
+      ["the model calls answered", UNCITED_POOL],
+      ["that came back malformed", "The centre has a heated pool."],
+    ])("gives the turn to a routine that starts on an unanswered question, for a draft %s, with no decline written", async (_label, raw) => {
+      const turn = await recordedOnly(raw, { routineOnUnanswered: true });
+
+      expect(turn.reported).toEqual([UNANSWERED]);
+      expect(turn.presented).toMatchObject({ yielded: true, answer: "" });
+      expect(turn.declines).not.toHaveBeenCalled();
+      expect(turn.streamedText).toBe("");
+    });
+
+    it("keeps the turn from that routine when the recorded result answers it", async () => {
+      const turn = await recordedOnly(envelope({ answer: "Your reference is VLM-4821[[1]].", claims: [[1]] }), { routineOnUnanswered: true });
+
+      expect(turn.presented.answer).toBe("Your reference is VLM-4821.");
+    });
+  });
+
+  it("asks no more of a citation than that it is there when documents were found", async () => {
+    const turn = await compose({
+      transport, session: session({ contexts: 3 }), recorded: [ROOM_REFERENCE], raw: envelope({ answer: "Your room request is with reception[[4]].", claims: [[4]] }),
+    });
+
+    expect(turn.presented.answer).toBe("Your room request is with reception.");
+    expect(turn.reported).toEqual([expect.objectContaining({ coverage: "answered" })]);
   });
 
   it("answers from the visitor's own context as a turn with nothing recorded does: uncited, live and at any length", async () => {

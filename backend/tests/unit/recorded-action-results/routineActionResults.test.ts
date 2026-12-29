@@ -151,6 +151,31 @@ describe("what a routine's tool steps returned this turn", () => {
     expect(collected.map((result) => result.output)).toEqual(["reference", "balances.total"]);
   });
 
+  it("leaves out a result under a sensitive value however its name writes it, or wraps it", async () => {
+    const outputsUnder = async (outputs: Record<string, unknown>) =>
+      (await dispatchThrough({ status: "completed", outputs }, { variables: { iban: "IT60 X054 2811 101" }, stepId: "check" })).collected;
+
+    expect(await outputsUnder({ "it60 x054 2811 101": "EUR 1,200.00", "Booking Reference": "VLM-4821" })).toEqual([{ skillName: "request_room", value: "VLM-4821" }]);
+    expect(await outputsUnder({ "account IT60.X054.2811.101": "EUR 1,200.00", ok: true })).toEqual([]);
+    expect(await outputsUnder({ IT60X0542811101: { balance: "EUR 1,200.00" } })).toEqual([]);
+  });
+
+  it("leaves out a result whose path spells a sensitive value over its names", async () => {
+    const { collected } = await dispatchThrough(
+      { status: "completed", outputs: { Ann: { Lee: "Row 4, seat 12", row: "Row 9, seat 1" }, reference: "VLM-4821" } },
+      { variables: { iban: "Ann Lee" }, stepId: "check" },
+    );
+    expect(collected.map((result) => result.value)).toEqual(["Row 9, seat 1", "VLM-4821"]);
+  });
+
+  it("keeps a result in a container whose name a sensitive value happens to hold", async () => {
+    const { collected } = await dispatchThrough(
+      { status: "completed", outputs: { result: { reference: "VLM-4821", ok: true } } },
+      { variables: { iban: "waiting for a test result" }, stepId: "check" },
+    );
+    expect(collected.map((result) => result.output)).toEqual(["reference"]);
+  });
+
   it("keeps an ordinary short name that a longer sensitive value happens to contain", async () => {
     const { collected } = await dispatchThrough(
       { status: "completed", outputs: { id: "VLM-4821" } },

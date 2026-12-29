@@ -595,8 +595,10 @@ imports from `services/`.
   sensitive slot's value, in the output's value or in a name on the path to it. It
   hands the rest to chat through `ChatRoutineTurnReporter.actionResults`; a bound
   skill's come with its presentation (`skillResultTurnRenderer.ts`), less echoes of
-  the turn input it ran on. A name that reads as data, such as an account number an
-  object is keyed by, is left out in either case.
+  the turn input it ran on. A result carries its output's name when that is a name a
+  schema gives. One with a space or a dot, one that reads as data, such as an account
+  number an object is keyed by, and one that is itself a value the skill was given are
+  left out, and the result keeps its value.
   `services/actionResults/turnActionResults.ts` keeps the stated ones and
   `completeAssistantTurn` commits them with the reply in `messages.action_results`,
   so deletion, consent withholding and the data subject export reach them there.
@@ -611,8 +613,14 @@ imports from `services/`.
   `documentAnchorsOnly` takes their anchors out before presentation, so no citation,
   segment, or suggestion reads one as a document. A turn that retrieved nothing asks
   the model when there are recorded results. With page or visitor context it streams
-  as a page answer does; without, the whole draft is held, and only a `valid_v2`
-  answer with a sourced claim ships in place of the decline. A failed read logs
+  as a page answer does, and the model's verdict decides its coverage, where the same
+  turn without a recorded result reports the deterministic `unanswered`. Without that
+  context `services/actionResults/recordedResultsAnswer.ts` runs the turn on either
+  transport: the draft is written whole, and only a `valid_v2` answer that cites a
+  recorded result and states its value ships. Coverage is reported once that is
+  decided: the model's verdict for an answer that ships, the deterministic
+  `unanswered` for any other draft, so a routine that starts on an unanswered question
+  is offered the turn before a decline is written. A failed read logs
   `chat.earlier_action_results.read_failed` and answers without them; the span
   attribute `chat.earlier_action_results.count` says how many a turn had.
   Focused tests: `tests/unit/recorded-action-results`,

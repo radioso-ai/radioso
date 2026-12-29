@@ -10,28 +10,22 @@ import {
   type GroundingSummary,
 } from "./groundingAssertions.js";
 import type { RoutinePendingStep } from "../../../shared/domain/steeringRule.js";
-import type { AnswerEvidence } from "./actionResults/answerEvidence.js";
 
 /**
  * Enforces the v2 grounding protocol at delivery time. A valid answer envelope must carry at
  * least one in-range sourced assertion; lexical similarity is not evidence and cannot turn an
  * anchor-free draft into a grounded answer. Admitted page evidence is a source of its own.
- *
- * With nothing but an earlier action's recorded results to rest on (#2045), only such an answer
- * ships: a draft in any other shape gives way to the decline a turn without evidence gets.
  */
 export const shouldSuppressUnsupportedDraft = (
   session: PreparedSession,
   envelope: Pick<GroundedAnswerEnvelope, "parseStatus" | "outcome">,
   summary: GroundingSummary,
-  { basis }: Pick<AnswerEvidence, "basis">,
-): boolean => {
-  const isValidAnswer = envelope.parseStatus === "valid_v2" && envelope.outcome === "answer";
-  const isSourced = summary.sourcedClaimCount > 0;
-  return basis === "recorded_results"
-    ? !(isValidAnswer && isSourced)
-    : basis === "documents" && !admitsPageEvidence(session.pageReadOutcome) && isValidAnswer && !isSourced;
-};
+): boolean =>
+  session.retrieval.contexts.length > 0
+  && !admitsPageEvidence(session.pageReadOutcome)
+  && envelope.parseStatus === "valid_v2"
+  && envelope.outcome === "answer"
+  && summary.sourcedClaimCount === 0;
 
 /**
  * A routine that yielded this turn stays parked on a step, and the answer closes by

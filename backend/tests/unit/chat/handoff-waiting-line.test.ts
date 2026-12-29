@@ -10,7 +10,12 @@ import {
 } from "../../../src/shared/services/handoffWaitingMessageGenerator.js";
 import type { ModelInferencePipeline } from "../../../src/shared/infra/llm/modelInferencePipeline.js";
 import type { PreparedSession } from "../../../src/modules/chat/services/chatSessionPreparer.js";
-import { humanOwnedRecord } from "../../support/reviewTurnFixtures.js";
+import {
+  humanOwnedRecord,
+  REVIEW_AGENT_ID,
+  REVIEW_WORKSPACE_ID,
+  reviewServiceHarness,
+} from "../../support/reviewTurnFixtures.js";
 
 const WORKSPACE_ID = "ws_1";
 const CONVERSATION_ID = "conv_1";
@@ -83,6 +88,33 @@ describe("HandoffWaitingLine", () => {
   });
 });
 
+describe("ChatService on a conversation waiting for a person", () => {
+  const waitingService = () => reviewServiceHarness({
+    ownership: { ...waitingHandoff, workspaceId: REVIEW_WORKSPACE_ID },
+    handoffFollowUpReader: { read: async () => "team_reply" },
+  });
+  const message = { workspaceId: REVIEW_WORKSPACE_ID, agentId: REVIEW_AGENT_ID, query: "Anyone there?" };
+
+  it("words the line from the hand-off's route when answering in one piece", async () => {
+    const harness = await waitingService();
+    const response = await harness.service.answer({ ...message, conversationId: harness.conversation.id, stream: false });
+
+    expect(response.ownership).toEqual({ state: "human_owned", suppressed: true });
+    expect(harness.handoffWaitingMessageGenerator.generate).toHaveBeenCalledWith(expect.objectContaining({ followUp: "team_reply" }));
+  });
+
+  it("words the line from the hand-off's route when streaming", async () => {
+    const harness = await waitingService();
+    const events = [];
+    for await (const event of harness.service.streamAnswer({ ...message, conversationId: harness.conversation.id, stream: true })) {
+      events.push(event.type);
+    }
+
+    expect(events.at(-1)).toBe("done");
+    expect(harness.handoffWaitingMessageGenerator.generate).toHaveBeenCalledWith(expect.objectContaining({ followUp: "team_reply" }));
+  });
+});
+
 describe("ConversationHandoffFollowUpReader", () => {
   const target = (overrides: { emails?: string[]; webhook?: { url: string } | null; via?: string } = {}) => ({
     emails: overrides.emails ?? [],
@@ -104,17 +136,24 @@ describe("ConversationHandoffFollowUpReader", () => {
   const readWith = async (input: {
     route: ReturnType<typeof target>;
     noticeRequest?: ReturnType<typeof request> | null;
+    liveTakeover?: boolean;
   }) => {
     const resolve = vi.fn(async () => input.route);
     const reader = new ConversationHandoffFollowUpReader(
       { findLatestForConversation: async () => input.noticeRequest ?? null },
       { resolve },
+      { isConfigured: async () => input.liveTakeover ?? false },
     );
     return { followUp: await reader.read({ workspaceId: WORKSPACE_ID, conversationId: CONVERSATION_ID }), resolve };
   };
 
   it("keeps the live line for a hand-off only the Inbox shows", async () => {
     const { followUp } = await readWith({ route: target({ via: "contact_human_off" }), noticeRequest: request() });
+    expect(followUp).toBe("joining");
+  });
+
+  it("keeps the live line when a teammate can take over from the escalation channel, even with email set up", async () => {
+    const { followUp } = await readWith({ route: emailRoute, noticeRequest: request(), liveTakeover: true });
     expect(followUp).toBe("joining");
   });
 
@@ -188,6 +227,8 @@ describe("LlmHandoffWaitingMessageGenerator", () => {
     expect(byEmail).not.toContain("telling them a teammate is joining");
     expect(reply).not.toContain("email");
     expect(byEmail).toContain("by email");
+    // The route says how the team is told, not whether somebody happens to be at the Inbox.
+    expect(`${reply}${byEmail}`).not.toContain("Nobody");
     for (const prompt of [joining, reply, byEmail]) {
       expect(prompt).toContain("Hallo?");
       expect(prompt).not.toContain("{{");

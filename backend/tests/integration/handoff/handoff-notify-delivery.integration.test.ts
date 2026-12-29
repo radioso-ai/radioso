@@ -187,7 +187,7 @@ describeIntegration("handoff notify delivery through the action outbox (Postgres
 
   describe("what the waiting visitor is told", () => {
     const followUpFor = (conversationId: string) =>
-      new ConversationHandoffFollowUpReader(outbox, buildContactDeliveryResolver(database))
+      new ConversationHandoffFollowUpReader(outbox, buildContactDeliveryResolver(database), { isConfigured: async () => false })
         .read({ workspaceId, conversationId });
 
     const requestReplyTo = (actionId: string, email: string) => database.query(

@@ -67,7 +67,8 @@ export const DEFAULT_ROUTINE_STEP_TERMINAL_HANDOFF_WITH_MESSAGE_PROMPT = `Write 
 {{ending_run}}
 Do not add links, contact details, recommendations, options, or follow-up questions.`;
 
-export const DEFAULT_ROUTINE_STEP_TERMINAL_HANDOFF_DEFAULT_PROMPT = `Write one short message in {{language}} saying that a person will connect to the chat soon.
+export const DEFAULT_ROUTINE_STEP_TERMINAL_HANDOFF_DEFAULT_PROMPT = `Write one short message in {{language}} saying that the team has
+this conversation and a person will reply.
 
 Do not add links, contact details, recommendations, options, or follow-up questions.`;
 

@@ -33,10 +33,12 @@ your team:
 |---|---|
 | The notice goes out by email or webhook | The team has the conversation and will reply |
 | Same, and the routine's notice replies to an email address the visitor gave | The team has the conversation and will reply by email |
+| Hand-offs post to a Slack escalation channel, with or without email | A teammate is joining, please wait |
 | No notice goes out, so the hand-off shows only in the Inbox | A teammate is joining, please wait |
 | A teammate has taken the conversation, whatever the route | A teammate is joining, please wait |
 
-The route is the one the notice itself takes: the notify skill the ending names,
+A Slack escalation channel counts as live because anyone in it can press
+**Take over**. The email or webhook route is the one the notice itself takes: the notify skill the ending names,
 then `contact_human`, then the agent's contact settings, then the workspace
 owner's email. An agent with none of these configured emails the workspace owner,
 so its visitors are told the team will reply. The line describes that set-up and

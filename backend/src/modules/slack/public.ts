@@ -41,7 +41,6 @@ export {
   type SlackChannelBindingRecord,
   type SlackInstallationRecord,
   type SlackInstallationRepositoryPort,
-  type WorkspaceAccountLookup,
 } from "./install/slackInstallationService.js";
 export {
   SlackOperatorIdentityResolver,
@@ -60,6 +59,7 @@ export {
   escapeMrkdwn,
 } from "./operator/slackBlockKitBuilder.js";
 export { FetchSlackResponseUrlClient } from "./operator/slackResponseUrlClient.js";
+export { resolveSlackEscalation } from "./operator/slackEscalationChannel.js";
 export {
   SlackOperatorNotificationSink,
 } from "./operator/slackOperatorNotificationSink.js";

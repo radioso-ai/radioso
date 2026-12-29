@@ -838,7 +838,7 @@ imports from `services/`.
 - The waiting line of a human-owned turn: `handoffWaitingLine.ts`. What it promises
   (`HandoffFollowUp`) comes from `actions/conversationHandoffFollowUp.ts`, which reads the
   hand-off's queued notice and resolves its route as delivery does, and never reads how that
-  delivery went. Each follow-up has its own `prompts/chat/handoff-waiting-*.md`, so the model
+  delivery went. A Slack escalation channel (`resolveSlackEscalation`) counts as live. Each follow-up has its own `prompts/chat/handoff-waiting-*.md`, so the model
   sees only the one that applies. Tests: `unit/chat/handoff-waiting-line.test.ts`,
   `integration/handoff/handoff-notify-delivery.integration.test.ts`.
 - Suggestions and public chat actions: `publicChatActionAdvertiser.ts`,

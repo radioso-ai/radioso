@@ -276,7 +276,7 @@ describe("routine defaults", () => {
 
     const call = vi.mocked(gw.complete).mock.calls[0][0];
     expect(call.systemPrompt).toContain("Write one short message in Italian");
-    expect(call.systemPrompt).toContain("saying that a person will connect to the chat soon");
+    expect(call.systemPrompt).toContain("saying that the team has\nthis conversation and a person will reply");
     expect(call.systemPrompt).toContain("Do not add links, contact details");
     expect(call.systemPrompt).not.toContain("What is your email?");
     expect(call.messages).toEqual([{ role: "user", content: "Write the handoff message." }]);
@@ -295,7 +295,7 @@ describe("routine defaults", () => {
     });
 
     const call = vi.mocked(gw.complete).mock.calls[0][0];
-    expect(call.systemPrompt).toContain("saying that a person will connect to the chat soon");
+    expect(call.systemPrompt).toContain("saying that the team has\nthis conversation and a person will reply");
     expect(call.systemPrompt).not.toContain("Ask for the user's email.");
   });
 

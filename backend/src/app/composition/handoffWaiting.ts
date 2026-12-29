@@ -1,6 +1,12 @@
 import type { ActionRequestRepository } from "../../db/repositories/actionRequestRepository.js";
 import { ConversationHandoffFollowUpReader } from "../../modules/chat/composition.js";
 import type { UsageEventRecorder } from "../../shared/domain/usageEventRecorder.js";
+import {
+  PostgresWorkspaceAccountLookup,
+  resolveSlackEscalation,
+  SlackChannelBindingRepository,
+  SlackInstallationRepository,
+} from "../../modules/slack/public.js";
 import type { Database } from "../../shared/infra/database.js";
 import type { ModelInferencePipeline } from "../../shared/infra/llm/modelInferencePipeline.js";
 import type { MetricsRegistry } from "../../shared/observability/metrics/metricsRegistry.js";
@@ -19,12 +25,20 @@ export const buildHandoffWaiting = (
     metricsRegistry?: Pick<MetricsRegistry, "incrementCounter"> | null;
   },
   requests: ActionRequestRepository,
-) => ({
-  handoffWaitingMessageGenerator: new LlmHandoffWaitingMessageGenerator(
-    input.llmRegistry.createRewriteInferencePipeline(input.usageEventRecorder),
-  ),
-  handoffFollowUpReader: new ConversationHandoffFollowUpReader(
-    requests,
-    buildContactDeliveryResolver(input.database, input.metricsRegistry),
-  ),
-});
+) => {
+  const slack = {
+    installations: new SlackInstallationRepository(input.database.kysely),
+    workspaceAccounts: new PostgresWorkspaceAccountLookup(input.database.kysely),
+    bindings: new SlackChannelBindingRepository(input.database.kysely),
+  };
+  return {
+    handoffWaitingMessageGenerator: new LlmHandoffWaitingMessageGenerator(
+      input.llmRegistry.createRewriteInferencePipeline(input.usageEventRecorder),
+    ),
+    handoffFollowUpReader: new ConversationHandoffFollowUpReader(
+      requests,
+      buildContactDeliveryResolver(input.database, input.metricsRegistry),
+      { isConfigured: async (workspaceId) => (await resolveSlackEscalation(slack, workspaceId)).configured },
+    ),
+  };
+};

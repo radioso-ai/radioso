@@ -99,6 +99,7 @@ export interface ReviewServiceHarnessOptions {
   directiveSteering?: ChatServiceOptions["directiveSteering"];
   directiveStateStore?: ChatServiceOptions["directiveStateStore"];
   turnPlanCoordinator?: ChatServiceOptions["turnPlanCoordinator"];
+  handoffFollowUpReader?: ChatServiceOptions["handoffFollowUpReader"];
 }
 
 /**
@@ -196,6 +197,7 @@ export const reviewServiceHarness = async (options: ReviewServiceHarnessOptions 
     usageLimitPolicy,
     conversationOwnershipReader,
     handoffWaitingMessageGenerator,
+    handoffFollowUpReader: options.handoffFollowUpReader,
     routineStore,
     routineProvider,
     suspendedRoutineReader,

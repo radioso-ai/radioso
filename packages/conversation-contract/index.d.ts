@@ -705,6 +705,7 @@ export type {
   ConversationModelCompletion,
   ConversationModelGateway,
   ConversationModelRequest,
+  ConversationModelResponseSchema,
   ConversationModelStopReason,
 } from "./modelGateway.js";
 

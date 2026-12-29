@@ -1,5 +1,6 @@
 // The values a routine run holds: which of them may enter its state, and how they read in a copy
 // that leaves the conversation.
+import { readableSlotValue } from "@radioso/conversation-contract";
 import type { Routine, RoutineTraceRejectedSlot } from "@radioso/conversation-contract";
 import { redactSensitiveValues } from "@radioso/conversation-contract";
 
@@ -73,6 +74,26 @@ export const assignOutputs = (
 /** The routine's slot keys its author marked sensitive, in declared order. */
 export const sensitiveSlotKeys = (routine: Routine): string[] =>
   (routine.slots ?? []).filter((slot) => slot.sensitivity === "sensitive").map((slot) => slot.key);
+
+/** The text of a held value, one entry per scalar in it; a yes/no answers no search. */
+const valueTexts = (value: unknown): string[] => {
+  const readable = readableSlotValue(value);
+  if (typeof readable === "string" || typeof readable === "number") {
+    return String(readable).trim() ? [String(readable)] : [];
+  }
+  return readable && typeof readable === "object" ? Object.values(readable).flatMap(valueTexts) : [];
+};
+
+/** What the run holds for its sensitive slots, for a step reply to keep out of a search. */
+export const sensitiveSlotValuesField = (
+  routine: Routine,
+  variables: Record<string, unknown>,
+): { sensitiveValues?: readonly string[] } => {
+  const values = sensitiveSlotKeys(routine)
+    .filter((key) => hasVariable(variables, key))
+    .flatMap((key) => valueTexts(variables[key]));
+  return values.length > 0 ? { sensitiveValues: values } : {};
+};
 
 /**
  * The variables as a copy that leaves the conversation carries them: a sensitive slot's value

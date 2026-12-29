@@ -1,6 +1,20 @@
 // The port a host implements to give the engine its model: the one hard requirement.
 import type { ConversationMessage } from "./index.js";
 
+/** The JSON object a completion is asked to be, in place of free text. */
+export interface ConversationModelResponseSchema {
+  /** The schema's name, as a provider's structured output asks for one. */
+  name: string;
+  /** JSON Schema for the object. Its properties are declared in the order the caller reads them. */
+  schema: Record<string, unknown>;
+  /**
+   * The string property the visitor reads. A host that checks what a visitor is shown (see
+   * {@link ConversationModelRequest.writesVisitorText}) checks this property's value, and
+   * returns the object with the value it allows.
+   */
+  visitorTextField?: string;
+}
+
 /** One generation request to the host's model. */
 export interface ConversationModelRequest {
   messages: ConversationMessage[];
@@ -17,6 +31,12 @@ export interface ConversationModelRequest {
    * completion with its stop reason. Unset, a host may retry a blank or fail the call.
    */
   returnBlank?: boolean;
+  /**
+   * Asks for the completion as one JSON object. A host that cannot constrain its model may
+   * ignore it: the engine reads a completion that is no such object as unusable and asks again
+   * in free text.
+   */
+  responseSchema?: ConversationModelResponseSchema;
 }
 
 /**

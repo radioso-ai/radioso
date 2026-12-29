@@ -34,6 +34,11 @@ export interface RoutineStepReplyInput {
    * values reach a later step through the variables it assigned.
    */
   skillResults?: readonly RoutineStepSkillResult[];
+  /**
+   * The values the run holds for its slots marked sensitive, as text; absent when it holds none.
+   * A reply renderer keeps them out of anything it asks a host to search for.
+   */
+  sensitiveValues?: readonly string[];
 }
 
 /**
@@ -91,7 +96,31 @@ export interface RoutineGroundedAnswerRenderer {
    * nothing is the turn's retrieval miss (#1820). Optional; absent or undefined adds none.
    */
   stepReplyMetadata?(input: RoutineGroundedAnswerInput): Record<string, unknown> | undefined;
+  /**
+   * Searches the host's knowledge for a fact a chat step's reply needs and no source of the turn
+   * gives, and returns the reply grounded on what it found. Null when there is nothing to ground
+   * on (nothing found, the search failed, or the lookup was withheld): the step then gets its
+   * own reply. A search that fails resolves null; a rejection fails the turn, so it is for
+   * cancellation. Optional: without it, a step reply is never asked whether it needs a fact.
+   * Called at most once per reply.
+   */
+  lookUp?(input: RoutineGroundedAnswerInput, lookup: RoutineStepLookup): Promise<PendingRenderableTurn | null>;
 }
+
+/**
+ * Who needs the fact a lookup is for: `step`, the step instruction asks the reply to give it;
+ * `visitor`, the visitor's latest message asks for it.
+ */
+export type RoutineStepLookupAskedBy = "step" | "visitor";
+
+/**
+ * A fact a step reply needs: the standalone search query for it, in the visitor's language. A
+ * query that contained a sensitive slot's value is not passed on: the lookup arrives `withheld`,
+ * for the host to record, and it searches nothing.
+ */
+export type RoutineStepLookup =
+  | { askedBy: RoutineStepLookupAskedBy; query: string; withheld?: false }
+  | { askedBy: RoutineStepLookupAskedBy; withheld: true };
 
 /**
  * `ending` is what the run did before an ending (#1820); with nothing retrieved, an ending is

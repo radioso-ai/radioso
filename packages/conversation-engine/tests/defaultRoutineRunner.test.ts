@@ -9,6 +9,7 @@ import type {
   RoutineContextRenderer,
   RoutineInputBinding,
   RoutineState,
+  RoutineStepReplyInput,
   TurnContext,
 } from "@radioso/conversation-contract";
 
@@ -5234,6 +5235,23 @@ describe("DefaultRoutineRunner sensitive slots", () => {
       { key: "injury", type: "text", value: "[redacted]" },
       { key: "class_name", type: "text", value: "Yoga" },
     ]);
+  });
+
+  // A step reply may ask the host to search for a fact; the renderer keeps these out of the query.
+  it("hands a chat step's reply the values it holds for sensitive slots, and none when it holds none", async () => {
+    const rendered: RoutineStepReplyInput[] = [];
+    const replyAt = async (variables: Record<string, unknown>) => {
+      const runner = new DefaultRoutineRunner(
+        [bookingRoutine],
+        { select: vi.fn(async () => ({ nextStepId: "ask_injury" })) },
+        { render: vi.fn(async (input: RoutineStepReplyInput) => { rendered.push(input); return { answer: "ok" }; }) },
+      );
+      await runner.resume({ turn, state: { ...atInjury(), variables } });
+      return rendered.at(-1);
+    };
+
+    expect((await replyAt(held))?.sensitiveValues).toEqual(["torn ligament"]);
+    expect(await replyAt({ email: "a@b.c" })).not.toHaveProperty("sensitiveValues");
   });
 
   it("tells the skill dispatcher which slots are sensitive, and still hands it the raw state to resolve bindings", async () => {

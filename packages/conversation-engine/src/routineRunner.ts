@@ -56,6 +56,7 @@ import {
   hasVariable,
   outboundVariables,
   sensitiveSlotKeys,
+  sensitiveSlotValuesField,
 } from "./routineSlotValues.js";
 import { stepForReply } from "./stepReferences.js";
 import { projectStep, stagedContextForSkillResult } from "./routineStepContext.js";
@@ -1064,6 +1065,8 @@ export class DefaultRoutineRunner implements ConversationRoutineRunner {
       steering,
       turn: replyTurn,
       ...(reask ? { reask } : {}),
+      // Only a chat step's reply asks for a search, so only it is handed what must stay out of one.
+      ...(step.kind === "chat" ? sensitiveSlotValuesField(routine, variables) : {}),
       // An ending's reply is told what the run did before it, since its text was written for the intended path (#1820).
       ...endingReplyField(routine, step, state.path, { traceSteps, ...walkEffects() }, (name) => this.skillDispatcher?.actsOutsideConversation?.(name) === true),
     });

@@ -57,6 +57,9 @@ export interface RoutedContactDeliveryTarget extends ContactDeliveryTarget {
   recipientsFromWorkspaceOwner: boolean;
 }
 
+/** The part of a request that decides where it goes; no field of its delivery takes part. */
+export type ContactRouteRequest = Pick<ActionHandlerContext, "workspaceId" | "conversationId" | "skillName">;
+
 /**
  * Resolves where a workspace's contact notifications go. Injected because the
  * destination is host/product policy (workspace owner, configured inboxes, webhook),
@@ -150,7 +153,7 @@ export class ConfiguredContactDeliveryResolver implements RoutedContactRecipient
    * Where a queued request goes: its conversation's agent decides, through the skills of the release
    * the conversation is pinned to, so a skill edit since that release is not what delivers it.
    */
-  async resolve(context: ActionHandlerContext): Promise<RoutedContactDeliveryTarget> {
+  async resolve(context: ContactRouteRequest): Promise<RoutedContactDeliveryTarget> {
     if (!context.workspaceId || !context.conversationId) {
       return this.workspaceOwnerTarget(context.workspaceId);
     }

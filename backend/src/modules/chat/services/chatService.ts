@@ -1,7 +1,7 @@
 import { normalizeProviderCredentialError } from "../../../shared/infra/llm/providerErrors.js";
 import { classifyLlmProviderFailure } from "../../../shared/infra/llm/llmProviderFailureClassification.js";
 import { routineActivationFailureFields, surfacedTurnFailure } from "./turnFailureReporting.js";
-import { setTraceAttributes, traceAsyncIterable, traceOperation } from "../../../shared/observability/tracing/operations.js";
+import { traceAsyncIterable, traceOperation } from "../../../shared/observability/tracing/operations.js";
 import { createModelCallTraceCollector, runAsyncIterableWithModelCallTrace, runWithModelCallTrace, type ModelCallTraceCollector } from "../../../shared/observability/tracing/modelCallTraceContext.js";
 import type {
   ConversationEngine,
@@ -148,8 +148,8 @@ import {
   type ConversationOwnershipReader,
   type ConversationOwnershipRecord,
 } from "../../handoff/public.js";
+import { HandoffWaitingLine, type HandoffFollowUpReader } from "./handoffWaitingLine.js";
 import {
-  isHumanAgentMessage,
   retrievalMissHandoffForTurn,
   suppressedHumanOwnedResponse,
 } from "./handoffOwnership.js";
@@ -249,8 +249,10 @@ export interface ChatServiceOptions {
   routineProvider?: ChatRoutineProvider;
   /** Optional shared per-turn language detector for routine, direct, and retrieval replies. */
   responseLanguageDetector?: ResponseLanguageDetector;
-  /** Optional: produces the localized "a teammate is joining" line for human-owned turns. */
+  /** Optional: words the waiting line of human-owned turns in the conversation's language. */
   handoffWaitingMessageGenerator?: HandoffWaitingMessageGenerator;
+  /** Optional: what that line may promise; absent, it says a teammate is joining. */
+  handoffFollowUpReader?: HandoffFollowUpReader;
   clarifier?: ConversationClarifier;
   clarifierFactory?: (input: { session: PreparedSession; accountId?: string }) => ConversationClarifier;
   clarificationStore?: ConversationClarificationStore & Partial<RecentClarificationReader>;
@@ -414,7 +416,7 @@ export class ChatService {
   private readonly turnPlanCoordinator?: TurnPlanCoordinator;
   private readonly turnPlanInterpretationContextSettings?: TurnInterpretationContextSettings;
   private readonly responseLanguageDetector?: ResponseLanguageDetector;
-  private readonly handoffWaitingMessageGenerator?: HandoffWaitingMessageGenerator;
+  private readonly handoffWaitingLine: HandoffWaitingLine;
   private readonly conversationTurnRegistry: ConversationTurnRegistry;
   private readonly streamMetrics?: Pick<MetricsRegistry, "observeHistogram" | "incrementCounter"> | null;
 
@@ -460,6 +462,7 @@ export class ChatService {
       routineProvider,
       responseLanguageDetector,
       handoffWaitingMessageGenerator,
+      handoffFollowUpReader,
       clarifier,
       clarifierFactory,
       clarificationStore,
@@ -480,7 +483,7 @@ export class ChatService {
     this.suspendedRoutineReader = suspendedRoutineReader;
     this.conversationOwnershipReader = conversationOwnershipReader;
     this.responseLanguageDetector = responseLanguageDetector;
-    this.handoffWaitingMessageGenerator = handoffWaitingMessageGenerator;
+    this.handoffWaitingLine = new HandoffWaitingLine(handoffWaitingMessageGenerator, handoffFollowUpReader);
     this.clarifier = clarifier;
     this.clarifierFactory = clarifierFactory;
     this.clarificationStore = clarificationStore;
@@ -888,53 +891,6 @@ export class ChatService {
     }
   }
 
-  /**
-   * Builds the localized "a teammate is joining, please wait" line shown on a
-   * human-owned (suppressed) turn. Generation is best-effort: on any failure this
-   * returns "" and the caller renders nothing rather than failing the turn.
-   */
-  private async generateHandoffWaitingMessage(
-    input: {
-      workspaceId: string;
-      accountId?: string;
-      query: string;
-    },
-    session: PreparedSession,
-    signal: AbortSignal | undefined,
-  ): Promise<string> {
-    if (!this.handoffWaitingMessageGenerator) {
-      return "";
-    }
-    // Only announce that a teammate is "joining" before one has actually replied.
-    // Once a human operator has spoken in the thread they have already joined, so
-    // further suppressed turns stay silent and let the operator handle them.
-    if (session.history.some(isHumanAgentMessage)) {
-      return "";
-    }
-    try {
-      const message = await this.handoffWaitingMessageGenerator.generate({
-        query: input.query,
-        history: session.history,
-        signal,
-        workspaceContext: { workspaceId: input.workspaceId },
-        usageContext: {
-          accountId: input.accountId,
-          workspaceId: input.workspaceId,
-          conversationId: session.conversation.id,
-          messageId: session.userMessage.id,
-          surface: "assistant",
-          operation: "handoff_waiting_message",
-          attemptKey: "handoff_waiting",
-        },
-      });
-      setTraceAttributes({ "chat.handoff.waiting_message_generated": message.length > 0 });
-      return message;
-    } catch {
-      setTraceAttributes({ "chat.handoff.waiting_message_generated": false });
-      return "";
-    }
-  }
-
   private withResponseLanguage(session: PreparedSession, responseLanguage: string | undefined): PreparedSession {
     return { ...session, responseLanguage };
   }
@@ -1067,7 +1023,7 @@ export class ChatService {
       this.checkTurnCancellation(coordination, "routing");
       if (isHumanOwned(ownership)) {
         const waitingMessage = capabilities.humanOwnedWaitingMessage === "generate"
-          ? await this.generateHandoffWaitingMessage(input, session, coordination.lease?.signal)
+          ? await this.handoffWaitingLine.forTurn({ ...input, session, ownership, signal: coordination.lease?.signal })
           : "";
         this.checkTurnCancellation(coordination, "rendering");
         this.beginTurnEmission(coordination);
@@ -1531,7 +1487,7 @@ export class ChatService {
         await releaseUsageReservation();
         // The lease's signal stops the generation when a newer turn supersedes this one, so the
         // newer turn, which waits for this one to finish, is never held behind a stalled provider.
-        const waitingMessage = await this.generateHandoffWaitingMessage(input, session, coordination.lease?.signal);
+        const waitingMessage = await this.handoffWaitingLine.forTurn({ ...input, session, ownership, signal: coordination.lease?.signal });
         this.checkTurnCancellation(coordination, "rendering");
         this.beginTurnEmission(coordination);
         for (const text of committedAnswerChunks(waitingMessage)) {

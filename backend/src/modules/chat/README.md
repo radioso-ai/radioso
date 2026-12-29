@@ -835,6 +835,12 @@ imports from `services/`.
   while its COMMIT runs: a newer input waits for it, and it finishes as usual. The
   waiting message of a human-owned turn is generated on the lease's signal, so
   a newer turn cancels a stalled generation instead of waiting behind it.
+- The waiting line of a human-owned turn: `handoffWaitingLine.ts`. What it promises
+  (`HandoffFollowUp`) comes from `actions/conversationHandoffFollowUp.ts`, which reads the
+  hand-off's queued notice and resolves its route as delivery does, and never reads how that
+  delivery went. A Slack escalation channel (`resolveSlackEscalation`) counts as live. Each follow-up has its own `prompts/chat/handoff-waiting-*.md`, so the model
+  sees only the one that applies. Tests: `unit/chat/handoff-waiting-line.test.ts`,
+  `integration/handoff/handoff-notify-delivery.integration.test.ts`.
 - Suggestions and public chat actions: `publicChatActionAdvertiser.ts`,
   `chat-action` tests.
 - History: `assistantHistoryService.ts`, `chatHistoryService.ts`,

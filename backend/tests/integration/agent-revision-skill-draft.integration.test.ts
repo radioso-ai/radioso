@@ -248,7 +248,7 @@ describeDb("a skills-only edit across an agent's draft and releases", () => {
       [conversationId, workspaceId, agent.id, release.id],
     );
 
-    const target = await buildContactDeliveryResolver(database).resolve({ workspaceId, conversationId, skillName: "contact_team" } as never);
+    const target = await buildContactDeliveryResolver(database).resolve({ workspaceId, conversationId, skillName: "contact_team" });
 
     expect(target.emails).toEqual(["support@acme.example"]);
   });

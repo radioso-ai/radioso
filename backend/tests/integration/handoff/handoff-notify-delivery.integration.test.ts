@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { buildContactDeliveryResolver } from "../../../src/app/composition/contactDelivery.js";
 import { ActionRequestRepository } from "../../../src/db/repositories/actionRequestRepository.js";
@@ -10,6 +10,7 @@ import {
   createActionDispatchTestRuntime,
   type ActionDispatchTestRuntime,
 } from "../../support/actionDispatchTestRuntime.js";
+import { ConversationHandoffFollowUpReader } from "../../../src/modules/chat/services/actions/conversationHandoffFollowUp.js";
 import { buildHandoffNotifyAction } from "../../../src/modules/chat/services/handoffOwnership.js";
 import { ROUTINE_ENDING_NOTICE_ACTIONS } from "../../../src/modules/chat/services/operatorNoticeAction.js";
 import { HANDOFF_NOTIFY_ACTION_TYPE } from "../../../src/modules/chat/services/routines/contactRoutine.js";
@@ -181,6 +182,67 @@ describeIntegration("handoff notify delivery through the action outbox (Postgres
     await expect(actionOutcome(actionId)).resolves.toEqual({
       status: "skipped",
       last_error: "mail_not_dispatched:driver=log",
+    });
+  });
+
+  describe("what the waiting visitor is told", () => {
+    const followUpFor = (conversationId: string) =>
+      new ConversationHandoffFollowUpReader(outbox, buildContactDeliveryResolver(database), { isConfigured: async () => false })
+        .read({ workspaceId, conversationId });
+
+    const requestReplyTo = (actionId: string, email: string) => database.query(
+      `UPDATE routine_action_requests SET payload = payload || $2::jsonb WHERE id = $1`,
+      [actionId, JSON.stringify({ collected: { contact_email: email }, notice: { replyToSlot: "contact_email" } })],
+    );
+
+    it("promises a reply for an email hand-off, and says by email once the visitor gave the address", async () => {
+      const { actionId, conversationId } = await enqueueHandoff();
+      await expect(followUpFor(conversationId)).resolves.toBe("team_reply");
+
+      await requestReplyTo(actionId, "visitor@mail.example");
+      await expect(followUpFor(conversationId)).resolves.toBe("team_reply_by_email");
+    });
+
+    it("reads the same however the notice's delivery went", async () => {
+      const { actionId, conversationId } = await enqueueHandoff();
+      await requestReplyTo(actionId, "visitor@mail.example");
+
+      for (const status of ["pending", "in_progress", "dispatched", "partially_dispatched", "failed", "skipped"]) {
+        await database.query(`UPDATE routine_action_requests SET status = $2 WHERE id = $1`, [actionId, status]);
+        await expect(followUpFor(conversationId)).resolves.toBe("team_reply_by_email");
+      }
+    });
+
+    it("goes by the conversation's newest hand-off, never another conversation's", async () => {
+      const first = await enqueueHandoff();
+      const other = await enqueueHandoff();
+      await requestReplyTo(first.actionId, "visitor@mail.example");
+      await database.query(
+        `UPDATE routine_action_requests SET created_at = now() - interval '1 hour' WHERE id = $1`,
+        [first.actionId],
+      );
+      await outbox.enqueue({
+        ...buildHandoffNotifyAction({
+          workspaceId, conversationId: first.conversationId, agentId, userMessageId: randomUUID(), reason: "retrieval_miss",
+        }),
+        workspaceId,
+        accountId,
+        conversationId: first.conversationId,
+        idempotencyKey: randomUUID(),
+      });
+
+      await expect(followUpFor(first.conversationId)).resolves.toBe("team_reply");
+      await expect(followUpFor(other.conversationId)).resolves.toBe("team_reply");
+    });
+
+    it("keeps the live line when the agent's notices are off and only the Inbox shows the hand-off", async () => {
+      const { conversationId } = await enqueueHandoff();
+      await database.query(`UPDATE agent_skills SET enabled = false WHERE agent_id = $1`, [agentId]);
+      try {
+        await expect(followUpFor(conversationId)).resolves.toBe("joining");
+      } finally {
+        await database.query(`UPDATE agent_skills SET enabled = true WHERE agent_id = $1`, [agentId]);
+      }
     });
   });
 });

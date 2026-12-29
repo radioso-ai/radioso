@@ -280,6 +280,28 @@ describe("a return routine invoked as a tool", () => {
     expect(skillExecutorRegistry.resolve).toHaveBeenCalledTimes(1);
   });
 
+  it("reports what the ticket step returned, for the reply that tells the caller (#2045)", async () => {
+    const skillExecutorRegistry = {
+      resolve: vi.fn(() => ({
+        dispatch: vi.fn(async () => ({ disposition: "settled", outcome: { status: "completed", outputs: { reference: "RET-5530" } } })),
+      })),
+    };
+    const call = startReturn({ orderId: "A-1001", reason: "It arrived damaged." });
+    const provider = createRoutineTurnProvider({
+      ...dependencies([registration(compileRoutineDefinition(startReturnRoutine))]), skillExecutorRegistry,
+    } as never);
+    const ports = await provider.forTurn({ modelGateway: readingTheCall({ askOrder: {}, askReason: {} }), agentId: "agent-1", routineInvocation: call });
+    expect(ports!.reporter!.actionResults()).toEqual([]);
+
+    await ports!.runner.resume({
+      turn: callTurnFor(call.toolName, call.input),
+      state: { sessionId: turn.sessionId, routineId: startReturnRoutine.id, path: [], variables: call.input, status: "active" },
+      activationTurn: true,
+    });
+
+    expect(ports!.reporter!.actionResults()).toEqual([{ skillName: CREATE_RETURN_TICKET_SKILL, output: "reference", value: "RET-5530" }]);
+  });
+
   it("still asks the model to judge an exit the author wrote, keeping the call's value over any the model returns", async () => {
     const choosePlan: Routine = {
       id: "r-plan",

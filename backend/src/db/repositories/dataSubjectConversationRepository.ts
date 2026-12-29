@@ -14,7 +14,8 @@ import type { Db } from "../../shared/infra/kysely/types.js";
  * A data subject's conversations: the directory an operator reviews before exporting or erasing,
  * and the export's `conversations` section, each conversation with its transcript. An assistant
  * message that showed cards carries them as `blocks`: each card's title, subtitle, link and
- * picture id. Run it inside the data subject read's transaction.
+ * picture id. One that told the subject what a skill returned, such as a ticket number, carries the
+ * value kept for later answers as `actionResults`. Run it inside the data subject read's transaction.
  */
 export class DataSubjectConversationRepository implements DataSubjectConversationDirectory, DataSubjectDataExporter {
   readonly section = "conversations";
@@ -69,7 +70,7 @@ export class DataSubjectConversationRepository implements DataSubjectConversatio
       .execute();
     const messages = await this.db
       .selectFrom("messages")
-      .select(["id", "conversation_id", "role", "content", "metadata_json", "created_at"])
+      .select(["id", "conversation_id", "role", "content", "metadata_json", "action_results", "created_at"])
       .where("workspace_id", "=", scope.workspaceId)
       .where((eb) => anyOf(eb.ref("conversation_id"), scope.conversationIds, "uuid[]"))
       .orderBy("created_at")
@@ -85,6 +86,7 @@ export class DataSubjectConversationRepository implements DataSubjectConversatio
         content: message.content,
         createdAt: exportTimestamp(message.created_at),
         ...(blocks ? { blocks: exportJson(blocks) } : {}),
+        ...(message.action_results ? { actionResults: exportJson(message.action_results) } : {}),
       });
       transcripts.set(message.conversation_id, transcript);
     }

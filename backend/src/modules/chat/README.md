@@ -584,6 +584,33 @@ imports from `services/`.
   visible with a computed `degraded` verdict, while partial answers with at least one
   valid assertion remain visible and degraded.
   Raw envelope JSON is never emitted or persisted.
+- Recorded action results (#2045): what a skill returned and the turn's reply told
+  the visitor, such as a ticket number, is evidence for later answers; the agent's
+  earlier replies are not. `shared/domain/recordedActionResult.ts` owns the rule: a
+  string or number the reply states whole and verbatim, 4 to 200 characters, not a
+  plain word, five per reply. A value is matched by structure alone, so the rule
+  reads no language. The routine turn's dispatcher is wrapped by
+  `modules/routines/routineActionResults.ts`, which leaves out sensitive slots'
+  values and hands the rest to chat through `ChatRoutineTurnReporter.actionResults`;
+  a bound skill's come with its presentation (`skillResultTurnRenderer.ts`).
+  `services/actionResults/turnActionResults.ts` keeps the stated ones and
+  `completeAssistantTurn` commits them with the reply in `messages.action_results`,
+  so deletion, consent withholding and the data subject export reach them there.
+  `MessageRecord` does not carry the column, so no history read or public API
+  returns it. `services/actionResults/earlierActionResults.ts` gives the grounded
+  answer the ten newest through the `EarlierActionResultStore` port; Test Chat and
+  eval replay, which store no message row, keep them in the message's metadata under
+  `recordedActionResults`. They follow the Results in the user prompt as a block of
+  their own (`prompts/chat/recorded-action-results.md`), and the coverage head counts
+  them as Results. They have no number to cite, so the delivery guard above lets an
+  uncited answer ship when it states one of the values. A turn that retrieved
+  nothing asks the model when there are recorded results, and without page or
+  visitor context the same guard holds its answer to them. A failed read logs
+  `chat.earlier_action_results.read_failed` and answers without them; the span
+  attribute `chat.earlier_action_results.count` says how many a turn had.
+  Focused tests: `tests/unit/recorded-action-results`,
+  `tests/integration/earlier-action-results.integration.test.ts`,
+  `tests/integration/earlier-action-result-chat.integration.test.ts`.
 - Coverage verdict head (#1260): the grounded envelope's `coverage`,
   `requestFocus`, and `outcome` fields precede `answer` in schema order, so the
   model commits to its coverage verdict before writing any answer text.

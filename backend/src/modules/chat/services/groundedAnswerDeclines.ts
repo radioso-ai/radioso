@@ -10,22 +10,29 @@ import {
   type GroundingSummary,
 } from "./groundingAssertions.js";
 import type { RoutinePendingStep } from "../../../shared/domain/steeringRule.js";
+import { statesActionResult } from "../../../shared/domain/recordedActionResult.js";
+import type { AnswerEvidence } from "./actionResults/earlierActionResults.js";
 
 /**
  * Enforces the v2 grounding protocol at delivery time. A valid answer envelope must carry at
  * least one in-range sourced assertion; lexical similarity is not evidence and cannot turn an
- * anchor-free draft into a grounded answer. Admitted page evidence is a source of its own.
+ * anchor-free draft into a grounded answer. Admitted page evidence is a source of its own, and so
+ * is an earlier action's recorded result (#2045): it has no number to cite, so the draft must state
+ * one of the values itself. A turn without Results answers from the page or visitor context it
+ * carries; with neither, a recorded result is all its draft can rest on.
  */
 export const shouldSuppressUnsupportedDraft = (
   session: PreparedSession,
   envelope: Pick<GroundedAnswerEnvelope, "parseStatus" | "outcome">,
   summary: GroundingSummary,
+  { draft, actionResults, carriesTurnContext }: Omit<AnswerEvidence, "prompt"> & { draft: string },
 ): boolean =>
-  session.retrieval.contexts.length > 0
+  (session.retrieval.contexts.length > 0 || !carriesTurnContext)
   && !admitsPageEvidence(session.pageReadOutcome)
   && envelope.parseStatus === "valid_v2"
   && envelope.outcome === "answer"
-  && summary.sourcedClaimCount === 0;
+  && summary.sourcedClaimCount === 0
+  && !statesActionResult(draft, actionResults);
 
 /**
  * A routine that yielded this turn stays parked on a step, and the answer closes by

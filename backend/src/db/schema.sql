@@ -3492,6 +3492,7 @@ CREATE TABLE public.messages (
     grounding_sourced_claim_count integer,
     grounding_unsourced_claim_count integer,
     grounding_invalid_source_count integer,
+    action_results jsonb,
     CONSTRAINT messages_grounding_complete_check CHECK ((((grounding_verdict IS NULL) AND (grounding_claim_count IS NULL) AND (grounding_sourced_claim_count IS NULL) AND (grounding_unsourced_claim_count IS NULL) AND (grounding_invalid_source_count IS NULL)) OR ((grounding_verdict IS NOT NULL) AND (grounding_claim_count IS NOT NULL) AND (grounding_sourced_claim_count IS NOT NULL) AND (grounding_unsourced_claim_count IS NOT NULL) AND (grounding_invalid_source_count IS NOT NULL)))),
     CONSTRAINT messages_grounding_counts_check CHECK (((grounding_claim_count IS NULL) OR ((grounding_claim_count >= 0) AND (grounding_sourced_claim_count >= 0) AND (grounding_unsourced_claim_count >= 0) AND (grounding_invalid_source_count >= 0) AND ((grounding_sourced_claim_count + grounding_unsourced_claim_count) = grounding_claim_count)))),
     CONSTRAINT messages_grounding_verdict_check CHECK (((grounding_verdict IS NULL) OR (grounding_verdict = ANY (ARRAY['grounded'::text, 'degraded'::text, 'no_support'::text]))))

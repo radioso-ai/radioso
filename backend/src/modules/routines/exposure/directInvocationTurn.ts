@@ -6,6 +6,7 @@ import type {
   RoutineRegistration,
 } from "@radioso/conversation-contract";
 
+import type { RoutineActionResults } from "../routineActionResults.js";
 import { createRoutineTurnReporter } from "../routineTurnReporter.js";
 import type { RoutineTurnReporter } from "../turnReport.js";
 import { createDirectInvocationActivator, type DirectInvocationOutcome } from "./directInvocationActivator.js";
@@ -57,6 +58,8 @@ export const createDirectInvocationTurnPorts = (input: {
   registrations: readonly RoutineRegistration[];
   routines: readonly Routine[];
   invocation: RoutineInvocation;
+  /** What the turn's tool steps are collected into, for the reporter; absent when the caller collects none. */
+  actionResults?: Pick<RoutineActionResults, "collected">;
   onOutcome?: (outcome: DirectInvocationOutcome) => void;
 }): DirectInvocationTurnPorts => {
   const directActivator = createDirectInvocationActivator(input.registrations, input.invocation);
@@ -77,6 +80,7 @@ export const createDirectInvocationTurnPorts = (input: {
     runnerOptions: invocationRunnerOptions,
     reporter: createRoutineTurnReporter(input.routines, {
       invocation: { toolName: input.invocation.toolName, outcome: () => directActivator.outcome() },
+      actionResults: input.actionResults,
     }),
   };
 };

@@ -1,7 +1,7 @@
 ---
 title: "Authoring Routines"
 description: "Create and edit dashboard routines in the Document view, read the Map, connect skills, and try a change in a test chat before it ships."
-last_updated: 2026-12-18
+last_updated: 2026-12-29
 ---
 
 # Authoring Routines
@@ -443,7 +443,8 @@ and **Wording** shows the exact text the visitor saw. Owners and admins see
   and for the visitor. Radioso's copies of that message are withheld with it:
   the body and raw copy of the email it came in as, the turn's debug record, the
   coverage assessment's restatement of the question, the picture cards a reply
-  showed, and any photo the visitor attached. The conversation's summary and
+  showed, the [skill results](#a-result-the-visitor-can-ask-for-again) kept with
+  it, and any photo the visitor attached. The conversation's summary and
   title are cleared and written again from what the transcript now reads.
 - The record keeps its proof and gains the withdrawal time and the teammate who
   withdrew it. It shows as withdrawn in the panel and in the data subject's
@@ -718,6 +719,22 @@ skill step and the step), `present_slot_not_item`, `present_selection_mismatch`
 and `item_slot_without_presenting_step`. A branch on an `item` value tests
 `is_present` or `is_absent`, a skill input binding cannot name it, and an exposed
 routine's tool leaves it out.
+
+#### A result the visitor can ask for again
+
+When a skill step returns `VLM-4821` and the routine's reply says "Your reference
+is VLM-4821", the agent can still answer "what was my reference number again?"
+later in the conversation, though no document holds the number. Radioso keeps the
+value with the reply that gave it, and a grounded answer reads it as evidence
+beside the documents it found.
+
+The reply decides what is kept, so write the step or ending to say the value. A
+value counts when the reply states it word for word, it is a text or number of 4
+to 200 characters, and it is more than a single status word such as `sent`. A
+value the reply leaves out or rewrites, the rows of a list, and a result that
+repeats a [sensitive field](#sensitive-values) are not kept. A reply keeps up to
+five values, and a later answer sees the ten newest in the conversation. A skill
+the agent runs outside a routine to answer a message counts the same way.
 
 ### Shape branches with condition rows
 

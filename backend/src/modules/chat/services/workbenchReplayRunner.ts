@@ -5,6 +5,7 @@ import type { ReplyBlock } from "../contracts/replyBlocks.js";
 import type { ToolImageSource } from "../../toolImages/contracts/index.js";
 import type { SelectedItem } from "./replyBlocks/itemSelection.js";
 import { messageReplyBlocks, type MessageReplyBlocks } from "./replyBlocks/messageReplyBlocks.js";
+import { actionResultsForTurn } from "./actionResults/turnActionResults.js";
 import type {
   ClarificationPolicy,
   ConversationClarifier,
@@ -14,6 +15,7 @@ import type {
 } from "@radioso/conversation-contract";
 
 import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
+import type { RecordedActionResult } from "../../../shared/domain/recordedActionResult.js";
 import type { AgentRevision } from "../../agents/public.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
@@ -182,6 +184,8 @@ export interface WorkbenchReplayResult {
   toolImages?: ToolImageSource[];
   /** What the reply's message would keep of its blocks, origin included; server-only, for a caller that keeps a transcript. */
   messageReplyBlocks?: MessageReplyBlocks;
+  /** The skill results the reply told the visitor (#2045); server-only, for a caller that keeps a transcript. */
+  actionResults?: RecordedActionResult[];
   groundingSummary?: GroundingSummary;
   turnTrace?: TurnTraceEnvelope;
   actions?: RoutineActionRequest[];
@@ -953,6 +957,7 @@ export class WorkbenchReplayRunner {
       ...(input.presentation.replyBlocks ? { blocks: input.presentation.replyBlocks.presented } : {}),
       ...(input.presentation.replyBlocks?.toolImages ? { toolImages: input.presentation.replyBlocks.toolImages } : {}),
       messageReplyBlocks: messageReplyBlocks(input.presentation),
+      actionResults: actionResultsForTurn(input),
       groundingSummary: input.presentation.groundingSummary,
       turnTrace: handoffPreview && turnTrace ? { ...turnTrace, handoffPreview } : turnTrace,
       actions: input.actions,

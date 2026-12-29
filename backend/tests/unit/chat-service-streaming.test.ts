@@ -2789,6 +2789,7 @@ describe("chat service streaming", () => {
       describeRoutineName: vi.fn(() => null),
       sensitiveSlotKeysHeld: vi.fn(() => ["injury"]),
       sensitiveSlotKeysAwaited: vi.fn(() => []),
+      actionResults: vi.fn(() => []),
     };
     const service = makeChatService(
       conversationRepository,

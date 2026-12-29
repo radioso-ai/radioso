@@ -1,4 +1,5 @@
 import { ActionRequestRepository } from "../../../db/repositories/actionRequestRepository.js";
+import { EarlierActionResultRepository } from "../../../db/repositories/earlierActionResultRepository.js";
 import { createActionOutboxQueueStateReporter } from "./chatActionOutboxTelemetry.js";
 import { ContextVariableRepository } from "../../../db/repositories/contextVariableRepository.js";
 import { RoutineDefinitionRepository } from "../../../db/repositories/routineDefinitionRepository.js";
@@ -477,13 +478,7 @@ export const buildChatServices = (input: {
     new ChatActionSuggestionRegistry(resolvedChatActionSuggestionProviders),
     {
       onError: (providerName, error) => {
-        input.logger.error(
-          {
-            providerName,
-            err: error,
-          },
-          "Chat action suggestion provider failed",
-        );
+        input.logger.error({ providerName, err: error }, "Chat action suggestion provider failed");
       },
     },
   );
@@ -506,6 +501,7 @@ export const buildChatServices = (input: {
     replyBlocks: replyBlocks.turnFactory,
     skillResultReplyBlocks: replyBlocks.skillResults,
     withholdCheck: input.composition.directiveWithholdCheck,
+    earlierActionResults: new EarlierActionResultRepository(input.database.kysely),
   });
   // Behavioral steering comes from application composition. Chat and direct
   // retrieval answer surfaces share this port so extracted answer directives

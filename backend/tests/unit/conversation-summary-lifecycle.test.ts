@@ -315,7 +315,7 @@ describe("ChatTurnLifecycle attribute classification (#1884)", () => {
       ...turnInput(),
       session: classifyingSession(),
       routineStateTransition: { kind: "save", state: held },
-      routineReporter: { describe: () => null, sensitiveSlotKeysHeld: () => ["card_number"], sensitiveSlotKeysAwaited: () => [] } as never,
+      routineReporter: { describe: () => null, sensitiveSlotKeysHeld: () => ["card_number"], sensitiveSlotKeysAwaited: () => [], actionResults: () => [] } as never,
     });
 
     const committed = persistence.completeAssistantTurn.mock.calls[0][0];

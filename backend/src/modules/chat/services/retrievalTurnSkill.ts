@@ -39,6 +39,7 @@ import {
   type GroundingSummary,
   type GroundingVerdict,
 } from "./groundingAssertions.js";
+import { answerEvidence, type AnswerEvidence, type EarlierActionResults } from "./actionResults/earlierActionResults.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import { RETRIEVAL_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
 import { BoundedGroundingStreamGate } from "./boundedGroundingStreamGate.js";
@@ -98,6 +99,7 @@ export class RetrievalAnswerComposer {
     metrics?: Pick<MetricsRegistry, "incrementCounter"> | null,
     private readonly answerSideChannel?: AnswerSideChannelFactory,
     private readonly replyBlocks?: Pick<ReplyBlockTurnFactory, "forTurn">,
+    private readonly earlierActionResults?: Pick<EarlierActionResults, "forTurn">,
   ) {
     this.answerMetrics = new RetrievalAnswerMetrics(metrics);
   }
@@ -291,6 +293,13 @@ export class RetrievalAnswerComposer {
     recordDirectiveSurfaceRendered(session, GENERATION_SURFACE.SUGGESTED_QUESTIONS);
   }
 
+  /** What this answer may rest on: the Results, the turn's own context, and earlier actions' results (#2045). */
+  private async evidenceFor(session: PreparedSession): Promise<AnswerEvidence> {
+    const resultsPrompt = session.retrieval.prompt;
+    const actionResults = await this.earlierActionResults?.forTurn(session) ?? [];
+    return answerEvidence({ resultsPrompt, prompt: this.support.buildPromptWithContext(resultsPrompt, session), actionResults });
+  }
+
   private async generateGroundedAnswerEnvelope(request: GroundedEnvelopeRequest): Promise<GroundedAnswerEnvelope> {
     const { session, query, accountId, attemptKey, linkGuard, signal, revision } = request;
     const groundedPrompt = this.promptWithConversationContext(request.prompt, session, request.knownAssessment, request.replyTurn);
@@ -445,7 +454,8 @@ export class RetrievalAnswerComposer {
     let grounding: GroundingSummary | GroundingVerdict = "no_support";
     let declineReason: TurnDeclineReason | undefined;
 
-    if (session.retrieval.contexts.length === 0) {
+    const evidence = await this.evidenceFor(session);
+    if (session.retrieval.contexts.length === 0 && evidence.actionResults.length === 0) {
       const zeroEvidenceAssessment = buildDeterministicZeroEvidenceAssessment(this.zeroEvidenceRequestFocus(session, query));
       const zeroEvidenceVerdict = await coverageVerdict?.report({ assessment: zeroEvidenceAssessment });
       // `report()`'s wrapper (`AnswerCoverageHeadRecorder.wrapVerdictSink`) upserts by
@@ -490,7 +500,7 @@ export class RetrievalAnswerComposer {
       }
     } else {
       const replyTurn = await this.replyBlocks?.forTurn(session);
-      const groundedPrompt = this.support.buildPromptWithContext(session.retrieval.prompt, session);
+      const groundedPrompt = evidence.prompt;
       const generate = (attemptKey: string, revision?: string) =>
         this.generateGroundedAnswerEnvelope({ session, query, prompt: groundedPrompt, accountId, attemptKey, linkGuard, signal, replyTurn, revision });
       const generated = await generate("grounded");
@@ -528,7 +538,7 @@ export class RetrievalAnswerComposer {
         this.answerMetrics.blankDecline(blankDecline, declineReason, false, photosAttached);
         answer = decline.text;
         grounding = "no_support";
-      } else if (shouldSuppressUnsupportedDraft(session, envelope, summary)) {
+      } else if (shouldSuppressUnsupportedDraft(session, envelope, summary, { ...evidence, draft: envelope.answer })) {
         const decline = await this.composeFocusedDecline(
           session,
           query,
@@ -634,7 +644,8 @@ export class RetrievalAnswerComposer {
     let groundingGateWaitMs: number | undefined;
     let coverageHeadMs: number | undefined;
 
-    if (session.retrieval.contexts.length === 0) {
+    const evidence = await this.evidenceFor(session);
+    if (session.retrieval.contexts.length === 0 && evidence.actionResults.length === 0) {
       const zeroEvidenceAssessment = buildDeterministicZeroEvidenceAssessment(this.zeroEvidenceRequestFocus(session, query));
       const zeroEvidenceVerdict = await coverageVerdict?.report({ assessment: zeroEvidenceAssessment });
       // `zeroEvidenceVerdict.decision` may reflect a stored verdict from an earlier
@@ -704,7 +715,7 @@ export class RetrievalAnswerComposer {
       let citationGateEngaged = false;
       const gateController = new AbortController();
       const replyTurn = await this.replyBlocks?.forTurn(session);
-      const groundedPrompt = this.support.buildPromptWithContext(session.retrieval.prompt, session);
+      const groundedPrompt = evidence.prompt;
       const prompt = this.promptWithConversationContext(groundedPrompt, session, undefined, replyTurn);
       const review = this.answerReview(session, accountId);
       const headReader = new GroundedAnswerHeadReader();
@@ -895,7 +906,7 @@ export class RetrievalAnswerComposer {
         rawAnswer = decline.text;
         grounding = "no_support";
         plannedSuggestions = [];
-      } else if (!review.offeredText && shouldSuppressUnsupportedDraft(session, finalized, summary)) {
+      } else if (!review.offeredText && shouldSuppressUnsupportedDraft(session, finalized, summary, { ...evidence, draft: rawAnswer })) {
         const decline = await this.composeFocusedDecline(
           session,
           query,

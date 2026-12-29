@@ -8,6 +8,7 @@ import {
   type AssistantPageContext,
 } from "../../chat/contracts/index.js";
 import { renderRoutineInvocation } from "../../routines/public.js";
+import { recordedActionResultSchema, statedActionResults, type RecordedActionResult } from "../../../shared/domain/recordedActionResult.js";
 import type { TurnExecutionMode } from "../../../shared/domain/turnExecutionMode.js";
 import type { EvalRunRoutineStartState } from "../domain/types.js";
 import type { SuiteAssertion } from "./scoring.js";
@@ -46,8 +47,12 @@ export interface ConversationQualityCase {
    * case is a live turn.
    */
   executionMode?: Extract<TurnExecutionMode, "review">;
-  /** Prior turns, oldest first, replayed as conversation history before `query`. */
-  history?: Array<{ role: "user" | "assistant"; content: string }>;
+  /**
+   * Prior turns, oldest first, replayed as conversation history before `query`. An earlier reply
+   * that told the visitor what a skill returned carries that as `actionResults`, as the stored
+   * reply would (#2045): its text alone is no evidence for a later answer.
+   */
+  history?: Array<{ role: "user" | "assistant"; content: string; actionResults?: RecordedActionResult[] }>;
   /** The message to drive; absent when the turn is a `routineInvocation`. */
   query?: string;
   /**
@@ -241,15 +246,22 @@ const VOICE_UNSUPPORTED_INPUTS = [
   "agentConfigOverride",
 ] as const;
 
+/** One earlier turn. Its recorded results pass the rule that records them live, so a case cannot hand the answer a value no turn would have. */
+const historyTurnSchema = z
+  .object({ role: z.enum(["user", "assistant"]), content: z.string(), actionResults: z.array(recordedActionResultSchema).optional() })
+  .refine(
+    ({ role, content, actionResults = [] }) =>
+      actionResults.length === (role === "assistant" ? statedActionResults(actionResults, content).length : 0),
+    { message: "only an assistant turn carries action results, each a value its content states", path: ["actionResults"] },
+  );
+
 const conversationQualityCaseSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   description: z.string().optional(),
   tags: z.array(z.string()).optional(),
   executionMode: z.literal("review").optional(),
-  history: z
-    .array(z.object({ role: z.enum(["user", "assistant"]), content: z.string() }))
-    .optional(),
+  history: z.array(historyTurnSchema).optional(),
   query: z.string().min(1).optional(),
   routineInvocation: z.object({
     toolName: z.string().min(1),

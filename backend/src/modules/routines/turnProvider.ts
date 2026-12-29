@@ -38,6 +38,7 @@ import type { ConversationDurability, SkillEffectPolicy } from "../../shared/dom
 import { createRoutineSkillResolverChain } from "./routineSkillResolverChain.js";
 import type { RoutineTriggerEmbeddingService } from "./routineTriggerEmbeddingService.js";
 import { createRoutineActivationPrefilter } from "./routineActivationPrefilter.js";
+import { createRoutineActionResults } from "./routineActionResults.js";
 import { createRoutineTurnReporter } from "./routineTurnReporter.js";
 import { startableRoutineCapabilities, type RoutineCapability } from "./routineCapabilities.js";
 import { itemPickTelemetry } from "./itemPickTelemetry.js";
@@ -501,11 +502,13 @@ export const createRoutineTurnProvider = (
       },
     };
 
+    const actionResults = createRoutineActionResults(routines);
     const direct = routineInvocation
       ? createDirectInvocationTurnPorts({
         registrations: effectiveRegistrations,
         routines,
         invocation: routineInvocation,
+        actionResults,
         // Outcomes are counted where the reply reports them (the chat turn
         // lifecycle), so a call another routine kept from starting counts too.
         onOutcome: (outcome) => {
@@ -561,7 +564,7 @@ export const createRoutineTurnProvider = (
         groundedAnswerRenderer,
         steeringPromptTemplate: loadPromptTemplate("chat/routine-step-steering.md"),
       }),
-      (() => {
+      actionResults.collectFrom((() => {
         const dispatcher = new RoutineSkillExecutorDispatcher(
           createRoutineSkillResolverChain({
             webhookSkillNames,
@@ -591,7 +594,7 @@ export const createRoutineTurnProvider = (
             dependencies.metricsRegistry ?? null,
           )
           : dispatcher;
-      })(),
+      })()),
       // `{{context.<name>}}` in a step instruction reads staged visitor context through
       // the context-variables module, which owns what each variable may show.
       {
@@ -635,7 +638,7 @@ export const createRoutineTurnProvider = (
 
     return {
       routines,
-      reporter: createRoutineTurnReporter(routines),
+      reporter: createRoutineTurnReporter(routines, { actionResults }),
       activator: routineRegistry.isEmpty
         ? { activate: async () => null }
         : dependencies.turnPlanAdapters.activator({

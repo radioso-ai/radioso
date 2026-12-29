@@ -27,6 +27,7 @@ import {
 } from "./implicitCitationDiagnostics.js";
 import type { PresentedReplyBlocks } from "./replyBlocks/replyBlockTurn.js";
 import type { StoredReplyBlock } from "../contracts/replyBlocks.js";
+import type { RecordedActionResult } from "../../../shared/domain/recordedActionResult.js";
 
 export interface ChatGroundingDiagnostics extends ImplicitCitationDiagnostics {
   parseStatus: GroundingSummary["parseStatus"];
@@ -73,6 +74,11 @@ export interface ChatPresentedAnswer {
    * message, never presented, so a typed answer to the step resolves to one of these records.
    */
   listedItems?: StoredReplyBlock;
+  /**
+   * What the bound skill this answer reports returned (#2045). Never presented: the turn records
+   * the values the answer states, so a later answer can repeat them.
+   */
+  actionResults?: readonly RecordedActionResult[];
   /**
    * Set when a coverage verdict sink yielded this turn before any answer text was
    * composed (#1260): `answer` is empty and must not be shown — the host presents

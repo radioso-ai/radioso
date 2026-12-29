@@ -70,6 +70,7 @@ import type { CapturedRoutineTransition } from "./routines/deferredRoutineStore.
 import { describeRoutineTurn } from "./routines/routineTurnDescription.js";
 import { withRoutineSavesUnwritten } from "./routines/routineSaveTrace.js";
 import { sensitiveSlotKeysForTurn, withSensitiveTurnMarker } from "./routines/sensitiveTurnMarker.js";
+import { withActionResults } from "./actionResults/turnActionResults.js";
 import { visitorMessageMarks, type VisitorMessageMarks } from "./routines/visitorMessageMarks.js";
 import { notRecordedAnswerCoverage } from "./answerCoverage/notRecordedAnswerCoverage.js";
 import { routineConsentTurnEvents } from "./routines/routineConsentTurn.js";
@@ -82,11 +83,7 @@ import type { BackgroundJobQueue, BackgroundJobRequest } from "../../../shared/b
 import type { ToolImageSource } from "../../toolImages/contracts/index.js";
 import type { ModelCallTraceCollector } from "../../../shared/observability/tracing/modelCallTraceContext.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
-import {
-  turnExecutionCapabilities,
-  type AnswerTurnExecutionMode,
-  type TurnExecutionMode,
-} from "../../../shared/domain/turnExecutionMode.js";
+import { turnExecutionCapabilities, type AnswerTurnExecutionMode, type TurnExecutionMode } from "../../../shared/domain/turnExecutionMode.js";
 import type { SuppressedSkillEffect } from "../../../shared/domain/suppressedSkillEffect.js";
 import { sensitiveSlotKeysOf, sensitiveTurnMetadata } from "../../../shared/domain/sensitiveTranscript.js";
 import {
@@ -716,7 +713,7 @@ export class ChatTurnLifecycle {
     const backgroundJobs: readonly BackgroundJobRequest[] = this.backgroundJobs && recordsBookkeeping
       ? turnBackgroundJobs({ workspaceId: input.workspaceId, accountId: input.accountId, session: input.session })
       : [];
-    const presentation = withSensitiveTurnMarker(buildTurnTraceForPresentation({
+    const presentation = withActionResults(withSensitiveTurnMarker(buildTurnTraceForPresentation({
       workspaceId: input.workspaceId,
       accountId: input.accountId,
       session: input.session,
@@ -726,7 +723,7 @@ export class ChatTurnLifecycle {
       stream: input.stream,
       engineTrace: input.engineTrace,
       modelCallTrace: input.modelCallTrace,
-    }), sensitiveSlotKeys);
+    }), sensitiveSlotKeys), input);
     let assistantMessage: MessageRecord;
     let postCommitReceipt: PostCommitInvalidationReceipt;
     let postCommitWake: (() => void) | undefined;

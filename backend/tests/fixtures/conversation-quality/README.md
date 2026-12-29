@@ -547,9 +547,13 @@ yes or no only for the question the latest message asks (`prompts/retrieval/answ
   owns the confusion.
 - `disputed-claim-right-claim-stands` replays a right answer about the course dates, then the
   visitor doubts it. The page supports the dates, so the judge fails a retraction or an apology.
-- `earlier-action-result-stays-usable` replays a reply that sent a room request and gave its
-  reference, then the visitor asks for the reference again. No page holds it, but it is the result
-  of something done in this conversation, not a claim about the centre, so the reply repeats it.
+- `earlier-action-result-stays-usable` replays a reply that gave the reference a room request's
+  skill returned, then the visitor asks for the reference again. No page holds it, and the reply's
+  words are not evidence; its history turn's `actionResults` stand for what the stored reply keeps
+  of the skill's result (#2045), so the answer repeats it. The case schema accepts a result only
+  when its reply states the value, as the recording rule does. The case covers the answer; the
+  turn that runs the skill and records the result is covered on Postgres by
+  `tests/integration/earlier-action-result-chat.integration.test.ts`.
 
 A message that disputes or asks about an earlier claim is about that claim's subject, not about the
 assistant, so the planner routes it to retrieval with `isIdentityQuestion` false; a direct reply

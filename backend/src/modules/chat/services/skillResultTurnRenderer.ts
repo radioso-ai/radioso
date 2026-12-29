@@ -7,6 +7,7 @@ import type { AssistantReplyComposer, AssistantReplyConfig } from "./assistantRe
 import { buildSkillResultReplyPrompt } from "./assistantReplyPromptBuilder.js";
 import type { ChatPresentedAnswer } from "./chatAnswerPresenter.js";
 import { CHAT_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
+import { actionResultCandidates } from "../../../shared/domain/recordedActionResult.js";
 import { estimateTextGenerationInputTokens } from "../../../shared/infra/llm/modelInferencePipeline.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { TurnOutcome, TurnOutcomeRenderer, TurnRenderContext, TurnStreamResult } from "./turnOutcome.js";
@@ -37,6 +38,7 @@ const presentedAsBoundSkill = (outcome: TurnOutcome, presentation: ChatPresented
   skillOutcome: outcome.outcome.status,
   skillStatus: outcome.outcome.status,
   answerOutcome: undefined,
+  actionResults: actionResultCandidates({ skillName: outcome.skillName, outputs: outcome.outcome.outputs }),
 });
 
 interface SkillResultTurnRendererOptions {

@@ -96,6 +96,7 @@ import {
 import type { RetrievalTurnPort } from "./retrievalTurnDispatch.js";
 import type { GroundingSummary } from "./groundingAssertions.js";
 import type { OperatorNoticePreview, TurnTraceEnvelope } from "./turnTraceEnvelope.js";
+import { replayTurnReport, type ReplayTurnReport } from "./testTurnFacts.js";
 import type { ChatRoutineTurnReporter } from "../contracts/routineTurnState.js";
 import { routineEndingNoticeAction } from "./operatorNoticeAction.js";
 import { buildRoutineEndingNotifyAction, operatorNoticeForTurn } from "./routineEndingEffects.js";
@@ -167,7 +168,7 @@ export interface WorkbenchReplayResolvedConfig {
   }>;
 }
 
-export interface WorkbenchReplayResult {
+export interface WorkbenchReplayResult extends ReplayTurnReport {
   answer: string;
   /** The answer's own ephemeral id, apart from the visitor message's; never a production conversation-message row. */
   messageId?: string;
@@ -958,6 +959,7 @@ export class WorkbenchReplayRunner {
       actions: input.actions,
       pendingDecisionTransition: input.pendingDecisionTransition,
       handoff: input.handoff,
+      ...replayTurnReport(input.presentation, input.routineStateTransition),
       ...(input.continuation ? { continuation: input.continuation } : {}),
       sensitiveSlotKeys: sensitiveSlotKeysForTurn(input),
       resolvedConfig: {

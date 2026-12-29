@@ -71,7 +71,7 @@ describeIntegration("the onboarding brief's Ray thread (Postgres)", () => {
     const launch = publishedLaunchCards(briefs);
     const interview = new OnboardingInterview({ briefs, progress: material, outcomes, service, answers: { readAnswer: async () => ANSWER }, websites, jobDescription, live: publishedSurface, proposals: onboardingBundleProposals(conversations) });
     const copilot = buildOnboardingCopilot({ interview, launch, threads, queue: jobs, messages: threadMessages });
-    const probe = { ask: async () => ({ outcome: "answered" as const, testSessionId: randomUUID(), turnId: randomUUID(), attemptId: randomUUID(), citations: [] }) };
+    const probe = { ask: async () => ({ outcome: "answered" as const, testSessionId: randomUUID(), turnId: randomUUID(), attemptId: randomUUID(), citations: [], facts: null }) };
     const firstAnswer = createFirstAnswerJobHandler({ briefs, progress: material, probe, excerpts: material, jobs, messages: threadMessages.messages });
     const proactive = createCopilotProactiveMessageHandler({
       threads,

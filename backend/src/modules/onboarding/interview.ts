@@ -26,6 +26,7 @@ import {
 } from "./domain/interviewCards.js";
 import type { LaunchCardType } from "./domain/launchCards.js";
 import { markJobDescriptionAwaited } from "./jobDescriptionOffer.js";
+import { whyOfTurn } from "./domain/turnWhy.js";
 import { questionDigest } from "./jobs.js";
 
 /** A Ray turn's thread: the conversation, and the operator taking the turn. */
@@ -466,6 +467,8 @@ export class OnboardingInterview {
       answer: text,
       testSessionId: answer.testSessionId,
       cited: answer.cited,
+      // An answer stored before turns reported facts reads by what it cited.
+      why: answer.why ?? whyOfTurn(null, answer.cited.length),
       readSoFar: answer.readSoFar,
       stillReading: facts.sources.some((source) => source.state === "reading" || source.state === "waiting_to_start"),
       verdict,

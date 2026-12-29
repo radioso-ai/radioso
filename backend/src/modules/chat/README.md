@@ -529,7 +529,7 @@ imports from `services/`.
   runner (`modules/eval/services/retrievalPipelineEvalRunner.ts`) presents a decline
   the same way.
 - Decline classification: a declined turn also carries *why* it declined
-  (`TurnDeclineReason` in `assistantTurnOutcomeTypes.ts`). `content_gap` keeps the
+  (`TurnDeclineReason` in `shared/domain/turnDeclineReason.ts`). `content_gap` keeps the
   turn on `retrieval.answer:no_context`; `out_of_scope` moves it to
   `retrieval.answer:out_of_scope`, an outcome the catalog leaves without a
   `groundedAnswer` flag so it scores on neither side of the grounded rate.
@@ -1479,3 +1479,17 @@ Focused starting points:
 - `cd backend && pnpm run test:integration` for chat route behavior.
 
 Pair backend changes with frontend chat tests when visible chat behavior changes.
+
+## Test turn facts
+
+`TrustedTestExecutionRunnerAdapter` returns `facts` (`TestTurnFacts` in
+`shared/domain/testTurnFacts.ts`) beside every Test Chat answer. `services/testTurnFacts.ts`
+fills them from the replay: the first assessed `answer_coverage_head` stage's coverage and
+reason, the grounding verdict, the decline reason (the grounding summary's, else the one the
+turn's retrieval skill outcome stands for, `declineReasonOfSkillOutcome`), the routine's
+position (`handed_off` from the replay's `handoff`, `collecting` or `completed` from the
+`routineStateTransition` it saved) and the number of citations. They are typed enums read from
+what the pipeline produced, never text, so a caller learns why a turn answered as it did
+without parsing a reply. `WorkbenchReplayResult` carries `routineStateTransition` and
+`declineReason` for this; both are server-only.
+

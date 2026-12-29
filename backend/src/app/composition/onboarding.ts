@@ -114,6 +114,7 @@ const draftAnswerProbe = (executions: OnboardingCompositionInput["executions"], 
         turnId: turn.turnId,
         attemptId: turn.attemptId,
         citations: turn.citations.map((citation) => ({ documentId: citation.documentId, chunkId: citation.chunkId, title: citation.title, sourceUrl: citation.sourceUrl ?? null })),
+        facts: turn.facts,
       };
     },
     readAnswer: async ({ workspaceId, agentId, testSessionId, turnId }) => {

@@ -3,6 +3,7 @@ import { readBriefFacts, slotOf, type BriefFacts } from "./briefFacts.js";
 import type { BriefRecord, BriefStore, OnboardingMessages } from "./contracts/briefs.js";
 import type { DocumentExcerpts, DraftAnswerCitation, DraftAnswerProbe, SourceProgress } from "./contracts/reading.js";
 import { SLOT_URL_MAX_LENGTH, type SlotValue } from "./contracts/slots.js";
+import { whyOfTurn } from "./domain/turnWhy.js";
 import { firstAnswerJob, onboardingJobRequests, questionDigest } from "./jobs.js";
 import { postFirstAnswerReady } from "./threadPosts.js";
 import { completed, countDroppedUrls, runOnboardingJob, skipped, type OnboardingJobResult, type OnboardingObservability } from "./observability.js";
@@ -110,6 +111,7 @@ const firstAnswer = async (
     attemptId: answer.attemptId,
     readSoFar: readSoFar(facts),
     cited: await citedSources(deps, brief.workspaceId, answer.citations),
+    why: whyOfTurn(answer.facts, answer.citations.length),
   };
   await deps.briefs.writeSlot({ briefId: brief.id, key: "first_answer", value, origin: "generated", status: "settled", sourceRef: null });
   // The voices' sample replies rewrite this answer, so they are written for it.

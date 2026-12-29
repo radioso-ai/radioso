@@ -135,7 +135,10 @@ enums only. A job whose precondition is gone is skipped with a typed reason.
 - `onboarding.first_answer` (one key per question) asks the draft the first question
   through a keyed Test Chat turn, skill effects suppressed, and stores the turn,
   what was read so far, and each cited source with its page and read position in
-  `first_answer`; a cited source whose URL runs past 2,048 characters is kept
+  `first_answer`, with `why` (`domain/turnWhy.ts`): the turn's typed `TestTurnFacts`
+  mapped to a closed reason (`not_in_material`, `material_disagrees`, `answered` and so on),
+  first match wins and no text read; an answer stored without facts reads by its citations.
+  A cited source whose URL runs past 2,048 characters is kept
   without its URL and counted. A retry reads a completed turn back, waits on a
   running one, and retries a failed one: the first retry comes after 20 seconds,
   the second after 330, past Test Chat's 300-second lease. A usage-limit refusal or

@@ -53,6 +53,7 @@ const appendAssistant = (history: TestExecutionSide["history"], input: CompleteI
   ...answerSources(input.result),
   ...(input.result.turnTrace ? { turnTrace: input.result.turnTrace } : {}),
   ...(input.result.messageMetadata !== undefined ? { messageMetadata: input.result.messageMetadata } : {}),
+  ...(input.result.facts ? { facts: input.result.facts } : {}),
   createdAt: input.now,
   ...spokenMark(input),
 }];

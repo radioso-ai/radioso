@@ -5,7 +5,7 @@ import type {
   TextGenerationRequest,
   TextGenerationResult,
 } from "../../../shared/infra/llm/providerTypes.js";
-import type { TurnDeclineReason } from "./assistantTurnOutcomeTypes.js";
+import type { TurnDeclineReason } from "../../../shared/domain/turnDeclineReason.js";
 import { CHAT_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
 import type { RoutinePendingStep, SteeringRule } from "../../../shared/domain/steeringRule.js";
 import { loadPromptTemplate, renderPromptTemplate } from "../../../shared/infra/prompts/promptLoader.js";

@@ -222,7 +222,7 @@ describe("what asks for the identity options", () => {
     progress.documentsById.set(PAGE_DOC, { documentId: PAGE_DOC, title: "brochure.pdf", status: "ready", failure: null });
     await w.briefs.addSource({ briefId: w.brief.id, kind: "file", documentId: PAGE_DOC, beforeFirstQuestion: true });
     await w.write("first_question", { text: QUESTION, language: null }, "operator", "settled");
-    const probe = { ask: vi.fn(async () => ({ outcome: "answered" as const, testSessionId: SESSION, turnId: TURN, attemptId: ATTEMPT, citations: [] })) };
+    const probe = { ask: vi.fn(async () => ({ outcome: "answered" as const, testSessionId: SESSION, turnId: TURN, attemptId: ATTEMPT, citations: [], facts: null })) };
     const excerpts = { firstExcerpts: vi.fn(), chunkPages: vi.fn(async () => new Map<string, number | null>()) };
     const handler = createFirstAnswerJobHandler({ ...w.observability, briefs: w.briefs, progress, probe, excerpts, jobs: w.jobs });
 

@@ -351,6 +351,7 @@ describe("onboarding.first_answer", () => {
     testSessionId: SESSION,
     turnId: TURN,
     attemptId: ATTEMPT,
+    facts: null,
     citations: [
       { documentId: PAGE_DOC, chunkId: "chunk-page", title: "Getting here", sourceUrl: "https://stillwater.example/anreise/parken" },
       { documentId: PAGE_DOC, chunkId: "chunk-page-2", title: "Getting here", sourceUrl: "https://stillwater.example/anreise/parken" },
@@ -431,8 +432,20 @@ describe("onboarding.first_answer", () => {
         { documentId: PAGE_DOC, title: "Getting here", url: "https://stillwater.example/anreise/parken", page: null, readPosition: { position: 2, of: 41 } },
         { documentId: BROCHURE, title: "brochure.pdf", url: null, page: 12, readPosition: null },
       ],
+      // An entry stored before turns reported facts reads by its citations.
+      why: "answered",
     });
     expect(w.observability.metrics.observeHistogram).toHaveBeenCalledWith("onboarding_first_answer_seconds", expect.objectContaining({ value: expect.any(Number) }));
+  });
+
+  it("keeps why the draft answered as it did, read from the turn's typed facts and never from its words", async () => {
+    const w = await ready({
+      ...answered,
+      citations: [],
+      facts: { coverage: { coverage: "unanswered", reason: "insufficient_evidence" }, grounding: "no_support", declineReason: "content_gap", routine: "none", citationCount: 0 },
+    });
+    await w.handler.run(w.payload, context());
+    expect(w.briefs.slotValue(w.brief.id, "first_answer")).toMatchObject({ cited: [], why: "not_in_material" });
   });
 
   it("cites a source whose address the slot cannot store without its address, and counts it", async () => {

@@ -31,6 +31,21 @@ export const slotSourceRefSchema = z.discriminatedUnion("kind", [
 ]);
 export type SlotSourceRef = z.infer<typeof slotSourceRefSchema>;
 
+/** Why a draft turn answered as it did: a closed set the card has one line for. */
+export const turnWhyValues = [
+  "failed",
+  "handed_off",
+  "took_details",
+  "material_disagrees",
+  "out_of_scope",
+  "unclear_question",
+  "not_in_material",
+  "partly_answered",
+  "answered",
+  "answered_without_sources",
+] as const;
+export type TurnWhy = (typeof turnWhyValues)[number];
+
 const confidence = z.enum(["high", "medium", "low"]);
 /** The most notes a brief keeps. */
 export const NOTES_MAX_ITEMS = 50;
@@ -121,6 +136,8 @@ export const slotValueSchemas = {
     /** What was ready when the turn ran, so the card never overstates what was read. */
     readSoFar: z.object({ pages: z.number().int().nonnegative(), files: z.number().int().nonnegative() }),
     cited: z.array(citedSourceSchema).max(10),
+    /** Why the draft answered as it did, from the turn's typed facts. Absent on an answer stored before turns reported them. */
+    why: z.enum(turnWhyValues).optional(),
   }),
   /**
    * What the operator said of the first answer, and the question that answer was to: a verdict on an

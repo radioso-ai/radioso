@@ -10,6 +10,7 @@ import {
   type TestExecutionRunnerResult,
 } from "../../src/modules/test-execution/testExecution.js";
 import { AppError } from "../../src/shared/domain/errors.js";
+import type { TestTurnFacts } from "../../src/shared/domain/testTurnFacts.js";
 import { NoopUsageLimitPolicy, type UsageLimitPolicy, type UsageLimitReservation } from "../../src/shared/domain/usageLimitPolicy.js";
 
 const WORKSPACE = "10000000-0000-4000-8000-000000000001";
@@ -79,7 +80,7 @@ class KeyedTurnRepository implements Partial<TestExecutionRepositoryPort> {
     if (!attempt || attempt.state !== "running") return "stale" as const;
     attempt.state = "completed";
     this.results.set(attempt.attemptId, input.result);
-    (this.execution!.sides[0].history as unknown[]).push({ turnId: input.turnId, attemptId: input.attemptId, role: "assistant", content: input.result.answer, messageId: input.result.messageId, citations: input.result.citations, createdAt: input.now });
+    (this.execution!.sides[0].history as unknown[]).push({ turnId: input.turnId, attemptId: input.attemptId, role: "assistant", content: input.result.answer, messageId: input.result.messageId, citations: input.result.citations, ...(input.result.facts ? { facts: input.result.facts } : {}), createdAt: input.now });
     return this.execution!;
   }
 
@@ -137,7 +138,25 @@ const world = (runner: () => Promise<TestExecutionRunnerResult>, usageLimitPolic
 
 const answer = async (): Promise<TestExecutionRunnerResult> => ({ answer: "Yes, four of them.", messageId: "60000000-0000-4000-8000-000000000001", continuation: null, citations: [citation] });
 
+const facts: TestTurnFacts = {
+  coverage: { coverage: "unanswered", reason: "insufficient_evidence" },
+  grounding: "no_support", declineReason: "content_gap", routine: "none", citationCount: 0,
+};
+
 describe("keyed Test Chat turns", () => {
+  it("returns the facts the runner reported with the answer, read back from the stored entry", async () => {
+    const w = world(async () => ({ ...(await answer()), citations: undefined, facts }));
+    await expect(w.ask()).resolves.toMatchObject({ state: "completed", facts });
+    // Asked again, the stored entry answers: the facts are read back, the turn is not run twice.
+    await expect(w.ask()).resolves.toMatchObject({ state: "completed", facts });
+    expect(w.run).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads an entry stored before turns reported facts as null", async () => {
+    const w = world(answer);
+    await expect(w.ask()).resolves.toMatchObject({ state: "completed", facts: null });
+  });
+
   it("asks once, and reads the stored answer back when asked again under the same key", async () => {
     const w = world(answer);
     const first = await w.ask();

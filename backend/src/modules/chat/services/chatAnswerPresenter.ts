@@ -11,10 +11,10 @@ import {
   type AssistantTurnOutcome,
   SKILL_TURN_OUTCOME,
   type SkillTurnOutcome,
-  type TurnDeclineReason,
   legacyAnswerOutcomeForSkillTurnOutcome,
 } from "./assistantTurnOutcomeTypes.js";
 import type { PreparedSession } from "./chatSessionPreparer.js";
+import type { TurnDeclineReason } from "../../../shared/domain/turnDeclineReason.js";
 import type { ChatSuggestion } from "../types/chatResponses.js";
 import type { AssistantSuggestionExpansionService } from "./assistantSuggestionExpansionService.js";
 import { DEFAULT_SUGGESTED_QUESTIONS_COUNT } from "../../settings/contracts/retrieval.js";

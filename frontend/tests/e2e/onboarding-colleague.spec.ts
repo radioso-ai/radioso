@@ -185,6 +185,23 @@ test("page not read yet: Ray keeps the interview going while the pages for the q
   expect(world.turns[2].cardAnswer?.answer).toEqual({ verdict: "not_quite", correction: "The shuttle only runs on Fridays." });
 });
 
+test("a question the material does not cover: the first answer card says why it could not answer, not only that no page was cited", async ({ page }) => {
+  const world = createWorld();
+  world.messages.push(rayMessage("Your assistant could not answer that from what it has read.", [firstAnswerCard({
+    question: "Is there a shuttle from the station?",
+    answer: "I could not find that in the material I have.",
+    cited: [],
+    why: "not_in_material",
+    readSoFar: { pages: 12, files: 0 },
+  })]));
+  await installOnboardingMocks(page, world);
+
+  await page.goto(`/w/${workspaceKey}/onboarding`);
+  const firstAnswer = page.locator('[data-card-type="first_answer"]');
+  await expect(firstAnswer.locator('[data-answer-why="not_in_material"]')).toHaveText("Nothing in your material covers this.");
+  await expect(firstAnswer.getByText("No page was cited.")).toHaveCount(0);
+});
+
 test.describe("in German", () => {
   test.use({ locale: "de-DE" });
 

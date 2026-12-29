@@ -44,6 +44,13 @@ source message stored, without the text runs when the message is withheld
 the sources a reply cites as the Inbox shows them, whatever the agent's citation
 display setting.
 
+A result's `facts` (`TestTurnFacts`, `shared/domain/testTurnFacts.ts`) are how the turn went as
+typed enums: the coverage verdict, grounding, decline reason, the routine's position and the
+citation count. The runner fills them, the assistant entry stores them in the history jsonb,
+and a keyed turn reads them back (`KeyedTestTurn.facts`). No route presents them, and an entry
+stored before they existed reads as `null`. This module stores them and never reads what they
+mean.
+
 A result's `messageMetadata` is the runner's own record of the answer's message
 (the chat keeps the reply's stored cards there, with their origin). It is opaque
 here: the stored assistant entry keeps it, the runner gets it back with the history

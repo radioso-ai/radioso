@@ -1,7 +1,8 @@
 import type { ChatSuggestionKind } from "../types/chatResponses.js";
 import type { JsonSchemaResponseFormat } from "../../../shared/infra/llm/providerTypes.js";
 import type { AnswerSchemaExtension } from "../../../shared/domain/answerSideChannel.js";
-import { parseFieldsBeforeTopLevelField, StructuredAnswerFieldReader } from "./structuredAnswerFieldReader.js";
+import { parseFieldsBeforeTopLevelField } from "@radioso/conversation-defaults";
+import { StructuredAnswerFieldReader } from "./structuredAnswerFieldReader.js";
 import {
   classificationValues,
   REQUEST_FOCUS_MAX_LENGTH,

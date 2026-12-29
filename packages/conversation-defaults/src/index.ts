@@ -152,6 +152,12 @@ export {
   RoutineStepRenderer,
   type RoutineGroundedAnswerRenderer,
 } from "./routineStepRenderer.js";
+export {
+  decodeJsonStringPrefix,
+  findJsonStringEnd,
+  findTopLevelStringFieldStart,
+  parseFieldsBeforeTopLevelField,
+} from "./structuredJsonFields.js";
 export { RoutineSlotCorrector } from "./routineSlotCorrector.js";
 export { RoutineReentryGate } from "./routineReentryGate.js";
 export {

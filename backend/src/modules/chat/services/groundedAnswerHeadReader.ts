@@ -7,7 +7,7 @@ import {
   decodeJsonStringPrefix,
   findJsonStringEnd,
   findTopLevelStringFieldStart,
-} from "./structuredAnswerFieldReader.js";
+} from "@radioso/conversation-defaults";
 import type { GroundedAnswerEnvelope, GroundingEnvelopeOutcome } from "./groundedAnswerEnvelope.js";
 
 const OUTCOME_VALUES: readonly GroundingEnvelopeOutcome[] = ["answer", "no_support", "out_of_scope"];

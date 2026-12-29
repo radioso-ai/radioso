@@ -111,6 +111,10 @@ const replyToFrom = (
   ? validVisitorReplyTo(collected[notice.replyToSlot])
   : null;
 
+/** The address a queued routine-ending notice sends replies to, or null when it names none. */
+export const noticeReplyToFromPayload = (payload: Record<string, unknown>): string | null =>
+  replyToFrom(noticeFromPayload(payload.notice), collectedFromPayload(payload.collected));
+
 /**
  * Builds the same {@link RoutineEndingOperatorNotification} the real dispatch handler sends, from
  * a `handoff.notify` or `completion.notify` action payload and its (already-resolved) subject.

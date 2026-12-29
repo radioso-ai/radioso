@@ -659,6 +659,7 @@ describe("publishing a review draft", () => {
     totalLatencyMs: 812,
     grounding: { verdict: "grounded" as const, claimCount: 2, sourcedClaimCount: 2, unsourcedClaimCount: 0, invalidSourceCount: 0 },
     metadata: { skillTurn: { outcome: "grounded" }, citations: [{ chunkId: "chunk-1", documentId: "doc-1" }] },
+    actionResults: [{ skillName: "order_status", output: "reference", value: "ORD-4821" }],
   };
 
   it("writes the reply row the turn would have written, from a draft that was stored in between", () => {
@@ -675,7 +676,7 @@ describe("publishing a review draft", () => {
       conversationId: "conversation-review",
       draft: {
         text: "Hello",
-        presentation: { skillName: 7, totalLatencyMs: "fast", grounding: { verdict: "certain", claimCount: 1 }, metadata: ["not", "a", "map"] },
+        presentation: { skillName: 7, totalLatencyMs: "fast", grounding: { verdict: "certain", claimCount: 1 }, metadata: ["not", "a", "map"], actionResults: [{ value: 4 }] },
       },
     });
 

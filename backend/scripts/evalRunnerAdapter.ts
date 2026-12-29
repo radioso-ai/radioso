@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { ConversationRepositoryPort } from "../src/db/repositories/conversationRepository.js";
 import type { MessageRecord, MessageRepositoryPort } from "../src/shared/domain/messageRecord.js";
+import { RECORDED_ACTION_RESULTS_METADATA_KEY } from "../src/shared/domain/recordedActionResult.js";
 import type { InternalAgentConfig } from "../src/modules/agents/public.js";
 import type { ChatAnswerPort, ChatReviewResult } from "../src/modules/chat/contracts/index.js";
 import type { ChunkRepositoryPort } from "../src/modules/documents/contracts/index.js";
@@ -76,9 +77,9 @@ const readPassageTexts = async (
 
 /**
  * Turns a committed case into the runner's input: prior turns become replayed history
- * records, any seeded routine position is passed through so the agent resumes
- * mid-routine, and a routine invocation rides beside its rendered text so the turn
- * admits the named routine directly. The ephemeral conversation id is injected by the
+ * records with the action results they recorded, any seeded routine position is passed
+ * through so the agent resumes mid-routine, and a routine invocation rides beside its
+ * rendered text so the turn admits the named routine directly. The ephemeral conversation id is injected by the
  * runner, so the history records only need a stable placeholder.
  */
 export const buildReplayInput = (
@@ -92,6 +93,7 @@ export const buildReplayInput = (
     role: turn.role,
     content: turn.content,
     createdAt: new Date(0),
+    ...(turn.actionResults ? { metadata: { [RECORDED_ACTION_RESULTS_METADATA_KEY]: turn.actionResults } } : {}),
   }));
 
   return {

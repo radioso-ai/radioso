@@ -10,6 +10,7 @@ import { AccountRepository } from "../../../src/db/repositories/accountRepositor
 import { AuditEventRepository } from "../../../src/db/repositories/auditEventRepository.js";
 import { ConversationActivityRepository } from "../../../src/db/repositories/conversationActivityRepository.js";
 import { ConversationRepository } from "../../../src/db/repositories/conversationRepository.js";
+import { EarlierActionResultRepository } from "../../../src/db/repositories/earlierActionResultRepository.js";
 import { HistoryItemsRepository } from "../../../src/db/repositories/historyItemsRepository.js";
 import { MessageRepository } from "../../../src/db/repositories/messageRepository.js";
 import { PersonalCredentialLifecycleRepository } from "../../../src/db/repositories/personalCredentialLifecycleRepository.js";
@@ -34,6 +35,7 @@ import type { UserMessageInputMetadata } from "../../../src/shared/domain/chatIn
 import type { Database } from "../../../src/shared/infra/database.js";
 import type { AppLogger } from "../../../src/shared/observability/logger.js";
 import { MetricsRegistry } from "../../../src/shared/observability/metrics/metricsRegistry.js";
+import { seedDocumentRetrieval } from "../../support/conversationQualityChatHarness.js";
 import { createAuditService, InMemoryAuditEventRepository } from "../../support/fakes.js";
 import { postgresWorkspaceEventRecorder } from "../../../src/db/repositories/workspaceEventLogRepository.js";
 
@@ -109,6 +111,10 @@ export const createRoutineConsentChatHarness = (database: Database, model: ChatG
     contextVariableEnablements?: (agentId: string) => AgentContextVariableEnablement[];
     backgroundJobs?: boolean;
     answeringSkill?: TurnSkill;
+    /** What each skill a routine step runs returns, by name. */
+    skillOutputs?: Record<string, Record<string, unknown>>;
+    /** The seed documents a turn no routine takes is answered from; without them, from the model alone. */
+    groundedOn?: readonly string[];
   }) => {
     const { definition } = input;
     const account = await new AccountRepository(database.kysely).create({
@@ -167,7 +173,12 @@ export const createRoutineConsentChatHarness = (database: Database, model: ChatG
           loadPreview: async () => [],
         },
         routineRegistrations: [],
-        skillExecutorRegistry: {},
+        skillExecutorRegistry: {
+          resolve: () => ({
+            dispatch: async ({ skill }: { skill: { name: string } }) =>
+              ({ disposition: "settled", outcome: { status: "completed", outputs: input.skillOutputs?.[skill.name] ?? {} } }),
+          }),
+        },
       },
       db: database.kysely,
       agentSkillRepository: { findByAgentAndName: async () => null, listByAgent: async () => [] },
@@ -189,7 +200,7 @@ export const createRoutineConsentChatHarness = (database: Database, model: ChatG
       channelPersonKeys: conversationReadSources(database.kysely).personKeys,
       conversationRepository: new ConversationRepository(database.kysely, postgresWorkspaceEventRecorder),
       messageRepository: new MessageRepository(database.kysely),
-      retrievalTurn: {
+      retrievalTurn: input.groundedOn ? seedDocumentRetrieval(input.groundedOn) : {
         interpret: async () => { throw new Error("a routine turn retrieves nothing"); },
         dispatch: async () => { throw new Error("a routine turn retrieves nothing"); },
       },
@@ -200,17 +211,17 @@ export const createRoutineConsentChatHarness = (database: Database, model: ChatG
         fallbackReplyComposer: new MissingFallbackReplyComposer(),
         skillOutcomeCapabilities: { supportsGroundedAnswer: () => true },
         metrics,
+        earlierActionResults: new EarlierActionResultRepository(database.kysely),
       }), input.answeringSkill),
       ...(input.answeringSkill ? { coverageHeadRecorder: new AnswerCoverageHeadRecorder() } : {}),
       agentService: {
-        // No retrieval, so a turn no routine takes answers from the model alone.
-        resolve: async () => ({ ...legacyAgentWithoutWorkspace(workspace.id, new Date()), id: agentId, assistantDefaultLocale: "en", retrievalEnabled: false }),
+        resolve: async () => ({ ...legacyAgentWithoutWorkspace(workspace.id, new Date()), id: agentId, assistantDefaultLocale: "en", retrievalEnabled: Boolean(input.groundedOn) }),
       },
       agentRevisionRuntimeResolver: new AgentRevisionRuntimeResolver({
         findCurrentPublished: async () => revision,
         findRevision: async ({ revisionId: requested }) => requested === revisionId ? revision : null,
       }),
-      turnRouter: { classify: async () => ({ route: "direct", framing: { isIdentityQuestion: false } }) },
+      turnRouter: { classify: async () => ({ route: input.groundedOn ? "retrieval" : "direct", framing: { isIdentityQuestion: false } }) },
       conversationEngine: createConversationEngine(),
       routineStore: new RoutineStateRepository(database.kysely, 60_000),
       routineProvider,

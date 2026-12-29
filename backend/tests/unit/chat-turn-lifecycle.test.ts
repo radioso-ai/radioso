@@ -1,3 +1,4 @@
+import type { RecordedActionResult } from "../../src/shared/domain/recordedActionResult.js";
 import { DatabaseError } from "pg";
 import { describe, expect, it, vi } from "vitest";
 
@@ -1130,7 +1131,7 @@ describe("ChatTurnLifecycle — engine turn envelope", () => {
   });
 
   describe("a turn whose routine holds a sensitive slot value (#1543)", () => {
-    const completeWithReporter = async (sensitiveSlotKeysHeld: string[], sensitiveSlotKeysAwaited: string[] = []) => {
+    const completeWithReporter = async (sensitiveSlotKeysHeld: string[], sensitiveSlotKeysAwaited: string[] = [], turn: { answer?: string; actionResults?: RecordedActionResult[] } = {}) => {
       const assistantTurnPersistence: AssistantTurnPersistencePort = {
         completeAssistantTurn: vi.fn(async (input) => ({ message: {
           id: input.assistantMessage.id!,
@@ -1159,11 +1160,12 @@ describe("ChatTurnLifecycle — engine turn envelope", () => {
         describeRoutineName: vi.fn(() => null),
         sensitiveSlotKeysHeld: vi.fn(() => sensitiveSlotKeysHeld),
         sensitiveSlotKeysAwaited: vi.fn(() => sensitiveSlotKeysAwaited),
+        actionResults: vi.fn(() => turn.actionResults ?? []),
       };
       await lifecycle.completeAssistantTurn({
         workspaceId: "workspace_1",
         session: session(),
-        presentation: presentation(),
+        presentation: { ...presentation(), ...(turn.answer ? { answer: turn.answer } : {}) },
         requestReceivedAt: Date.now(),
         answerStartedAt: Date.now(),
         stream: false,
@@ -1195,6 +1197,22 @@ describe("ChatTurnLifecycle — engine turn envelope", () => {
 
       expect(persisted.sensitiveVisitorMessage).toBeUndefined();
       expect(persisted.assistantMessage.metadata).not.toHaveProperty("sensitiveSlotKeys");
+    });
+
+    // #2045: written with the reply, in the transaction that commits it.
+    it("commits the results the reply told the visitor with the reply itself, and no result it did not tell", async () => {
+      const told = { skillName: "request_room", output: "reference", value: "VLM-4821" };
+      const persisted = await completeWithReporter(["injury"], [], {
+        answer: "Sent to our reception. Your reference is VLM-4821.",
+        actionResults: [told, { ...told, output: "ledger", value: "INT-7777" }],
+      });
+
+      expect(persisted.assistantMessage.actionResults).toEqual([told]);
+      expect(JSON.stringify(persisted.assistantMessage.metadata)).not.toContain("VLM-4821");
+    });
+
+    it("commits no results with a reply that told none", async () => {
+      expect((await completeWithReporter([])).assistantMessage).not.toHaveProperty("actionResults");
     });
   });
 

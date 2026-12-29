@@ -1,5 +1,7 @@
 import type { RoutineSlotType, RoutineState } from "@radioso/conversation-contract";
 
+import type { RecordedActionResult } from "../../shared/domain/recordedActionResult.js";
+
 export type RoutineTurnStatus =
   | "active"
   | "waiting_for_input"
@@ -72,4 +74,9 @@ export interface RoutineTurnReporter {
   sensitiveSlotKeysHeld(state: RoutineState): string[];
   /** The routine's sensitive slots the step a state waits on collects, held or not; empty for an unknown routine. */
   sensitiveSlotKeysAwaited(state: RoutineState): string[];
+  /**
+   * What the tool steps this turn ran returned, free of sensitive slot values; empty when none ran.
+   * The host records the ones its reply told the visitor (#2045).
+   */
+  actionResults(): RecordedActionResult[];
 }

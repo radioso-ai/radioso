@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import type { UserMessageInputMetadata } from "./chatInputMetadata.js";
 import type { GroundingDiagnosticSnapshot } from "./groundingDiagnostic.js";
+import type { RecordedActionResult } from "./recordedActionResult.js";
 
 export type MessageRole = "user" | "assistant" | "system";
 
@@ -164,6 +165,11 @@ export interface MessageRepositoryPort {
     skillStatus?: string;
     totalLatencyMs?: number;
     grounding?: GroundingDiagnosticSnapshot;
+    /**
+     * What the turn's skills returned that this reply tells the visitor (#2045). Written with the
+     * reply and never on the record a read returns: a later answer asks for it by its own port.
+     */
+    actionResults?: readonly RecordedActionResult[];
   }): Promise<MessageRecord>;
   /**
    * Deletes one user message of the conversation, for a turn whose input a newer request replaced

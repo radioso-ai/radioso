@@ -2,11 +2,12 @@ import { isDeepStrictEqual } from "node:util";
 
 import { renderSkillOutputLines } from "@radioso/conversation-contract";
 
-import { AGENT_SKILL_OUTCOME_KIND, hasAnswerText } from "./agentSkillTurnSkillProvider.js";
+import { AGENT_SKILL_OUTCOME_KIND, collectedTurnInput, hasAnswerText } from "./agentSkillTurnSkillProvider.js";
 import type { AssistantReplyComposer, AssistantReplyConfig } from "./assistantReplyComposer.js";
 import { buildSkillResultReplyPrompt } from "./assistantReplyPromptBuilder.js";
 import type { ChatPresentedAnswer } from "./chatAnswerPresenter.js";
 import { CHAT_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
+import { actionResultCandidates, withoutEchoes } from "../../../shared/domain/recordedActionResult.js";
 import { estimateTextGenerationInputTokens } from "../../../shared/infra/llm/modelInferencePipeline.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import type { TurnOutcome, TurnOutcomeRenderer, TurnRenderContext, TurnStreamResult } from "./turnOutcome.js";
@@ -30,13 +31,22 @@ export const SKILL_RESULT_REPLY_CONFIG: AssistantReplyConfig = {
  * the skill columns read a skill-result reply the way they read any bound skill's turn.
  * `answerOutcome` stays unset, as it was when bound skills rendered verbatim: the composer
  * tags `non_retrieval_response`, which connector grounding would read as "not applicable".
+ * What the skill returned is offered to be recorded, less an echo of what the turn gave it.
  */
-const presentedAsBoundSkill = (outcome: TurnOutcome, presentation: ChatPresentedAnswer): ChatPresentedAnswer => ({
+const presentedAsBoundSkill = (
+  outcome: TurnOutcome,
+  presentation: ChatPresentedAnswer,
+  session: TurnRenderContext["session"],
+): ChatPresentedAnswer => ({
   ...presentation,
   skillName: outcome.skillName,
   skillOutcome: outcome.outcome.status,
   skillStatus: outcome.outcome.status,
   answerOutcome: undefined,
+  actionResults: withoutEchoes(
+    actionResultCandidates({ skillName: outcome.skillName, outputs: outcome.outcome.outputs }),
+    collectedTurnInput(session),
+  ),
 });
 
 interface SkillResultTurnRendererOptions {
@@ -199,6 +209,7 @@ export const createSkillResultTurnRenderer = (
       return presentedAsBoundSkill(
         outcome,
         offer?.cardsLost() ? await compose(findingsWith(outcome, ctx, offer.records.plain), null) : presentation,
+        ctx.session,
       );
     },
     async *stream(outcome, ctx): AsyncGenerator<string, TurnStreamResult> {
@@ -212,7 +223,7 @@ export const createSkillResultTurnRenderer = (
         findings,
         offer,
       );
-      return { ...result, finalPresentation: presentedAsBoundSkill(outcome, result.finalPresentation) };
+      return { ...result, finalPresentation: presentedAsBoundSkill(outcome, result.finalPresentation, ctx.session) };
     },
   };
 };

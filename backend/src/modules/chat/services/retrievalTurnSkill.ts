@@ -39,19 +39,23 @@ import {
   type GroundingSummary,
   type GroundingVerdict,
 } from "./groundingAssertions.js";
+import { answerEvidence, documentAnchorsOnly, type AnswerEvidence } from "./actionResults/answerEvidence.js";
+import type { EarlierActionResults } from "./actionResults/earlierActionResults.js";
+import { answerFromRecordedResults, type RecordedResultsRequest } from "./actionResults/recordedResultsAnswer.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import { RETRIEVAL_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
 import { BoundedGroundingStreamGate } from "./boundedGroundingStreamGate.js";
 import { RetrievalAnswerMetrics } from "./retrievalAnswerMetrics.js";
 import { recordDirectiveSurfaceRendered } from "./directives/directiveSurfaceRendering.js";
-import { GroundedAnswerHeadReader, headOfCompletedEnvelope } from "./groundedAnswerHeadReader.js";
+import { GroundedAnswerHeadReader } from "./groundedAnswerHeadReader.js";
 import { steeringForKnownVerdict } from "../../../shared/domain/steeringRule.js";
 import {
+  buildAnswerCoverageAssessmentFromEnvelope,
   buildAnswerCoverageAssessmentFromHead,
   buildDeterministicZeroEvidenceAssessment,
   buildInvalidHeadAssessment,
+  zeroEvidenceRequestFocus,
 } from "./answerCoverageFromHead.js";
-import { REQUEST_FOCUS_MAX_LENGTH } from "../../answerCoverage/public.js";
 import type { AnswerCoverageAssessment, RetrievalCoverageVerdictSink } from "../contracts/answerCoverage.js";
 import {
   blankDeclineCommitment,
@@ -98,32 +102,9 @@ export class RetrievalAnswerComposer {
     metrics?: Pick<MetricsRegistry, "incrementCounter"> | null,
     private readonly answerSideChannel?: AnswerSideChannelFactory,
     private readonly replyBlocks?: Pick<ReplyBlockTurnFactory, "forTurn">,
+    private readonly earlierActionResults?: Pick<EarlierActionResults, "forTurn">,
   ) {
     this.answerMetrics = new RetrievalAnswerMetrics(metrics);
-  }
-
-  /**
-   * Maps a completed envelope's head to the coverage verdict sink's assessment
-   * shape (#1260). `invalid` covers every way a completed envelope can fail to
-   * carry a usable head — a legacy/non-v2 parse, or any of the three head
-   * fields missing — never a failed turn (FR-004). A tail that failed after a
-   * valid head does not void it, the same as on the streamed path.
-   */
-  private assessmentFromEnvelope(envelope: GroundedAnswerEnvelope): AnswerCoverageAssessment {
-    const head = headOfCompletedEnvelope(envelope);
-    return head ? buildAnswerCoverageAssessmentFromHead(head) : buildInvalidHeadAssessment();
-  }
-
-  /**
-   * The zero-evidence branch's `unresolvedRequest` (#1260 review F7): a short
-   * noun phrase naming the request, matching what the model-produced head
-   * would emit for `requestFocus` (FR-002). `buildContextualizedRequest`
-   * prefixes up to six turns of role-labeled history — the right framing for
-   * the persisted `contextualizedRequest` field, but a whole transcript is
-   * not a short focus phrase.
-   */
-  private zeroEvidenceRequestFocus(session: PreparedSession, query: string): string {
-    return (session.effectiveQuery || query).slice(0, REQUEST_FOCUS_MAX_LENGTH);
   }
 
   /** The presentation for a turn a coverage verdict sink yielded before any text was composed. */
@@ -291,6 +272,15 @@ export class RetrievalAnswerComposer {
     recordDirectiveSurfaceRendered(session, GENERATION_SURFACE.SUGGESTED_QUESTIONS);
   }
 
+  /** What this answer may rest on: the documents, the turn's own context, and earlier actions' results (#2045). */
+  private async evidenceFor(session: PreparedSession): Promise<AnswerEvidence> {
+    return answerEvidence({
+      retrieval: session.retrieval,
+      prompt: this.support.buildPromptWithContext(session.retrieval.prompt, session),
+      actionResults: await this.earlierActionResults?.forTurn(session) ?? [],
+    });
+  }
+
   private async generateGroundedAnswerEnvelope(request: GroundedEnvelopeRequest): Promise<GroundedAnswerEnvelope> {
     const { session, query, accountId, attemptKey, linkGuard, signal, revision } = request;
     const groundedPrompt = this.promptWithConversationContext(request.prompt, session, request.knownAssessment, request.replyTurn);
@@ -445,8 +435,9 @@ export class RetrievalAnswerComposer {
     let grounding: GroundingSummary | GroundingVerdict = "no_support";
     let declineReason: TurnDeclineReason | undefined;
 
-    if (session.retrieval.contexts.length === 0) {
-      const zeroEvidenceAssessment = buildDeterministicZeroEvidenceAssessment(this.zeroEvidenceRequestFocus(session, query));
+    const evidence = await this.evidenceFor(session);
+    if (evidence.resultCount === 0) {
+      const zeroEvidenceAssessment = buildDeterministicZeroEvidenceAssessment(zeroEvidenceRequestFocus(session, query));
       const zeroEvidenceVerdict = await coverageVerdict?.report({ assessment: zeroEvidenceAssessment });
       // `report()`'s wrapper (`AnswerCoverageHeadRecorder.wrapVerdictSink`) upserts by
       // request-message id: a retried report for this same message can hand the engine
@@ -488,13 +479,20 @@ export class RetrievalAnswerComposer {
         answer = decline.text;
         declineReason = this.zeroEvidenceDeclineReason(pageAnswer, decline, false, photosAttached);
       }
+    } else if (evidence.basis === "recorded_results") {
+      const settled = await this.answerFromRecordedResults({
+        evidence, session, query, userExpectedLocale, accountId, coverageVerdict, linkGuard, signal, stream: false,
+      });
+      if (!settled) {
+        return this.yieldedPresentedAnswer();
+      }
+      ({ answer, grounding, metadataPatch, declineReason } = settled);
     } else {
       const replyTurn = await this.replyBlocks?.forTurn(session);
-      const groundedPrompt = this.support.buildPromptWithContext(session.retrieval.prompt, session);
       const generate = (attemptKey: string, revision?: string) =>
-        this.generateGroundedAnswerEnvelope({ session, query, prompt: groundedPrompt, accountId, attemptKey, linkGuard, signal, replyTurn, revision });
+        this.generateGroundedAnswerEnvelope({ session, query, prompt: evidence.prompt, accountId, attemptKey, linkGuard, signal, replyTurn, revision });
       const generated = await generate("grounded");
-      const envelopeAssessment = this.assessmentFromEnvelope(generated);
+      const envelopeAssessment = buildAnswerCoverageAssessmentFromEnvelope(generated);
       const headVerdict = await coverageVerdict?.report({ assessment: envelopeAssessment });
       // `headVerdict.decision` can be decided against a stored verdict from an earlier
       // attempt at this request message, not this call's own `envelopeAssessment` — see
@@ -510,7 +508,7 @@ export class RetrievalAnswerComposer {
       const summary = computeGroundingSummary({
         body: envelope.answer,
         envelope,
-        contextCount: session.retrieval.contexts.length,
+        contextCount: evidence.resultCount,
       });
       const blankDecline = blankDeclineCommitment(envelope, envelope.answer);
       if (blankDecline) {
@@ -555,7 +553,7 @@ export class RetrievalAnswerComposer {
 
     const { presented: presentation } = this.guardLinks(linkGuard, await this.chatAnswerPresenter.presentWithSuggestions(
       session,
-      answer,
+      documentAnchorsOnly(answer, evidence),
       query,
       plannedSuggestions,
       userExpectedLocale,
@@ -569,6 +567,19 @@ export class RetrievalAnswerComposer {
         : {}),
       ...(replyBlocks ? { replyBlocks } : {}),
     };
+  }
+
+  /** The answer of a turn with recorded results alone (#2045); null when a routine took the turn. */
+  private answerFromRecordedResults(request: RecordedResultsRequest) {
+    const { evidence, session, query, userExpectedLocale, accountId, linkGuard, signal } = request;
+    return answerFromRecordedResults(request, {
+      metrics: this.answerMetrics,
+      review: this.answerReview(session, accountId),
+      generate: (attemptKey, revision) =>
+        this.generateGroundedAnswerEnvelope({ session, query, prompt: evidence.prompt, accountId, attemptKey, linkGuard, signal, revision }),
+      composeDecline: (attemptKey, reported) =>
+        this.composeFocusedDecline(session, query, userExpectedLocale, accountId, attemptKey, reported, linkGuard, signal),
+    });
   }
 
   /** Compose a focused decline through the grounded-miss path. Its narrow prompt
@@ -634,8 +645,9 @@ export class RetrievalAnswerComposer {
     let groundingGateWaitMs: number | undefined;
     let coverageHeadMs: number | undefined;
 
-    if (session.retrieval.contexts.length === 0) {
-      const zeroEvidenceAssessment = buildDeterministicZeroEvidenceAssessment(this.zeroEvidenceRequestFocus(session, query));
+    const evidence = await this.evidenceFor(session);
+    if (evidence.resultCount === 0) {
+      const zeroEvidenceAssessment = buildDeterministicZeroEvidenceAssessment(zeroEvidenceRequestFocus(session, query));
       const zeroEvidenceVerdict = await coverageVerdict?.report({ assessment: zeroEvidenceAssessment });
       // `zeroEvidenceVerdict.decision` may reflect a stored verdict from an earlier
       // attempt at this request message rather than this call's own assessment — see
@@ -683,11 +695,19 @@ export class RetrievalAnswerComposer {
         grounding = computeGroundingSummary({ body: fallbackEnvelope.answer, envelope: fallbackEnvelope, contextCount: 0 });
         this.answerMetrics.groundingOutcome(grounding, fallbackEnvelope, true, photosAttached);
       }
+    } else if (evidence.basis === "recorded_results") {
+      const settled = await this.answerFromRecordedResults({
+        evidence, session, query, userExpectedLocale, accountId, coverageVerdict, linkGuard, signal, stream: true,
+      });
+      if (!settled) {
+        return this.yieldedStreamResult();
+      }
+      ({ answer: rawAnswer, grounding, metadataPatch, declineReason } = settled);
     } else {
       const reader = new GroundedAnswerEnvelopeReader();
       const answerText = new StreamedAnswerText(linkGuard.stream());
       const gate = new BoundedGroundingStreamGate({
-        contextCount: session.retrieval.contexts.length,
+        contextCount: evidence.resultCount,
         maxRetainedCodePoints: RETRIEVAL_BEHAVIOR.groundingStreamGateMaxRetainedCodePoints,
       });
       // Admitted page evidence (`admitsPageEvidence`) is never gated by citations, being a
@@ -698,14 +718,14 @@ export class RetrievalAnswerComposer {
       // indexed sources streams from its first token instead of holding for one
       // (FR-026). `no_support` / `out_of_scope` bypass the gate on their own via
       // `bypassCitationGate` below, regardless of this setting (FR-027).
-      const pageCaptureBypassesGate = admitsPageEvidence(session.pageReadOutcome);
+      // A turn that answers from its page or visitor context is not gated either (#2045).
+      const answersUncited = admitsPageEvidence(session.pageReadOutcome) || evidence.basis === "turn_context";
       const citationHoldEnabled = session.retrieval.responseSettings?.citationHoldEnabled ?? true;
-      const requiresIndexedSourceGate = !pageCaptureBypassesGate && citationHoldEnabled;
+      const requiresIndexedSourceGate = !answersUncited && citationHoldEnabled;
       let citationGateEngaged = false;
       const gateController = new AbortController();
       const replyTurn = await this.replyBlocks?.forTurn(session);
-      const groundedPrompt = this.support.buildPromptWithContext(session.retrieval.prompt, session);
-      const prompt = this.promptWithConversationContext(groundedPrompt, session, undefined, replyTurn);
+      const prompt = this.promptWithConversationContext(evidence.prompt, session, undefined, replyTurn);
       const review = this.answerReview(session, accountId);
       const headReader = new GroundedAnswerHeadReader();
       const composeStartedAt = performance.now();
@@ -785,10 +805,10 @@ export class RetrievalAnswerComposer {
           break;
         }
         // Released immediately when the head's own outcome bypassed the gate
-        // (FR-027), when the answer is grounded in captured page content (never
+        // (FR-027), when the answer rests on page or visitor context (never
         // gated by citations at all, see above), or when the citation hold is off
         // for a non-captured answer (FR-026).
-        const releasesImmediately = bypassCitationGate || pageCaptureBypassesGate || !citationHoldEnabled;
+        const releasesImmediately = bypassCitationGate || answersUncited || !citationHoldEnabled;
         const releaseText = releasesImmediately
           ? parsedText
           : (decision?.kind === "release" ? decision.text : "");
@@ -858,7 +878,7 @@ export class RetrievalAnswerComposer {
       // The head this turn acted on stands even when the tail after it did not parse, and through a regeneration.
       const finalized = await review.settle(headReader.completedWithHead(reader.finalize()), (draft) => draft.fullAnswer, async (revision) =>
         finalizedEnvelope(await this.generateGroundedAnswerEnvelope({
-          session, query, prompt: groundedPrompt, accountId, attemptKey: "stream_grounded_revision", linkGuard, signal, replyTurn, revision,
+          session, query, prompt: evidence.prompt, accountId, attemptKey: "stream_grounded_revision", linkGuard, signal, replyTurn, revision,
         })), signal);
       // The cap governs in-flight streaming only. On natural completion without
       // opening or bounding, the computed #860 verdict and draft suppression below
@@ -874,7 +894,7 @@ export class RetrievalAnswerComposer {
       const summary = computeGroundingSummary({
         body: rawAnswer,
         envelope: finalized,
-        contextCount: session.retrieval.contexts.length,
+        contextCount: evidence.resultCount,
       });
       if (blankDecline) {
         const decline = await this.composeFocusedDecline(
@@ -928,7 +948,7 @@ export class RetrievalAnswerComposer {
     // stay assistant-sourced; there is no semantic reconciliation generation here.
     const guarded = this.guardLinks(linkGuard, await this.chatAnswerPresenter.presentWithoutSuggestions(
       session,
-      rawAnswer,
+      documentAnchorsOnly(rawAnswer, evidence),
       query,
       userExpectedLocale,
       { grounding, ...(declineReason ? { declineReason } : {}) },

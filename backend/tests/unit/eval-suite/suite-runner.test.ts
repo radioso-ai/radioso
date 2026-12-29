@@ -1,3 +1,4 @@
+import { RECORDED_ACTION_RESULTS_METADATA_KEY } from "../../../src/shared/domain/recordedActionResult.js";
 import { describe, expect, it, vi } from "vitest";
 
 import { DefaultConversationEngine } from "@radioso/conversation-engine";
@@ -143,6 +144,23 @@ const stubTurnRouter = (): TurnRouter => ({
 });
 
 describe("buildReplayInput", () => {
+  // #2045: the earlier reply stands for a stored one, which keeps its action results apart from its text.
+  it("replays an earlier reply with the action results it recorded, where a conversation without a row keeps them", () => {
+    const told = { skillName: "request_room", output: "reference", value: "VLM-4821" };
+    const { history } = buildReplayInput({
+      id: "c",
+      name: "c",
+      history: [
+        { role: "user", content: "A single room, please" },
+        { role: "assistant", content: "Sent. Your reference is VLM-4821.", actionResults: [told] },
+      ],
+      query: "what was my reference number again?",
+      assertions: [],
+    }, { workspaceId: CQ_WORKSPACE_ID, agentId: CQ_AGENT_ID, baselineAgentConfig: conversationQualityAgentConfig });
+
+    expect(history?.map((message) => message.metadata)).toEqual([undefined, { [RECORDED_ACTION_RESULTS_METADATA_KEY]: [told] }]);
+  });
+
   it("renders a routine invocation as the turn text and passes the invocation through", () => {
     const input = buildReplayInput({
       id: "invoke",

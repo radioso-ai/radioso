@@ -64,7 +64,7 @@ const seedChunk = (documentId: string, rank: number) => {
 };
 
 /** Retrieval that always finds the same seed documents, so every turn is a grounded retrieval turn. */
-const seedDocumentRetrieval = (documentIds: readonly string[]): RetrievalTurnPort => {
+export const seedDocumentRetrieval = (documentIds: readonly string[]): RetrievalTurnPort => {
   documentIds.forEach(seedDocument);
   return {
     async interpret(request) {

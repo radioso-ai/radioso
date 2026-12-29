@@ -149,7 +149,7 @@ export class ConsentWithdrawalRepository {
   /**
    * Withholds the messages `target` reaches: those whose sensitive marker names one of its slots,
    * and those whose text contains one of its values. The text becomes the redaction marker, the
-   * metadata fields that repeat it go, and the message records the withholding. A message an earlier
+   * metadata fields and action results that repeat it go, and the message records the withholding. A message an earlier
    * withdrawal withheld keeps its first record. Their facets go too, as a sensitive turn's do.
    * Returns the messages' ids.
    */
@@ -159,6 +159,7 @@ export class ConsentWithdrawalRepository {
     const rows = await sql<{ id: string }>`
       UPDATE messages
          SET content = ${WITHHELD_MESSAGE_TEXT},
+             action_results = NULL,
              metadata_json = (coalesce(metadata_json, '{}'::jsonb) - ${sql.val([...WITHHELD_MESSAGE_COPY_FIELDS])}::text[])
                || CASE WHEN metadata_json ? ${WITHHELD_METADATA_KEY} THEN '{}'::jsonb
                        ELSE jsonb_build_object(${WITHHELD_METADATA_KEY}::text, ${toJsonb(withholding)}) END

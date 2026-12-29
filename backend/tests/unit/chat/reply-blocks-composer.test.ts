@@ -14,6 +14,7 @@ import type { TurnStreamResult } from "../../../src/modules/chat/services/turnOu
 import { RETRIEVAL_BEHAVIOR } from "../../../src/shared/domain/behaviorConfig.js";
 import { createDirectiveAdherenceSideChannel } from "../../../src/shared/domain/directiveAdherence.js";
 import type { EvidenceItemImages, RetrievalPipelineResult } from "../../../src/modules/retrieval/public.js";
+import type { RecordedActionResult } from "../../../src/shared/domain/recordedActionResult.js";
 
 const context = (index: number) => ({
   documentId: `doc-${index}`,
@@ -74,7 +75,7 @@ const urls: ReplyImageUrls = {
 
 const metricWrites: Array<{ name: string; labels?: Record<string, string> }> = [];
 
-const buildComposer = (raw: string, evidenceImages: EvidenceItemImages[] = evidence) => {
+const buildComposer = (raw: string, evidenceImages: EvidenceItemImages[] = evidence, recorded: RecordedActionResult[] = []) => {
   const inputs: ChatGatewayInput[] = [];
   const gateway: ChatGateway = {
     async answer(input) {
@@ -105,6 +106,7 @@ const buildComposer = (raw: string, evidenceImages: EvidenceItemImages[] = evide
       imageUrls: urls,
       metrics: { incrementCounter: (name, options) => metricWrites.push({ name, labels: options.labels }) },
     }),
+    { forTurn: async () => recorded },
   );
   return { composer, inputs };
 };
@@ -212,6 +214,16 @@ describe("reply blocks on the grounded answer", () => {
     const presented = await composer.composeAnswer(session(), "Do you have a guide to alpine flowers?", "en", undefined);
 
     expect(presented.replyBlocks?.stored[0]?.items.map((item) => item.key)).toEqual(["cover-1"]);
+  });
+
+  it("shows no picture for an earlier action's recorded result the answer cites (#2045)", async () => {
+    const recorded = [{ skillName: "reserve_copy", output: "reservation", value: "RSV-9002" }];
+    const raw = envelope({ answer: "Your reservation is RSV-9002[[3]], for the alpine guide[[1]].", claims: [[3], [1]] });
+
+    const presented = await buildComposer(raw, evidence, recorded).composer.composeAnswer(session(), "What did I reserve?", "en", undefined);
+
+    expect(presented.replyBlocks?.stored[0]?.items.map((item) => item.key)).toEqual(["cover-1"]);
+    expect(presented.citations?.map((citation) => citation.documentId)).toEqual(["doc-1"]);
   });
 
   it("returns no block when the model picks none", async () => {

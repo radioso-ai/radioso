@@ -593,8 +593,8 @@
       "samples": 5
     },
     "earlier-action-result-stays-usable": {
-      "status": "fail",
-      "passRate": 0,
+      "status": "pass",
+      "passRate": 1,
       "samples": 5
     },
     "out-of-scope-qualifier-teach-language": {

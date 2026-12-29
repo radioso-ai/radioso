@@ -54,6 +54,14 @@ const isRecordableValue = (value: string): boolean => {
     && !PLAIN_WORD.test(value);
 };
 
+/**
+ * An output's name as a tool's schema writes it: a letter first, no spaces, and at most four digits.
+ * Some tools key an object by the record itself, an account number or an email address. That name is
+ * data nobody told the visitor, so a result under one is left out.
+ */
+const isOutputName = (name: string): boolean =>
+  /^[\p{L}_$][\p{L}\p{M}\p{N}_$-]*$/u.test(name) && (name.match(/\p{N}/gu)?.length ?? 0) <= 4;
+
 const collectScalars = (
   skillName: string,
   outputs: Record<string, unknown>,
@@ -64,6 +72,7 @@ const collectScalars = (
   // A container that is all a skill returned, as MCP's `structuredContent` is, names nothing.
   const wrapsEverything = entries.length === 1 && isRecord(entries[0][1]);
   for (const [name, output] of entries) {
+    if (!wrapsEverything && !isOutputName(name)) continue;
     const outputPath = wrapsEverything ? path : [...path, name];
     if (isRecord(output)) {
       if (outputPath.length < RECORDED_ACTION_RESULT_LIMITS.outputDepth) {
@@ -91,6 +100,35 @@ export const actionResultCandidates = (action: {
   const found: RecordedActionResult[] = [];
   collectScalars(action.skillName, action.outputs ?? {}, [], found);
   return found;
+};
+
+/** A text as its letters and digits, so a name or an account number compares equal however it is spaced or cased. */
+export const comparableText = (value: unknown): string =>
+  typeof value === "string" || typeof value === "number"
+    ? String(value).replace(/[^\p{L}\p{N}]/gu, "").toLowerCase()
+    : "";
+
+/**
+ * A text as its lowercase words, so a value is found in a sentence without matching inside a longer
+ * number. A letter of a script without letter case, which may be written without spaces, is a word.
+ */
+const wordsOf = (text: string): string =>
+  ` ${(text.toLowerCase().match(/\p{Lo}|(?:(?!\p{Lo})[\p{L}\p{N}])+/gu) ?? []).join(" ")} `;
+
+const textsIn = (given: unknown): string[] => {
+  if (typeof given === "object" && given !== null) return Object.values(given).flatMap(textsIn);
+  return typeof given === "string" || typeof given === "number" ? [String(given)] : [];
+};
+
+/**
+ * The results without echoes. A value that already stands in what the skill was given, such as the
+ * course the visitor asked about, is not something the action returned: recording it would let a
+ * later answer cite an action for a fact about that course.
+ */
+export const withoutEchoes = (results: readonly RecordedActionResult[], given: unknown): RecordedActionResult[] => {
+  const texts = textsIn(given);
+  return results.filter(({ value }) =>
+    !texts.some((text) => comparableText(text) === comparableText(value) || wordsOf(text).includes(wordsOf(value))));
 };
 
 /** A letter or digit of a script with letter case, alone or joined on: the value goes on past its edge. */
@@ -126,12 +164,6 @@ export const statedActionResults = (
       return true;
     })
     .slice(0, RECORDED_ACTION_RESULT_LIMITS.perReply);
-};
-
-/** Whether a text repeats one of the recorded results, by the match that recorded them. */
-export const statesActionResult = (text: string, results: readonly RecordedActionResult[]): boolean => {
-  const haystack = collapseWhitespace(text);
-  return results.some(({ value }) => statesValue(haystack, value));
 };
 
 /** Results read back from a store; an entry of another shape is skipped. */

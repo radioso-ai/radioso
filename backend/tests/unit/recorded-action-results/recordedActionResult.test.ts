@@ -6,7 +6,7 @@ import {
   readRecordedActionResults,
   RECORDED_ACTION_RESULT_LIMITS,
   statedActionResults,
-  statesActionResult,
+  withoutEchoes,
 } from "../../../src/shared/domain/recordedActionResult.js";
 
 const recorded = (outputs: Record<string, unknown>, reply: string) =>
@@ -70,6 +70,21 @@ describe("what a reply records of its turn's action results", () => {
     ]);
   });
 
+  it.each([
+    ["an account number", { DE89370400440532013000: "EUR 1,200.00", note: "Garden hall, 2nd floor" }],
+    ["an email address", { "dana@homes.example": "Row 4, seat 12", note: "Garden hall, 2nd floor" }],
+    ["a person's full name", { "Dana Whitfield": "Room 12, garden side", note: "Garden hall, 2nd floor" }],
+    ["a record's own number", { 48213377: "Left on 9 January", note: "Garden hall, 2nd floor" }],
+  ])("leaves out a result keyed by %s, which is data and not an output's name", (_label, outputs) => {
+    const kept = actionResultCandidates({ skillName: "open_ticket", outputs: { room: outputs, ok: true } });
+    expect(kept.map((result) => result.output)).toEqual(["room.note"]);
+  });
+
+  it("reads the names tools give their outputs, in any casing or script", () => {
+    const outputs = { ticketId: "TCK-9001", "booking-ref": "BKG-9002", _links: "https://desk.homes.example", addressLine2: "Garden side 4", 予約番号: "RSV-9003" };
+    expect(actionResultCandidates({ skillName: "open_ticket", outputs }).map((result) => result.output)).toEqual(Object.keys(outputs));
+  });
+
   it("leaves lists alone: a search's rows are not the result of an action", () => {
     expect(values({ results: [{ id: "HOME-1001" }], ids: ["HOME-1002"] }, "I found HOME-1001 and HOME-1002.")).toEqual([]);
   });
@@ -92,14 +107,26 @@ describe("what a reply records of its turn's action results", () => {
   });
 });
 
-describe("whether a text states a recorded result", () => {
-  const results = [{ skillName: "open_ticket", output: "reference", value: "VLM-4821" }];
+describe("a result that repeats what the skill was given", () => {
+  const kept = (value: string, given: unknown) =>
+    withoutEchoes([{ skillName: "open_ticket", output: "reference", value }], given).length === 1;
 
-  it("is decided by the same whole-value match", () => {
-    expect(statesActionResult("It is VLM-4821.", results)).toBe(true);
-    expect(statesActionResult("It is VLM-48213.", results)).toBe(false);
-    expect(statesActionResult("I cannot find it.", results)).toBe(false);
-    expect(statesActionResult("It is VLM-4821.", [])).toBe(false);
+  it.each([
+    ["in another casing and spacing", "IT60X0542811101", { account: "it60 x054 2811 101" }],
+    ["inside a sentence", "Meditation Teacher Training", { message: "Is the meditation teacher-training taught in Spanish?" }],
+    ["inside a sentence written without spaces", "冥想教师培训", { message: "请问冥想教师培训用西班牙语授课吗？" }],
+    ["deep in a list or an object", "Garden room", { rooms: [{ title: "Garden Room" }] }],
+    ["as a number", "4821", { ticket: 4821 }],
+  ])("is an echo %s", (_label, value, given) => {
+    expect(kept(value, given)).toBe(false);
+  });
+
+  it.each([
+    ["a longer number", "4821", { phone: "+39 0554821733", page: "Rooms from 48 to 21 euros" }],
+    ["a longer reference", "VLM-4821", { earlier: "VLM-48213" }],
+    ["nothing", "VLM-4821", { note: "", count: null, agreed: true }],
+  ])("is no echo of %s", (_label, value, given) => {
+    expect(kept(value, given)).toBe(true);
   });
 });
 

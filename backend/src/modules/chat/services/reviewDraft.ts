@@ -6,6 +6,7 @@ import type { SuppressedSkillEffect } from "../../../shared/domain/suppressedSki
 import type { DirectiveStateStore } from "../../directives/public.js";
 import type { ChatAnswerCoverageAssessment } from "../contracts/answerCoverage.js";
 import { isLocaleTag } from "../../../shared/domain/locale.js";
+import { readRecordedActionResults } from "../../../shared/domain/recordedActionResult.js";
 import type { ChatReviewResult, ReviewTurnFactsSource } from "../types/chatReview.js";
 import { SKILL_TURN_OUTCOME, type AssistantTurnOutcome } from "./assistantTurnOutcomeTypes.js";
 import {
@@ -41,6 +42,7 @@ export const reviewedTurnDraft = (
     totalLatencyMs: reply.totalLatencyMs,
     grounding: reply.grounding,
     metadata: reply.metadata,
+    actionResults: reply.actionResults,
     directiveTransition: directiveTransition ?? undefined,
   }).filter(([, value]) => value !== undefined)),
 });
@@ -116,6 +118,7 @@ export const publishedDraftReply = (input: {
   draft: ReplyDraft;
 }): UnpersistedReply => {
   const { presentation } = input.draft;
+  const actionResults = readRecordedActionResults(presentation.actionResults);
   return {
     conversationId: input.conversationId,
     workspaceId: input.workspaceId,
@@ -127,6 +130,7 @@ export const publishedDraftReply = (input: {
     totalLatencyMs: numberField(presentation.totalLatencyMs),
     grounding: groundingField(presentation.grounding),
     metadata: isRecord(presentation.metadata) ? presentation.metadata : undefined,
+    ...(actionResults.length > 0 ? { actionResults } : {}),
   };
 };
 

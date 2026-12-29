@@ -1,4 +1,4 @@
-import type { ConversationRoutineSkillDispatcher, Routine, RoutineSkillResult, TurnContext } from "@radioso/conversation-contract";
+import type { ConversationRoutineSkillDispatcher, Routine, RoutineInputBinding, RoutineSkillResult, TurnContext } from "@radioso/conversation-contract";
 import { describe, expect, it, vi } from "vitest";
 
 import { createRoutineActionResults } from "../../../src/modules/routines/routineActionResults.js";
@@ -31,7 +31,13 @@ const turn: TurnContext = {
 
 const dispatchThrough = async (
   result: RoutineSkillResult,
-  { variables = {}, stepId = "send", skillName = "request_room" }: { variables?: Record<string, unknown>; stepId?: string; skillName?: string } = {},
+  { variables = {}, stepId = "send", skillName = "request_room", inputBindings, stagedContext = [] }: {
+    variables?: Record<string, unknown>;
+    stepId?: string;
+    skillName?: string;
+    inputBindings?: Record<string, RoutineInputBinding>;
+    stagedContext?: TurnContext["stagedContext"];
+  } = {},
 ) => {
   const results = createRoutineActionResults([routine]);
   const inner = { dispatch: vi.fn(async () => result), actsOutsideConversation: vi.fn(() => true) } satisfies ConversationRoutineSkillDispatcher;
@@ -39,7 +45,8 @@ const dispatchThrough = async (
   const input = {
     skillName,
     stepId,
-    turn,
+    turn: { ...turn, stagedContext },
+    ...(inputBindings ? { inputBindings } : {}),
     state: { sessionId: "conversation-1", routineId: routine.id, path: ["ask"], variables, status: "active" as const },
   };
   const returned = await dispatcher.dispatch(input);
@@ -103,11 +110,52 @@ describe("what a routine's tool steps returned this turn", () => {
     expect(collected.map((result) => result.value)).toEqual(["VLM-4821"]);
   });
 
-  it("keeps an ordinary slot's echo", async () => {
+  it("leaves out an echo of what the visitor told the routine, which the action did not return", async () => {
+    const { collected } = await dispatchThrough({
+      status: "completed",
+      outputs: { reference: "VLM-4821", course: "Meditation Teacher Training", startYear: 2028, guest: "dana whitfield" },
+    }, {
+      variables: { course: "the Meditation teacher-training, please", year: "2028", guest: { id: "g-1", title: "Dana Whitfield" } },
+      stepId: "check",
+    });
+    expect(collected.map((result) => result.value)).toEqual(["VLM-4821"]);
+  });
+
+  it("leaves out an echo of a step's input that no slot holds: an authored value, or a context variable", async () => {
+    const { collected } = await dispatchThrough({
+      status: "completed",
+      outputs: { reference: "VLM-4821", desk: "Front desk", membership: "Friends of the Centre" },
+    }, {
+      inputBindings: {
+        desk: { kind: "literal", value: "Front desk" },
+        membership: { kind: "contextVariableRef", contextVariable: "membership" },
+      },
+      stagedContext: [{ kind: "context_variable", id: "membership", source: "host", data: { kind: "variable", name: "membership", value: "Friends of the Centre" } }],
+    });
+    expect(collected.map((result) => result.value)).toEqual(["VLM-4821"]);
+  });
+
+  it("keeps the value the step itself puts in a slot", async () => {
+    const { collected } = await dispatchThrough({ status: "completed", outputs: { reference: "VLM-4821" } }, { variables: { course: undefined } });
+    expect(collected.map((result) => result.value)).toEqual(["VLM-4821"]);
+  });
+
+  it("leaves out a result whose name carries a sensitive value, whole or in part", async () => {
+    const { collected } = await dispatchThrough({
+      status: "completed",
+      outputs: {
+        reference: "VLM-4821",
+        balances: { IT60X0542811101: "EUR 1,200.00", X0542811101: "EUR 90.00", total: "EUR 1,290.00" },
+      },
+    }, { variables: { iban: "IT60 X054 2811 101" }, stepId: "check" });
+    expect(collected.map((result) => result.output)).toEqual(["reference", "balances.total"]);
+  });
+
+  it("keeps an ordinary short name that a longer sensitive value happens to contain", async () => {
     const { collected } = await dispatchThrough(
-      { status: "completed", outputs: { course: "Meditation Teacher Training" } },
-      { variables: { course: "Meditation Teacher Training" }, stepId: "check" },
+      { status: "completed", outputs: { id: "VLM-4821" } },
+      { variables: { iban: "Davide Rinaldi" }, stepId: "check" },
     );
-    expect(collected).toHaveLength(1);
+    expect(collected.map((result) => result.output)).toEqual(["id"]);
   });
 });

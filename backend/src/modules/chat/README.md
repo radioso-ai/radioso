@@ -590,9 +590,13 @@ imports from `services/`.
   string or number the reply states whole and verbatim, 4 to 200 characters, not a
   plain word, five per reply. A value is matched by structure alone, so the rule
   reads no language. The routine turn's dispatcher is wrapped by
-  `modules/routines/routineActionResults.ts`, which leaves out sensitive slots'
-  values and hands the rest to chat through `ChatRoutineTurnReporter.actionResults`;
-  a bound skill's come with its presentation (`skillResultTurnRenderer.ts`).
+  `modules/routines/routineActionResults.ts`, which leaves out echoes (a value that
+  already stands in a slot or in the step's arguments) and whatever carries a
+  sensitive slot's value, in the output's value or in a name on the path to it. It
+  hands the rest to chat through `ChatRoutineTurnReporter.actionResults`; a bound
+  skill's come with its presentation (`skillResultTurnRenderer.ts`), less echoes of
+  the turn input it ran on. A name that reads as data, such as an account number an
+  object is keyed by, is left out in either case.
   `services/actionResults/turnActionResults.ts` keeps the stated ones and
   `completeAssistantTurn` commits them with the reply in `messages.action_results`,
   so deletion, consent withholding and the data subject export reach them there.
@@ -600,12 +604,15 @@ imports from `services/`.
   returns it. `services/actionResults/earlierActionResults.ts` gives the grounded
   answer the ten newest through the `EarlierActionResultStore` port; Test Chat and
   eval replay, which store no message row, keep them in the message's metadata under
-  `recordedActionResults`. They follow the Results in the user prompt as a block of
-  their own (`prompts/chat/recorded-action-results.md`), and the coverage head counts
-  them as Results. They have no number to cite, so the delivery guard above lets an
-  uncited answer ship when it states one of the values. A turn that retrieved
-  nothing asks the model when there are recorded results, and without page or
-  visitor context the same guard holds its answer to them. A failed read logs
+  `recordedActionResults`. `services/actionResults/answerEvidence.ts` numbers them on
+  from the documents, so with N documents they are Results N+1 onwards
+  (`prompts/chat/recorded-action-results.md`), cited with the same anchors, and the
+  gate and the grounding summary count them in. They have no source to show:
+  `documentAnchorsOnly` takes their anchors out before presentation, so no citation,
+  segment, or suggestion reads one as a document. A turn that retrieved nothing asks
+  the model when there are recorded results. With page or visitor context it streams
+  as a page answer does; without, the whole draft is held, and only a `valid_v2`
+  answer with a sourced claim ships in place of the decline. A failed read logs
   `chat.earlier_action_results.read_failed` and answers without them; the span
   attribute `chat.earlier_action_results.count` says how many a turn had.
   Focused tests: `tests/unit/recorded-action-results`,

@@ -52,9 +52,11 @@ describeIntegration("a skill's result a later turn asks for again (Postgres, #20
       const prompt = input.systemPrompt ?? "";
       if (input.query === QUESTION && prompt.includes("Coverage verdict")) {
         groundedCalls.push(input);
+        // Cites the recorded result by the number the prompt gives it, and nothing when it gives none.
+        const recorded = Number(input.prompt.match(/^Result (\d+) \(recorded action result\)/mu)?.[1] ?? 0);
         return JSON.stringify({
           v: 2, coverage: "answered_sufficient_evidence", requestFocus: "the reference number", outcome: "answer",
-          answer: "Your reference is VLM-4821.", claims: [], suggestions: [], grounding: "degraded",
+          answer: `Your reference is VLM-4821${recorded ? `[[${recorded}]]` : ""}.`, claims: recorded ? [[recorded]] : [], suggestions: [], grounding: "degraded",
         });
       }
       if (prompt.includes("wants to start any registered routine")) {
@@ -106,8 +108,14 @@ describeIntegration("a skill's result a later turn asks for again (Postgres, #20
 
     expect(stored).toEqual([[{ skillName: SEND_REQUEST_SKILL, output: "reference", value: "VLM-4821" }]]);
     expect(groundedCalls).toHaveLength(1);
-    expect(groundedCalls[0].prompt).toContain('- {"skill":"request_room","output":"reference","value":"VLM-4821"}');
+    expect(groundedCalls[0].prompt).toContain('(recorded action result): {"skill":"request_room","output":"reference","value":"VLM-4821"}');
     expect(answer.answer).toBe("Your reference is VLM-4821.");
+    expect(answer.citations ?? []).toEqual([]);
+    const [reply] = await database.query<{ content: string; metadata: unknown }>(
+      "SELECT content, metadata_json AS metadata FROM messages WHERE conversation_id = $1 AND role = 'assistant' ORDER BY created_at DESC LIMIT 1", [conversation.conversationId],
+    );
+    expect(reply.content).toBe("Your reference is VLM-4821.");
+    expect(JSON.stringify(reply)).not.toContain("[[");
     // The history API reads the replies, and never what was recorded beside them.
     expect(JSON.stringify(await conversation.reloaded())).not.toMatch(/action_?results/iu);
   });
@@ -116,7 +124,7 @@ describeIntegration("a skill's result a later turn asks for again (Postgres, #20
     const { stored, answer } = await askAgainAfter("Sent to our reception. They will reply by email.");
 
     expect(stored).toEqual([]);
-    expect(groundedCalls[0].prompt).not.toMatch(/VLM-4821|INT-7777|Recorded action results/u);
+    expect(groundedCalls[0].prompt).not.toMatch(/VLM-4821|INT-7777|recorded action result/iu);
     expect(answer.answer).not.toContain("VLM-4821");
   });
 });

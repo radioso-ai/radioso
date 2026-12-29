@@ -1,6 +1,7 @@
 import type { SuppressedSkillEffectsSource } from "../../../shared/domain/suppressedSkillEffect.js";
 import type { AgenticRetrievalToolFactory } from "../../retrieval/public.js";
 import type { SkillOutcome } from "../../skills/public.js";
+import { skillContextSnapshot } from "../../context-variables/public.js";
 import { skillResultCardsFor } from "./replyBlocks/skillResultCardsGate.js";
 import { hasToolRecords } from "./replyBlocks/toolRecords.js";
 import type { DirectiveBindingSkillState } from "./directiveBindingResolution.js";
@@ -13,6 +14,14 @@ import type { TurnSkill } from "./turnOutcome.js";
  * the provider tags every outcome it builds with it.
  */
 export const AGENT_SKILL_OUTCOME_KIND = "agent_skill";
+
+/** What a turn gives the skill it runs: the visitor's message, the page they are on, and what is known of them. */
+export const collectedTurnInput = (session: PreparedSession): Record<string, unknown> => ({
+  query: session.effectiveQuery,
+  message: session.userMessage.content,
+  pageContext: session.pageContext ?? null,
+  context: skillContextSnapshot(session.resolvedContext),
+});
 
 /** Whether a skill's answer carries text. */
 export const hasAnswerText = (answer: string | undefined): boolean =>

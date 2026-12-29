@@ -731,8 +731,9 @@ beside the documents it found.
 The reply decides what is kept, so write the step or ending to say the value. A
 value counts when the reply states it word for word, it is a text or number of 4
 to 200 characters, and it is more than a single status word such as `sent`. A
-value the reply leaves out or rewrites, the rows of a list, and a result that
-repeats a [sensitive field](#sensitive-values) are not kept. A reply keeps up to
+value the reply leaves out or rewrites, the rows of a list, a value the visitor or
+the routine gave the skill, and a result that repeats a
+[sensitive field](#sensitive-values) are not kept. A reply keeps up to
 five values, and a later answer sees the ten newest in the conversation. A skill
 the agent runs outside a routine to answer a message counts the same way.
 

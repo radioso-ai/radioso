@@ -15,6 +15,8 @@ export interface GroundedEnvelopeRequest {
   signal?: AbortSignal;
   /** The coverage verdict already reported for this turn, when the call is not asked for its own. */
   knownAssessment?: AnswerCoverageAssessment;
+  /** An envelope without text comes back as it is, because the caller declines it instead of failing the turn. */
+  declinesBlank?: boolean;
   replyTurn?: ReplyBlockTurn | null;
   /** A review's instruction for a regeneration, read after everything the first draft read (#1959). */
   revision?: string;

@@ -4,7 +4,6 @@ import {
   readRecordedActionResults,
   type RecordedActionResult,
 } from "../../../../shared/domain/recordedActionResult.js";
-import { renderPromptTemplate } from "../../../../shared/infra/prompts/promptLoader.js";
 import type { AppLogger } from "../../../../shared/observability/logger.js";
 import { setTraceAttributes } from "../../../../shared/observability/tracing/operations.js";
 import type { EarlierActionResultStore } from "../../contracts/earlierActionResults.js";
@@ -58,33 +57,3 @@ export class EarlierActionResults {
     }
   }
 }
-
-/** What an answer rests on besides its numbered Results, and the prompt that shows it. */
-export interface AnswerEvidence {
-  prompt: string;
-  actionResults: readonly RecordedActionResult[];
-  /** The prompt carries page or visitor context, which a turn without Results answers from. */
-  carriesTurnContext: boolean;
-}
-
-/**
- * The turn's evidence with its earlier action results as a block of their own after the Results
- * and the turn's context, each value quoted as data. The prompt is unchanged when there are none.
- */
-export const answerEvidence = (input: {
-  /** The numbered Results alone. */
-  resultsPrompt: string;
-  /** The Results with the turn's page and visitor context. */
-  prompt: string;
-  actionResults: readonly RecordedActionResult[];
-}): AnswerEvidence => ({
-  prompt: input.actionResults.length === 0
-    ? input.prompt
-    : `${input.prompt}\n\n${renderPromptTemplate("chat/recorded-action-results.md", {
-        results: input.actionResults
-          .map(({ skillName, output, value }) => `- ${JSON.stringify({ skill: skillName, output, value })}`)
-          .join("\n"),
-      })}`,
-  actionResults: input.actionResults,
-  carriesTurnContext: input.prompt !== input.resultsPrompt,
-});

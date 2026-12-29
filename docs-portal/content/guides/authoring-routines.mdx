@@ -305,6 +305,8 @@ The reply decides what is kept, so write the step or ending to say the value:
 - **A text or number of 4 to 200 characters.** A yes or no, a shorter value, a
   single status word such as `sent`, and the rows of a list a search returned
   aren't kept.
+- **Something the skill added.** When the visitor asks for the garden room and the
+  skill returns "Garden room" beside the reference, only the reference is kept.
 - **Never a sensitive value.** A result that repeats a
   [sensitive field](#sensitive-values) stays out, whether the reply says it or
   not.

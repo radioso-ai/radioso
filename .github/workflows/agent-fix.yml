@@ -112,7 +112,7 @@ jobs:
         # Backend, frontend and EE import these packages' built types; without them every
         # typecheck the agent runs reports errors that have nothing to do with its change.
         if: steps.gate.outputs.start == 'true'
-        run: pnpm --filter "./packages/*" --filter "./ee/packages/*" run build
+        run: pnpm --filter "./packages/*" --filter "!@radioso/zapier" --filter "./ee/packages/*" run build
 
       - name: Prepare disposable integration database
         if: steps.gate.outputs.start == 'true'

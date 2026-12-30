@@ -41,46 +41,15 @@ export const dateRangeLookupDepth = (rerankTopK: number): number =>
     answerCandidatePoolSize(rerankTopK, RETRIEVAL_BEHAVIOR.temporal.dateRangeListingContextTopK),
   );
 
-interface SemanticallyRanked {
-  semanticScore: number;
-  semanticRank?: number;
-  visitorQuestionRank?: number;
-}
-
-const UNRANKED = Number.MAX_SAFE_INTEGER;
-
 /** The `count` candidates semantic search ranks closest to the question, closest first. */
-export const semanticBestOf = <T extends SemanticallyRanked>(
+export const semanticBestOf = <T extends { semanticScore: number }>(
   candidates: readonly T[],
   count: number,
 ): T[] =>
   candidates
     .filter((candidate) => candidate.semanticScore > 0)
-    .sort((left, right) =>
-      (left.semanticRank ?? UNRANKED) - (right.semanticRank ?? UNRANKED) || right.semanticScore - left.semanticScore)
+    .sort((left, right) => right.semanticScore - left.semanticScore)
     .slice(0, count);
-
-const visitorQuestionBestOf = <T extends SemanticallyRanked>(candidates: readonly T[], count: number): T[] =>
-  candidates
-    .filter((candidate) => candidate.visitorQuestionRank !== undefined)
-    .sort((left, right) => (left.visitorQuestionRank ?? UNRANKED) - (right.visitorQuestionRank ?? UNRANKED))
-    .slice(0, count);
-
-/**
- * The candidates an answer keeps room for wherever the ranked order puts them: the closest
- * matches to the visitor's own words when they were searched beside a rewrite, and, in a
- * lexical-preferred shape, the closest matches of the turn's semantic search.
- */
-export const candidatesKeptInAnswer = <T extends SemanticallyRanked>(
-  candidates: readonly T[],
-  options: { lexicalPreferred: boolean },
-): T[] => {
-  const { semanticBestKeptInAnswer, visitorQuestionBestKeptInAnswer } = RETRIEVAL_BEHAVIOR.hybrid;
-  return [...new Set([
-    ...(options.lexicalPreferred ? semanticBestOf(candidates, semanticBestKeptInAnswer) : []),
-    ...visitorQuestionBestOf(candidates, visitorQuestionBestKeptInAnswer),
-  ])];
-};
 
 /**
  * Keeps the `kept` candidates within the first `within` places of a ranked order. One ranked

@@ -413,8 +413,8 @@ export const RETRIEVAL_BEHAVIOR = {
     semanticBestKeptInAnswer: 3,
     // The same for the visitor's message as written, in every shape, on a turn read as a
     // follow-up to an earlier subject. The rewrite's searches are about that subject, so a
-    // question of its own is answered only from these places; a message that says nothing by
-    // itself ("tell me more") costs the answer no more than them.
+    // question of its own may be answered only from these places; a message that says nothing
+    // by itself ("tell me more") costs the answer no more than them.
     visitorQuestionBestKeptInAnswer: 2,
     minimumUsefulCandidateCount: 3,
     hardFilterConfidenceThreshold: 0.85,

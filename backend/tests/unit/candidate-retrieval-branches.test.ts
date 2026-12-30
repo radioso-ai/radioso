@@ -298,7 +298,7 @@ describe("candidate retrieval branches", () => {
     // search, and the visitor's own words with them, in the same embedding call.
     expect(embeddedTexts).toEqual([["who is alpha", "who is beta", "alpha beta gamma delta?"]]);
     expect(vectorQueries).toEqual([1, 2, 3]);
-    expect(result.originalContexts.map((context) => context.chunkId)).toEqual(["semantic-3"]);
+    expect(result.visitorQuestionContexts.map((context) => context.chunkId)).toEqual(["semantic-3"]);
     // Lexical is cheap: every branch still runs its own lexical search.
     expect(lexicalQueries).toEqual(["alpha", "beta", "gamma", "delta"]);
     expect(result.retrievalBranches).toHaveLength(5);

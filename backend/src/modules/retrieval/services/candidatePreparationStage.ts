@@ -23,7 +23,8 @@ import {
   hasUsefulCandidateEvidence,
   holdsPrimaryEvidence,
 } from "./candidateScoring.js";
-import { candidatesKeptInAnswer, keepWithinReach } from "../domain/answerCandidatePool.js";
+import { keepWithinReach, semanticBestOf } from "../domain/answerCandidatePool.js";
+import { isVisitorQuestionBest, joinVisitorQuestionBest } from "./visitorQuestionHits.js";
 
 export class CandidatePreparationStageService implements CandidatePreparationStageContract {
   constructor(
@@ -150,11 +151,12 @@ export class CandidatePreparationStageService implements CandidatePreparationSta
     // candidate before they are merged or composed. The rules are applied here, not in the
     // lookup query: which match_turn rules hold is decided by trigger analysis and backoff,
     // after the lookup has already run.
-    const temporalCandidates = this.scopeTemporalCandidates(input.temporalContexts ?? [], {
+    const lookupScope = {
       documentScope,
       metadataRules: [...alwaysOnRules, ...matchedTriggerBoostRules, ...retainedHardFilterRules],
       today,
-    });
+    };
+    const temporalCandidates = this.scopeLookupHits(input.temporalContexts ?? [], lookupScope);
     const requestedRangeLookup = input.temporalLookupRanking !== undefined;
     const temporallyMergedCandidates = mergeTemporalCandidates({
       placement: (input.settings.temporalStructuredLookupEnabled ?? true)
@@ -163,14 +165,24 @@ export class CandidatePreparationStageService implements CandidatePreparationSta
       temporalCandidates,
       rankedCandidates: orderedCandidates,
     });
-    // A lexical-preferred shape ranks its term hits first, and a follow-up's rewrite ranks the
-    // earlier subject's pages first, so the closest semantic matches are kept within the answer
-    // pool on the final order, after temporal placement. Context selection then reserves their
-    // room in the prompt.
-    const semanticBest = keepWithinReach(temporallyMergedCandidates, {
-      kept: candidatesKeptInAnswer(temporallyMergedCandidates, {
-        lexicalPreferred: prefersLexicalMatches(input.shapeSelection?.resolvedRun),
-      }),
+    // The visitor's own words were searched beside a rewrite about an earlier subject. Their
+    // closest hits meet the same scope and rules, and join the final order without having
+    // taken part in ranking, boosting, or rule backoff.
+    const candidatesWithVisitorQuestion = joinVisitorQuestionBest(
+      temporallyMergedCandidates,
+      this.scopeLookupHits(input.visitorQuestionContexts ?? [], lookupScope),
+      RETRIEVAL_BEHAVIOR.hybrid.visitorQuestionBestKeptInAnswer,
+    );
+    // Those hits, and, in a lexical-preferred shape that ranks its term hits first, the
+    // question's closest semantic matches, are kept within the answer pool on the final order.
+    // Context selection then reserves their room in the prompt.
+    const semanticBest = keepWithinReach(candidatesWithVisitorQuestion, {
+      kept: [
+        ...(prefersLexicalMatches(input.shapeSelection?.resolvedRun)
+          ? semanticBestOf(candidatesWithVisitorQuestion, RETRIEVAL_BEHAVIOR.hybrid.semanticBestKeptInAnswer)
+          : []),
+        ...candidatesWithVisitorQuestion.filter(isVisitorQuestionBest),
+      ],
       within: RETRIEVAL_BEHAVIOR.finalContextTopK,
     });
     // Some-terms lexical hits corroborate other evidence. A turn that found nothing else
@@ -202,16 +214,16 @@ export class CandidatePreparationStageService implements CandidatePreparationSta
     };
   }
 
-  private scopeTemporalCandidates(
-    temporalContexts: RetrievedChunk[],
+  private scopeLookupHits(
+    hits: RetrievedChunk[],
     scope: { documentScope?: string[]; metadataRules: RetrievalMetadataRule[]; today: string },
   ): RetrievedChunk[] {
     const scopedDocuments = scope.documentScope && scope.documentScope.length > 0
       ? new Set(scope.documentScope)
       : undefined;
     const inScope = scopedDocuments
-      ? temporalContexts.filter((chunk) => scopedDocuments.has(chunk.documentId))
-      : temporalContexts;
+      ? hits.filter((chunk) => scopedDocuments.has(chunk.documentId))
+      : hits;
     if (scope.metadataRules.length === 0) {
       return inScope;
     }

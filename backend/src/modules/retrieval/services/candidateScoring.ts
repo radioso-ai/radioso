@@ -46,6 +46,12 @@ export const fuseCandidateRanks = (input: {
   return clampNormalizedScore((primary + secondaryWeight * secondary) / (1 + secondaryWeight));
 };
 
+/** The score of a candidate only a corroborating search found: below every semantic hit's. */
+export const scoreCorroboratingRank = (rank: number): number => {
+  const secondaryWeight = RETRIEVAL_BEHAVIOR.candidateMergeSecondaryWeight;
+  return clampNormalizedScore((secondaryWeight * reciprocalRankContribution(rank)) / (1 + secondaryWeight));
+};
+
 export const getCandidateFusedScore = (candidate: Pick<RetrievedCandidate, "fusedScore" | "similarity">): number =>
   clampNormalizedScore(candidate.fusedScore ?? candidate.similarity);
 

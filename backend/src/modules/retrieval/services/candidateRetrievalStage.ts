@@ -217,12 +217,16 @@ export class CandidateRetrievalStageService implements CandidateRetrievalStageCo
     );
 
     // Branches that share a semantic query share one search; count its hits once.
-    const semanticContextsFrom = (source: "original" | "rewritten"): RetrievedChunk[] => retrievalBranches
+    // The visitor's own words stay apart: their hits never rank against the rewrite's.
+    const isVisitorQuestionBranch = (branch: { subqueryId: string }): boolean =>
+      isVisitorQuestionSearch({ id: branch.subqueryId });
+    const semanticContexts = retrievalBranches
       .filter((branch, index) => retrievalBranches.findIndex((other) => other.semanticQuery === branch.semanticQuery) === index)
-      .filter((branch) => branch.source === source)
+      .filter((branch) => !isVisitorQuestionBranch(branch))
       .flatMap((branch) => branch.semanticContexts);
-    const originalContexts = semanticContextsFrom("original");
-    const rewrittenContexts = semanticContextsFrom("rewritten");
+    const visitorQuestionContexts = retrievalBranches.find(isVisitorQuestionBranch)?.semanticContexts ?? [];
+    const originalContexts = input.rewrittenQuery.retrievalEligible ? [] : semanticContexts;
+    const rewrittenContexts = input.rewrittenQuery.retrievalEligible ? semanticContexts : [];
     const lexicalContexts = retrievalBranches.flatMap((branch) => branch.lexicalContexts);
     const semanticRetrievalAvailability = resolveSemanticAvailability({
       embeddingAvailable: embeddingResult !== null,
@@ -247,6 +251,7 @@ export class CandidateRetrievalStageService implements CandidateRetrievalStageCo
       originalContexts,
       rewrittenContexts,
       lexicalContexts,
+      visitorQuestionContexts,
       temporalContexts,
       temporalQueryMode,
       ...(temporalDateRange ? { temporalDateRange } : {}),

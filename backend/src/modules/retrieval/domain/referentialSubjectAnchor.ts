@@ -42,8 +42,8 @@ const anchorSemanticQuery = (semanticQuery: string, subject: string): string =>
  *
  * The visitor's message runs last, as written and by meaning only. A question with a topic of
  * its own ("What time is breakfast?" after a room request) can be read as a follow-up to the
- * earlier subject, and then every other search is about that subject. Its hits never reorder the
- * other searches' hits; its closest few keep a place in the answer (`candidatesKeptInAnswer`).
+ * earlier subject, and then every other search is about that subject. Its hits never rank against
+ * the other searches' hits; its closest few keep a place in the answer (`visitorQuestionHits.ts`).
  * Being a second search, it also keeps retrieval sense clarification from scoping the answer to
  * the documents closest to the subject (`retrievalSenseClarification.ts`).
  */

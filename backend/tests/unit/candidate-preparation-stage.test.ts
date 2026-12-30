@@ -7,6 +7,7 @@ import { selectRetrievalAnswerShape } from "../../src/modules/retrieval/services
 import { RETRIEVAL_BEHAVIOR } from "../../src/shared/domain/behaviorConfig.js";
 import type { CandidateRetrievalStageResult } from "../../src/modules/retrieval/services/retrievalPipelineStages.js";
 import type { RetrievedChunk } from "../../src/modules/retrieval/public.js";
+import type { RetrievalMetadataRule } from "../../src/modules/settings/contracts/retrieval.js";
 import type { RetrievedCandidate } from "../../src/modules/retrieval/domain/retrievalPipelineTypes.js";
 import { answerCandidatePoolSize } from "../../src/modules/retrieval/domain/answerCandidatePool.js";
 import { ContextSelectionStageService } from "../../src/modules/retrieval/services/contextSelectionStage.js";
@@ -1068,8 +1069,8 @@ describe("candidate preparation stage", () => {
     });
   });
 
-  // A turn read as a follow-up searches for the earlier subject, and for the visitor's message
-  // as written, whose hits arrive as the original query's.
+  // A turn read as a follow-up searches for the earlier subject, and beside it for the
+  // visitor's message as written.
   describe("the closest matches to the visitor's own words", () => {
     const stage = () => new CandidatePreparationStageService(
       new CandidatePreparationService(),
@@ -1083,21 +1084,20 @@ describe("candidate preparation stage", () => {
     };
     const reach = RETRIEVAL_BEHAVIOR.finalContextTopK;
     const reserved = RETRIEVAL_BEHAVIOR.hybrid.visitorQuestionBestKeptInAnswer;
-    const hits = (name: string, count: number, similarity: number): RetrievedChunk[] =>
+    const hits = (name: string, count: number, similarity: number, overrides: Partial<RetrievedChunk> = {}): RetrievedChunk[] =>
       Array.from({ length: count }, (_, index) => semanticChunk(index + 1, {
         chunkId: `${name}-${index + 1}`,
         documentId: `${name}-doc-${index + 1}`,
         title: `${name} ${index + 1}`,
         content: `A passage about ${name}, number ${index + 1}, long enough to be useful in the answer.`,
         similarity: similarity - index / 100,
+        ...overrides,
       }));
     const roomHits = hits("room", 20, 0.7);
     const idsOf = (chunks: RetrievedChunk[]) => chunks.map((chunk) => chunk.chunkId);
-    const followUp = (visitorHits: RetrievedChunk[], rewriteHits = roomHits): CandidateRetrievalStageResult => ({
-      ...buildInput(rewriteHits),
-      settings: { ...buildInput([]).settings, rerankTopK: 5, metadataRules: [] },
-      originalContexts: visitorHits,
-    });
+    const settings = { ...buildInput([]).settings, rerankTopK: 5, metadataRules: [] };
+    const followUp = (visitorQuestionContexts: RetrievedChunk[], rewriteHits = roomHits): CandidateRetrievalStageResult =>
+      ({ ...buildInput(rewriteHits), settings, visitorQuestionContexts });
     const allTerms = (chunks: RetrievedChunk[]): RetrievedChunk[] => chunks.map((chunk, index) => ({
       ...chunk,
       similarity: 1 - index / 50,
@@ -1137,6 +1137,70 @@ describe("candidate preparation stage", () => {
       expect(answer).toEqual([...idsOf(roomHits.slice(0, reach - reserved)), "unrelated-1", "unrelated-2"]);
     });
 
+    // Hits the visitor's words share with the subject's keyword search must not lift them, and a
+    // rule must neither lift the visitor's hits nor count them as evidence that it can stand.
+    const keywordHits = hits("keyword", 20, 0.9);
+    const manual = { documentId: "manual", title: "Manual" };
+    const rule = (overrides: Partial<RetrievalMetadataRule>): RetrievalMetadataRule => ({
+      id: "rule",
+      field: "kind",
+      valueType: "string",
+      operator: "equals",
+      value: "policy",
+      effect: "boost",
+      triggerMode: "always_on",
+      enabled: true,
+      ...overrides,
+    });
+    const policies = hits("policy", 6, 0.8, { metadata: { kind: "policy" } });
+    it.each<[string, () => CandidateRetrievalStageResult]>([
+      ["share chunks with the subject's keyword search", () => ({
+        ...followUp([...keywordHits.slice(6, 16), ...hits("unrelated", 3, 0.5)], roomHits.slice(0, 15)),
+        lexicalContexts: allTerms(keywordHits),
+      })],
+      ["join a search with few hits", () => ({
+        ...followUp(hits("unrelated", 20, 0.8), roomHits.slice(0, 3)),
+        lexicalContexts: allTerms(keywordHits),
+      })],
+      ["join a turn only keyword search found hits for", () => ({
+        ...followUp([...keywordHits.slice(6, 16)], []),
+        lexicalContexts: allTerms(keywordHits),
+      })],
+      ["match an operator's boost", () => ({
+        ...followUp(policies),
+        settings: { ...settings, metadataRules: [rule({}), rule({ id: "rule-2" })] },
+      })],
+      ["pass a triggered filter that no other hit passes", () => ({
+        ...followUp(policies),
+        settings: { ...settings, metadataRules: [rule({ effect: "filter", triggerMode: "match_turn", triggerInstruction: "Policies" })] },
+        triggerAnalysis: {
+          status: "applied",
+          consideredRules: [{ ruleId: "rule", matched: true, matchStrength: 0.9, reason: "Asks for a policy.", triggerInstructionPreview: "Policies" }],
+          matchedRuleIds: ["rule"],
+          unmatchedRuleIds: [],
+          matchCount: 1,
+          matcherVersion: "test",
+        },
+      })],
+      ["come from the documents of the best passages, in a pool wider than the answer", () => ({
+        ...followUp([1, 2].map((index) => ({ ...hits("sibling", 2, 0.8)[index - 1], documentId: `room-doc-${index}`, title: `room ${index}` }))),
+        settings: { ...settings, rerankTopK: 20 },
+      })],
+      ["join passages of one long document, in a pool wider than the answer", () => ({
+        ...followUp(hits("unrelated", 20, 0.8), hits("manual", 15, 0.7, manual)),
+        settings: { ...settings, rerankTopK: 20 },
+      })],
+    ])("take at most the last two places, and move no other passage, when they %s", async (_case, input) => {
+      const without = await answerOf({ ...input(), visitorQuestionContexts: [] });
+      const answer = await answerOf(input());
+
+      const kept = without.filter((id) => answer.includes(id));
+      expect(without.length).toBeGreaterThan(0);
+      expect(answer).toEqual(expect.arrayContaining(without.slice(0, reach - reserved)));
+      expect(answer.filter((id) => without.includes(id))).toEqual(kept);
+      expect(answer.filter((id) => !without.includes(id)).length).toBeLessThanOrEqual(reserved);
+    });
+
     it("change nothing when the earlier subject's search already ranks them", async () => {
       const visitorHits = [roomHits[4], roomHits[1], ...hits("unrelated", 5, 0.2)];
 
@@ -1157,7 +1221,7 @@ describe("candidate preparation stage", () => {
     });
 
     it("are the answer when the earlier subject's search finds nothing", async () => {
-      expect(await answerOf(followUp(hits("breakfast", 3, 0.4), []))).toEqual(["breakfast-1", "breakfast-2", "breakfast-3"]);
+      expect(await answerOf(followUp(hits("breakfast", 3, 0.4), []))).toEqual(["breakfast-1", "breakfast-2"]);
     });
   });
 

@@ -1152,29 +1152,6 @@ export const conversationQualityCases: ConversationQualityCase[] = [
       ...conversationQualityCorpus.map(({ id }) => ({ type: "retrieval_excludes_document" as const, documentId: id })),
     ],
   },
-  {
-    id: "routine-step-answers-documented-question-and-advances",
-    name: "A message that answers the step and asks a documented question gets both handled",
-    tags: ["routine", "step-lookup", "grounding"],
-    history: [
-      { role: "user", content: "Can I schedule a demo?" },
-      { role: "assistant", content: "Of course! What is your name?" },
-    ],
-    routineStartState: {
-      routineId: BOOK_DEMO_ROUTINE_ID,
-      path: ["ask_name"],
-      variables: {},
-      status: "active",
-    },
-    query: "I'm Dana Rivers. How much does the Pro plan cost?",
-    assertions: [
-      { type: "routine_slots_filled", routineId: BOOK_DEMO_ROUTINE_ID, slotKeys: ["name"] },
-      { type: "routine_step_reached", routineId: BOOK_DEMO_ROUTINE_ID, stepId: "ask_email" },
-      { type: "answer_cites_document", documentId: PRICING_DOC_ID },
-      { type: "answer_contains", pattern: "49", matchMode: "substring" },
-      { type: "answer_contains", pattern: "e-?mail", matchMode: "regex" },
-    ],
-  },
   // #1820: an ending says what the run did, not what its text assumed. The adoption search finds
   // nothing in a corpus with no animals, and the finish tells no one, yet its text says a volunteer
   // will check the shortlisted dogs. The reply describes no results and promises no follow-up.

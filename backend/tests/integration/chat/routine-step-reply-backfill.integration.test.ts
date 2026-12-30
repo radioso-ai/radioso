@@ -29,7 +29,7 @@ const ASSESSED_COVERAGE = {
   outputs: { availability: "assessed" },
 } as Stages[number];
 const lookupStage = (askedBy: "step" | "visitor", outcome: string): Stages[number] =>
-  ({ id: "routine_step_lookup", kind: "routine_step_lookup", status: "applied", outputs: { askedBy, outcome, excerptCount: 0 } });
+  ({ id: `routine_step_lookup:${askedBy}`, kind: "routine_step_lookup", status: "applied", outputs: { askedBy, outcome, excerptCount: 0 } });
 
 /** Turns the live rule reads, with what it decides for each, so the backfill is held to the same answers. */
 const TURNS: ReadonlyArray<{ name: string; stages: Stages; answerOutcome: string; citationCount?: number; stepReply: boolean }> = [
@@ -42,6 +42,7 @@ const TURNS: ReadonlyArray<{ name: string; stages: Stages; answerOutcome: string
   { name: "the message that starts a routine", stages: [MESSAGE_STAGE, routineStage("routine_activate")], answerOutcome: "non_retrieval_response", stepReply: false },
   { name: "a question a step's search found nothing for", stages: [MESSAGE_STAGE, routineStage("routine_resume"), lookupStage("visitor", "empty")], answerOutcome: "non_retrieval_response", stepReply: false },
   { name: "a reply whose step then searched for its own fact", stages: [MESSAGE_STAGE, routineStage("routine_resume"), lookupStage("step", "found")], answerOutcome: "grounded_success", citationCount: 1, stepReply: true },
+  { name: "a question a step's search did not settle, whose step then searched for its own fact", stages: [MESSAGE_STAGE, routineStage("routine_resume"), lookupStage("visitor", "unsettled"), lookupStage("step", "found")], answerOutcome: "grounded_success", citationCount: 1, stepReply: false },
   { name: "a turn no routine took", stages: [MESSAGE_STAGE], answerOutcome: "non_retrieval_response", stepReply: false },
 ];
 

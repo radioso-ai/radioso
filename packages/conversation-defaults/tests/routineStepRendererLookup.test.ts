@@ -10,7 +10,6 @@ import type {
   RoutineStepLookupInput,
   RoutineStepLookupResult,
   RoutineStepReplyInput,
-  StagedContext,
   TurnContext,
 } from "@radioso/conversation-contract";
 import { RoutineStepRenderer } from "../src/index.js";
@@ -27,21 +26,29 @@ const dates: RoutineStep = { id: "dates", kind: "chat", action: "Give the editio
 const stepSteering = [{ action: dates.action!, source: "routine" as const, lifespan: "response" as const }];
 const input: RoutineStepReplyInput = { step: dates, steering: stepSteering, turn };
 
-const envelope = (lookupFor: string, lookupQuery: string, message: string): string =>
-  JSON.stringify({ lookupFor, lookupQuery, message });
+/** The reply's object: who it asks a search for, the query, and its message. */
+const envelope = (lookup: { visitor?: string; step?: string }, message = ""): string => {
+  const [[lookupFor, lookupQuery] = ["none", ""]] = Object.entries(lookup);
+  return JSON.stringify({ userAsks: "", stepTells: "", lookupFor, lookupQuery, message });
+};
 /** `text` as a stream of `size`-character deltas. */
 const chunked = (text: string, size = 4): string[] =>
   Array.from({ length: Math.ceil(text.length / size) }, (_, index) => text.slice(index * size, (index + 1) * size));
 
 const SENTINEL = "Plain reply.";
 
-/** A gateway whose structured completion is `structured` and whose free-text completion is `plain`. */
-const gatewayFor = (structured: string, plain = SENTINEL) => {
+/**
+ * A gateway whose structured completions are `structured`, the last one repeated, and whose
+ * free-text completion is `plain`.
+ */
+const gatewayFor = (structured: string | readonly string[], plain = SENTINEL) => {
+  const replies = [structured].flat();
+  const nextReply = (): string => (replies.length > 1 ? replies.shift() : replies[0]) ?? "";
   const requests: ConversationModelRequest[] = [];
   const consumed = { deltas: 0 };
   const textFor = (request: ConversationModelRequest): string => {
     requests.push(request);
-    return request.responseSchema ? structured : plain;
+    return request.responseSchema ? nextReply() : plain;
   };
   const gateway: ConversationModelGateway = {
     complete: vi.fn(async (request: ConversationModelRequest) => ({ text: textFor(request) })),
@@ -56,13 +63,7 @@ const gatewayFor = (structured: string, plain = SENTINEL) => {
 };
 
 const found: RenderableTurn = { answer: "The retreat runs from 29 December to 2 January.", citations: [{ title: "Retreats" }] };
-const excerpts: StagedContext = {
-  kind: "skill_result",
-  source: "retrieval.context",
-  data: { contexts: [{ title: "Retreats", content: "The winter retreat runs from 29 December to 2 January." }] },
-};
 const foundReply: RoutineStepLookupResult = {
-  excerpts,
   reply: {
     render: async () => found,
     async *stream() {
@@ -74,24 +75,25 @@ const foundReply: RoutineStepLookupResult = {
 };
 /** Something was found, and the grounded reply says it does not settle what was asked. */
 const unsettledReply: RoutineStepLookupResult = {
-  excerpts,
   reply: {
     render: async () => null,
-    // eslint-disable-next-line require-yield -- the reply ends before any of its text
+     
     async *stream() {
       return null;
     },
   },
 };
 
-const hostWith = (result: RoutineStepLookupResult | null = foundReply) => {
+/** A host whose lookups end as `results` say, the last one repeated. */
+const hostWith = (...results: Array<RoutineStepLookupResult | null>) => {
+  const ends = results.length > 0 ? results : [foundReply];
   const lookups: Array<{ input: RoutineStepLookupInput; lookup: RoutineStepLookup }> = [];
   const host: RoutineGroundedAnswerRenderer = {
     render: async () => null,
     prepare: () => null,
     lookUp: async (lookupInput, lookup) => {
       lookups.push({ input: lookupInput, lookup });
-      return result;
+      return ends.length > 1 ? ends.shift()! : ends[0]!;
     },
   };
   return { host, lookups };
@@ -138,7 +140,7 @@ describe("RoutineStepRenderer fact lookup", () => {
   for (const { name, reply } of modes) {
     describe(name, () => {
       it("shows the message of a reply that needs no fact, with one model call and no lookup", async () => {
-        const { gateway, requests } = gatewayFor(envelope("none", "", "  Which email can we use?  \n"));
+        const { gateway, requests } = gatewayFor(envelope({}, "  Which email can we use?  \n"));
         const { host, lookups } = hostWith();
 
         const result = await reply(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }), input);
@@ -153,7 +155,7 @@ describe("RoutineStepRenderer fact lookup", () => {
 
       for (const askedBy of ["step", "visitor"] as const) {
         it(`looks up the fact the ${askedBy} needs and replies from what the host found`, async () => {
-          const { gateway, requests } = gatewayFor(envelope(askedBy, "winter retreat dates", ""));
+          const { gateway, requests } = gatewayFor(envelope({ [askedBy]: "winter retreat dates" }));
           const { host, lookups } = hostWith();
 
           const result = await reply(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }), input);
@@ -166,7 +168,7 @@ describe("RoutineStepRenderer fact lookup", () => {
       }
 
       it("replies as the step alone would when nothing was searched", async () => {
-        const { gateway, requests } = gatewayFor(envelope("visitor", "winter retreat dates", ""));
+        const { gateway, requests } = gatewayFor(envelope({ visitor: "winter retreat dates" }));
         const { host, lookups } = hostWith(null);
 
         const result = await reply(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }), input);
@@ -178,33 +180,81 @@ describe("RoutineStepRenderer fact lookup", () => {
         expect(requests[1]?.systemPrompt).not.toContain("were just searched");
       });
 
-      for (const [askedBy, asked] of [["visitor", "what the user's latest message asks"], ["step", "the fact the step instruction(s) ask you to give"]]) {
-        it(`tells the step's own reply that a search for the ${askedBy} found nothing`, async () => {
-          const { gateway, requests } = gatewayFor(envelope(askedBy!, "winter retreat dates", ""));
-          const { host } = hostWith({});
+      for (const [label, result] of [["found nothing", {}], ["did not settle it", unsettledReply]] as const) {
+        it(`tells the step's own reply that a search for the step ${label}, and gives it nothing from the search`, async () => {
+          const { gateway, requests } = gatewayFor(envelope({ step: "winter retreat dates" }));
+          const { host, lookups } = hostWith(result);
 
-          const result = await reply(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }), input);
+          const { text, turn: replied } = await reply(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }), input);
 
-          expect(result.text).toBe(SENTINEL);
-          expect(requests[1]?.systemPrompt).toContain(`were just searched for ${asked}, and they do not settle it`);
-          expect(JSON.stringify(requests[1]?.messages)).not.toContain("winter retreat runs");
+          expect(text).toBe(SENTINEL);
+          expect(replied.citations).toBeUndefined();
+          expect(lookups).toHaveLength(1);
+          expect(requests.map((request) => Boolean(request.responseSchema))).toEqual([true, false]);
+          expect(requests[1]?.systemPrompt).toContain("searched for the fact the step instruction(s) ask you to give, and they do not settle it");
+          expect(requests[1]?.messages).toEqual(requests[0]?.messages);
+        });
+
+        it(`searches for the step's own fact after a search for the visitor ${label}`, async () => {
+          const { gateway, requests } = gatewayFor([envelope({ visitor: "room at the winter retreat" }), envelope({ step: "winter retreat dates" })]);
+          const { host, lookups } = hostWith(result, foundReply);
+
+          const replied = await reply(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }), input);
+
+          expect(lookups.map(({ lookup }) => lookup)).toEqual([
+            { askedBy: "visitor", query: "room at the winter retreat" },
+            { askedBy: "step", query: "winter retreat dates" },
+          ]);
+          expect(replied.turn).toEqual(found);
+          expect(requests).toHaveLength(2);
+          // The second reply can ask for the step's fact only.
+          expect(requests[1]?.responseSchema?.schema).toMatchObject({ properties: { lookupFor: { enum: ["none", "step"] } } });
+          expect(requests[1]?.systemPrompt).toContain("searched for what the user's latest message asks");
+          expect(requests[1]?.messages).toEqual(requests[0]?.messages);
+          // The grounded reply to the step hears what is still open; the one to the visitor, that the step still needs doing.
+          expect(lookups[0]?.input.steering.map((rule) => rule.description)).toEqual([undefined, "routine visitor question"]);
+          expect(lookups[1]?.input.steering.map((rule) => rule.description)).toEqual([undefined, "routine unsettled lookup"]);
+          expect(lookups[1]?.input.steering.map((rule) => rule.action).join("\n")).toContain("searched for what the user's latest message asks");
+        });
+
+        it(`shows the step's own message when it needs no fact after a search for the visitor ${label}`, async () => {
+          const { gateway, requests } = gatewayFor([envelope({ visitor: "room at the winter retreat" }), envelope({}, "I can't see that. Which dates?")]);
+          const { host, lookups } = hostWith(result);
+
+          const replied = await reply(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }), input);
+
+          expect(replied.text).toBe("I can't see that. Which dates?");
+          expect(lookups).toHaveLength(1);
+          expect(requests).toHaveLength(2);
         });
       }
 
-      it("gives the step's own reply what was found when it does not settle what was asked", async () => {
-        const { gateway, requests } = gatewayFor(envelope("visitor", "room at the winter retreat", ""));
-        const { host } = hostWith(unsettledReply);
+      it("never searches for the visitor's question twice", async () => {
+        const { gateway } = gatewayFor(envelope({ visitor: "room at the winter retreat" }));
+        const { host, lookups } = hostWith(unsettledReply);
 
-        const result = await reply(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }), input);
+        const replied = await reply(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }), input);
 
-        expect(result.text).toBe(SENTINEL);
-        expect(result.turn.citations).toBeUndefined();
-        expect(requests[1]?.systemPrompt).toContain("were just searched for what the user's latest message asks");
-        expect(JSON.stringify(requests[1]?.messages)).toContain("The winter retreat runs from 29 December to 2 January.");
+        expect(replied.text).toBe(SENTINEL);
+        expect(lookups).toHaveLength(1);
+      });
+
+      it("says neither was settled when neither search does", async () => {
+        const { gateway, requests } = gatewayFor([envelope({ visitor: "room at the winter retreat" }), envelope({ step: "winter retreat dates" })]);
+        const { host, lookups } = hostWith(unsettledReply);
+
+        const replied = await reply(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }), input);
+
+        expect(replied.text).toBe(SENTINEL);
+        expect(lookups).toHaveLength(2);
+        expect(requests).toHaveLength(3);
+        expect(requests[2]?.systemPrompt).toContain(
+          "searched for what the user's latest message asks, and for the fact the step instruction(s) ask you to give",
+        );
       });
 
       it("tells the looked-up answer that the step is being asked again", async () => {
-        const { gateway } = gatewayFor(envelope("visitor", "parking", ""));
+        const { gateway } = gatewayFor(envelope({ visitor: "parking" }));
         const { host, lookups } = hostWith();
 
         await reply(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }), {
@@ -217,11 +267,11 @@ describe("RoutineStepRenderer fact lookup", () => {
 
       for (const [label, structured] of [
         ["free text", "I do not have that here."],
-        ["an unknown lookup value", envelope("maybe", "dates", "Hello")],
-        ["a lookup with no query", envelope("step", "  ", "")],
+        ["an unknown lookup value", '{"userAsks":"","stepTells":"","lookupFor":"maybe","lookupQuery":"dates","message":"Hello"}'],
+        ["a lookup with no query", envelope({ step: "  " })],
         ["a message ahead of the head", '{"message":"Hello","lookupFor":"none","lookupQuery":""}'],
-        ["a truncated head", '{"lookupFor":"st'],
-        ["a blank message", envelope("none", "", "   ")],
+        ["a truncated head", '{"userAsks":"wh'],
+        ["a blank message", envelope({}, "   ")],
       ] as const) {
         it(`falls back to the plain step reply on ${label}`, async () => {
           const { gateway } = gatewayFor(structured);
@@ -244,7 +294,7 @@ describe("RoutineStepRenderer fact lookup", () => {
         ["follows a value the run refused", "step", "winter retreat dates", { values: [], stated: "refused" }, true],
       ] as Array<[string, "step" | "visitor", string, { values: string[]; stated?: "kept" | "refused" }, boolean]>) {
         it(`${withheld ? "withholds" : "searches"} a query that ${label}`, async () => {
-          const { gateway } = gatewayFor(envelope(askedBy, query, ""));
+          const { gateway } = gatewayFor(envelope({ [askedBy]: query }));
           const { host, lookups } = hostWith();
 
           await reply(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }), {
@@ -271,7 +321,7 @@ describe("RoutineStepRenderer fact lookup", () => {
         ],
       ] as Array<[string, Partial<RoutineStepReplyInput>]>) {
         it(`offers no lookup to ${label}`, async () => {
-          const { gateway, requests } = gatewayFor(envelope("step", "dates", ""));
+          const { gateway, requests } = gatewayFor(envelope({ step: "dates" }));
           const { host, lookups } = hostWith();
 
           await reply(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }), { ...input, ...changed });
@@ -284,17 +334,17 @@ describe("RoutineStepRenderer fact lookup", () => {
   }
 
   it("stops reading the generation once the reply asks for a lookup", async () => {
-    const structured = envelope("step", "dates", "x".repeat(400));
+    const structured = envelope({ step: "dates" }, "x".repeat(400));
     const { gateway, consumed } = gatewayFor(structured);
     const { host } = hostWith();
 
     await drain(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }).prepare(input).stream!());
 
-    expect(consumed.deltas).toBeLessThan(20);
+    expect(consumed.deltas).toBeLessThan(30);
   });
 
   it("streams a reply that needs no fact as the model writes it", async () => {
-    const { gateway } = gatewayFor(envelope("none", "", 'Say "yes" or\nname a date, please.'));
+    const { gateway } = gatewayFor(envelope({}, 'Say "yes" or\nname a date, please.'));
     const { host } = hostWith();
 
     const deltas: string[] = [];
@@ -308,7 +358,7 @@ describe("RoutineStepRenderer fact lookup", () => {
   });
 
   it("answers with a whole grounded reply when the host cannot stream it", async () => {
-    const { gateway } = gatewayFor(envelope("step", "dates", ""));
+    const { gateway } = gatewayFor(envelope({ step: "dates" }));
     const { host } = hostWith({ reply: { render: async () => found } });
 
     const result = await drain(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }).prepare(input).stream!());
@@ -317,7 +367,7 @@ describe("RoutineStepRenderer fact lookup", () => {
   });
 
   it("lets a rejected lookup fail the reply, which the host uses for cancellation", async () => {
-    const { gateway } = gatewayFor(envelope("step", "dates", ""));
+    const { gateway } = gatewayFor(envelope({ step: "dates" }));
     const host: RoutineGroundedAnswerRenderer = {
       render: async () => null,
       prepare: () => null,

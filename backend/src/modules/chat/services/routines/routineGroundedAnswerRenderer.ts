@@ -3,7 +3,6 @@ import type {
   RenderableTurn,
   RoutineGroundedAnswerInput,
   RoutineGroundedAnswerRenderer,
-  RoutineStepLookupResult,
   StagedContext,
   TurnOutcome,
 } from "@radioso/conversation-contract";
@@ -11,7 +10,7 @@ import { z } from "zod";
 
 import { CHAT_TURN_ROUTE } from "../../../../shared/domain/chatTurnRoute.js";
 import { directiveAdherenceMetadataOf } from "../../../../shared/domain/directiveAdherence.js";
-import { readRetrievalResult, RETRIEVAL_CONTEXT_SKILL_NAME, type RetrievalPipelineResult } from "../../../retrieval/public.js";
+import { readRetrievalResult, type RetrievalPipelineResult } from "../../../retrieval/public.js";
 import type { AnswerSegment, ChatCitation } from "../../contracts/answerTypes.js";
 import type { AppLogger } from "../../../../shared/observability/logger.js";
 import { storedReplyBlockSchema, type StoredReplyBlock } from "../../contracts/replyBlocks.js";
@@ -59,13 +58,6 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const notYielded = (): never => {
   throw new Error("routine_grounded_answer_yielded_without_lookup");
 };
-
-/** What a lookup found, as the text a step's own reply quotes. */
-const stagedExcerpts = (retrieval: RetrievalPipelineResult): StagedContext => ({
-  kind: "skill_result",
-  source: RETRIEVAL_CONTEXT_SKILL_NAME,
-  data: { contexts: retrieval.contexts.map(({ title, content }) => ({ title, content })) },
-});
 
 /** Marks a step reply as the ending of a turn whose retrieval found nothing (#1820). */
 const ROUTINE_RETRIEVAL_MISS_KEY = "routineRetrievalMiss";
@@ -392,7 +384,7 @@ export const createRoutineGroundedAnswerRenderer = (
       }
       return found.retrieval.contexts.length === 0
         ? {}
-        : { excerpts: stagedExcerpts(found.retrieval), reply: reply(() => grounded(input, found.retrieval, found), finish, () => null) };
+        : { reply: reply(() => grounded(input, found.retrieval, found), finish, () => null) };
     }
     : undefined;
   return {

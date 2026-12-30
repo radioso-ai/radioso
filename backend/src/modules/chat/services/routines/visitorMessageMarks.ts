@@ -1,4 +1,4 @@
-import type { ConversationTrace } from "@radioso/conversation-contract";
+import type { ConversationTrace, RoutineStepLookupAskedBy } from "@radioso/conversation-contract";
 
 import { ASSISTANT_TURN_OUTCOME } from "../assistantTurnOutcomeTypes.js";
 import type { ChatPresentedAnswer } from "../chatAnswerPresenter.js";
@@ -42,11 +42,12 @@ export const isRoutineStepReplyTurn = (turn: {
   citationCount: number;
 }): boolean => {
   const stages = turn.trace?.stages ?? [];
-  const lookupAskedBy = stages.find((stage) => stage.kind === ROUTINE_STEP_LOOKUP_STAGE_KIND)?.outputs?.askedBy;
+  const lookedUpFor = (askedBy: RoutineStepLookupAskedBy): boolean =>
+    stages.some((stage) => stage.kind === ROUTINE_STEP_LOOKUP_STAGE_KIND && stage.outputs?.askedBy === askedBy);
   const repliedFromContent = turn.answerOutcome !== ASSISTANT_TURN_OUTCOME.NON_RETRIEVAL_RESPONSE || turn.citationCount > 0;
   return stages.some((stage) => ROUTINE_STEP_STAGE_KINDS.has(stage.kind) && stage.status === "applied")
-    && lookupAskedBy !== "visitor"
-    && (lookupAskedBy === "step" || !repliedFromContent)
+    && !lookedUpFor("visitor")
+    && (lookedUpFor("step") || !repliedFromContent)
     && !stages.some((stage) => stage.kind === "answer_coverage_head" && stage.outputs?.availability === "assessed");
 };
 

@@ -1,7 +1,7 @@
 // What a routine step's reply is written from: the step and its steering, the turn, and what the
 // runner reports beside them — a re-ask, a stuck hand-off, or what the run did before its ending —
 // and the host's port for the replies it grounds on retrieved evidence.
-import type { RoutineContextRenderer, StagedContext, SteeringRule, TurnContext } from "./index.js";
+import type { RoutineContextRenderer, SteeringRule, TurnContext } from "./index.js";
 import type { PendingRenderableTurn, RenderableTurn } from "./renderableTurn.js";
 import type { RoutineStep, RoutineStepReask } from "./routineGraph.js";
 import type { RoutineSkillOutcomeStatus, SkillOutputContract } from "./skillOutcome.js";
@@ -98,7 +98,8 @@ export interface RoutineGroundedAnswerRenderer {
    * gives. Null when nothing was searched (the search failed, or the lookup was withheld): the
    * step then gets its own reply. A search that fails resolves null; a rejection fails the turn,
    * so it is for cancellation. Optional: without it, a step reply is never asked whether it needs
-   * a fact. Called at most once per reply.
+   * a fact. Called at most twice per reply: for the visitor's question, and, when that is not
+   * settled, for a fact the step needs.
    */
   lookUp?(input: RoutineStepLookupInput, lookup: RoutineStepLookup): Promise<RoutineStepLookupResult | null>;
 }
@@ -106,10 +107,8 @@ export interface RoutineGroundedAnswerRenderer {
 /** The step as a lookup gets it: as a grounded answer does, with what the run holds for sensitive slots. */
 export type RoutineStepLookupInput = RoutineGroundedAnswerInput & Pick<RoutineStepReplyInput, "sensitive">;
 
-/** What a search for a step's fact came to; empty when it found nothing. */
+/** What a search for a step's fact came to: no reply when it found nothing. */
 export interface RoutineStepLookupResult {
-  /** What was found, for the step's own reply to read when the grounded reply does not stand. */
-  excerpts?: StagedContext;
   /**
    * The reply grounded on what was found. It resolves null, before any of its text, when that
    * turns out not to settle what was asked: something was found, about something else.

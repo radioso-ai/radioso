@@ -831,6 +831,9 @@ fact makes one model call for its reply and searches nothing.
 When the host offers a lookup (`RoutineGroundedAnswerRenderer.lookUp`), the step
 reply is a structured envelope, head first (`routine-step-lookup.md`):
 `lookupFor` (`none`, `step`, or `visitor`), `lookupQuery`, and `message`.
+Two short notes come before them: what the visitor asks, and what the step has the
+reply tell them. Nothing reads the notes. Naming the fact first is what makes a
+small model search for it instead of answering from general knowledge.
 
 | `lookupFor` | What it means | What the visitor gets |
 |---|---|---|
@@ -840,10 +843,24 @@ reply is a structured envelope, head first (`routine-step-lookup.md`):
 
 The renderer stops reading the generation once the head asks for a search. With
 excerpts found, the reply is the host's grounded answer for the step, written
-from the step instruction and the excerpts, with citations. With nothing found,
-it is the plain step reply told it has no documents. A head that doesn't parse, a
-blank message, or a search that fails also gives the plain step reply;
-cancellation rethrows. A turn searches at most once.
+from the step instruction, the visitor's message, and the excerpts, with
+citations. That answer judges its own coverage before it writes any text. When
+the excerpts don't answer what was asked, it gives way, and the reply is written
+without them: they are about something else, and a step that saw them could give
+another item's price as the one the visitor asked for.
+
+What follows an unanswered search depends on who asked:
+
+- After a `visitor` search, the reply is generated again. It says the question
+  isn't settled, and it can ask for one `step` search, because the step may still
+  owe the visitor a fact of its own. "Is there room, and how do I book?" can be
+  half answerable: no document says whether there is room, and one gives the dates.
+- After a `step` search, the plain step reply says the fact isn't there and
+  carries on with the step.
+
+A reply searches at most twice, once for each. A head that doesn't parse, a blank
+message, or a search that fails gives the plain step reply; cancellation
+rethrows.
 
 The lookup is offered to `chat` steps only. It is not offered to a step that
 presents a tool step's results, on a turn a `retrieval.context` step already
@@ -854,18 +871,21 @@ no lookup.
 The backend searches through the chat turn's own retrieval path, so the agent's
 source scope, its retrieval settings, and the request's document filters apply.
 It searches `lookupQuery` as written, without query rewriting. The model is told
-to leave personal details out of the query, and the renderer drops a query that
-contains a value a sensitive slot holds.
+to leave personal details out of the query. The renderer withholds a query that
+repeats a sensitive slot's value or a longer word of one, any query on a turn
+that refused a sensitive value, and the visitor's question on a turn whose
+message stated one.
 
 Who asked decides how the turn counts. A `visitor` lookup is a question: its
 coverage verdict is recorded, and a search that finds nothing records
-`unanswered` with `insufficient_evidence`. A `step` lookup leaves the visitor's
-message marked as a routine step reply. A search that finds nothing never hands
-the conversation to a person, because the routine still owns the turn.
+`unanswered` with `insufficient_evidence`. A `step` lookup on its own leaves the
+visitor's message marked as a routine step reply. A search that finds nothing
+never hands the conversation to a person, because the routine still owns the
+turn.
 
-The turn trace records one `routine_step_lookup` entry with the outcome
-(`found`, `empty`, `failed`, or `withheld`), who asked, and the excerpt count.
-The counter `routine_step_lookup_total` carries the outcome and `asked_by`. A
+The turn trace records one `routine_step_lookup` entry per search, with the
+outcome (`found`, `unsettled`, `empty`, `failed`, or `withheld`), who asked, and
+the excerpt count. The counter `routine_step_lookup_total` carries the outcome and `asked_by`. A
 failed search logs `routine_step_lookup_failed` with the workspace and
 conversation ids and the error class.
 

@@ -4,6 +4,7 @@ import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import type { ModelCallUsageAttribution } from "../../../shared/domain/modelCallUsageContext.js";
 import type { ResponseIdentity } from "../../../shared/domain/responseIdentity.js";
 import { repliesAreSpoken } from "../contracts/operatorReplySpeech.js";
+import type { SearchingLookup } from "../contracts/routineStepLookup.js";
 import type { ConversationRecord } from "../../../db/repositories/conversationRepository.js";
 import type { AssistantClientContextCapabilities } from "../types/assistantApi.js";
 
@@ -70,6 +71,15 @@ export const turnRetrievalRequest = (
   },
 });
 
+/** The turn a routine step's lookup searches for. */
+interface LookingUpSession extends Pick<TurnRetrievalInput, "usageAttribution">, Pick<RetrievalPipelineRequest, "referenceTimeZone"> {
+  agent: AgentRecord;
+  conversation: ConversationRecord;
+  history: MessageRecord[];
+  userMessage: MessageRecord;
+  retrievalBounds?: RetrievalBounds;
+}
+
 /**
  * The search for a fact a routine step's reply asked for. The query already stands alone, so it
  * is not rewritten against the conversation: a rewrite costs a model call, and could put
@@ -77,18 +87,18 @@ export const turnRetrievalRequest = (
  * message, which can say more than the query asks.
  */
 export const routineStepLookupRequest = (
-  input: TurnRetrievalInput,
-  agent: AgentRecord,
-  history: MessageRecord[],
-  conversation: ConversationRecord,
-  userMessage: MessageRecord,
-  turn: Pick<RetrievalPipelineRequest, "responseLanguage" | "referenceTimeZone">,
+  session: LookingUpSession,
+  { query, askedBy }: SearchingLookup,
+  responseLanguage: string | undefined,
 ): RetrievalPipelineRequest => {
-  const request = turnRetrievalRequest(input, agent, history, conversation, userMessage, turn);
+  const { agent, conversation, history, userMessage, usageAttribution, referenceTimeZone } = session;
+  const input = { ...session.retrievalBounds, workspaceId: conversation.workspaceId, query, usageAttribution };
+  const request = turnRetrievalRequest(input, agent, history, conversation, userMessage, { responseLanguage, referenceTimeZone });
   return {
     ...request,
     latestMessage: userMessage.content,
     retrievalSettingsOverride: { ...request.retrievalSettingsOverride, queryRewriteEnabled: false },
-    usageContext: request.usageContext && { ...request.usageContext, attemptKey: `${userMessage.id}:routine_step_lookup` },
+    // A reply can search once for each who asks, and each search is metered.
+    usageContext: request.usageContext && { ...request.usageContext, attemptKey: `${userMessage.id}:routine_step_lookup:${askedBy}` },
   };
 };

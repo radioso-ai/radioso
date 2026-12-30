@@ -12,6 +12,7 @@ import {
   ROUTINE_STEP_LOOKUP_STAGE_KIND,
   type RoutineStepLookupOutcome,
   type RoutineStepLookupRecord,
+  type SearchingLookup,
 } from "../../contracts/routineStepLookup.js";
 import type { AnswerCoverageHeadRecorder } from "../answerCoverageHeadRecorder.js";
 import { buildDeterministicZeroEvidenceAssessment } from "../answerCoverageFromHead.js";
@@ -21,8 +22,8 @@ import { isTurnCancellation } from "../conversationTurnRegistry.js";
 
 /** What a lookup needs from the turn: the agent's own search, and where its counting goes. */
 export interface RoutineStepLookupPorts {
-  /** The chat's retrieval path for `query`, under the agent's source scope and retrieval settings. */
-  search(query: string, responseLanguage: string | undefined): Promise<RetrievalPipelineResult>;
+  /** The chat's retrieval path for the lookup's query, under the agent's source scope and retrieval settings. */
+  search(lookup: SearchingLookup, responseLanguage: string | undefined): Promise<RetrievalPipelineResult>;
   /** Records the visitor's question against the session the answer is written from. */
   coverageSink?(answering: () => PreparedSession): RetrievalCoverageVerdictSink;
   logger?: Pick<AppLogger, "warn">;
@@ -48,7 +49,7 @@ export const routineStepLookupPorts = (
   const { chatSessionPreparer, coverageHeadRecorder, logger, metrics } = turn;
   const proceed: RetrievalCoverageVerdictSink = { report: async () => ({ decision: "proceed" }) };
   return {
-    search: (query, responseLanguage) => chatSessionPreparer.lookUpRetrieval(session, query, responseLanguage),
+    search: (lookup, responseLanguage) => chatSessionPreparer.lookUpRetrieval(session, lookup, responseLanguage),
     ...(coverageHeadRecorder
       ? {
           coverageSink: (answering) => coverageHeadRecorder.wrapVerdictSink(
@@ -88,7 +89,8 @@ const record = (
   excerptCount: number,
   startedAt: string,
 ): void => {
-  input.session.routineStepLookup = { outcome, askedBy: lookup.askedBy, excerptCount, startedAt };
+  const { session } = input;
+  session.routineStepLookups = [...(session.routineStepLookups ?? []), { outcome, askedBy: lookup.askedBy, excerptCount, startedAt }];
   input.ports.metrics?.incrementCounter("routine_step_lookup_total", {
     help: "Facts a routine step's reply asked to have looked up, by how the lookup ended.",
     labels: { outcome, asked_by: lookup.askedBy },
@@ -123,7 +125,7 @@ export const runRoutineStepLookup = async (
   };
   let retrieval: RetrievalPipelineResult;
   try {
-    retrieval = await ports.search(lookup.query, input.responseLanguage);
+    retrieval = await ports.search(lookup, input.responseLanguage);
   } catch (error) {
     input.signal?.throwIfAborted();
     if (isTurnCancellation(error)) {
@@ -177,20 +179,20 @@ const STAGE_STATUS: Record<RoutineStepLookupOutcome, ConversationTraceStage["sta
   withheld: "skipped",
 };
 
-/** The routine turn's one bounded trace entry for its lookup. */
+/** The bounded trace entry of one lookup; a turn runs at most one for each who asks. */
 const routineStepLookupStage = (lookup: RoutineStepLookupRecord): ConversationTraceStage => ({
-  id: ROUTINE_STEP_LOOKUP_STAGE_KIND,
+  id: `${ROUTINE_STEP_LOOKUP_STAGE_KIND}:${lookup.askedBy}`,
   kind: ROUTINE_STEP_LOOKUP_STAGE_KIND,
   status: STAGE_STATUS[lookup.outcome],
   startedAt: lookup.startedAt,
   outputs: { outcome: lookup.outcome, askedBy: lookup.askedBy, excerptCount: lookup.excerptCount },
 });
 
-/** The turn's trace with its lookup, when its reply ran one. */
-export const withRoutineStepLookupStage = <TTrace extends ConversationTrace | undefined>(
+/** The turn's trace with the lookups its reply ran. */
+export const withRoutineStepLookupStages = <TTrace extends ConversationTrace | undefined>(
   trace: TTrace,
-  session: Pick<PreparedSession, "routineStepLookup">,
+  session: Pick<PreparedSession, "routineStepLookups">,
 ): TTrace =>
-  trace && session.routineStepLookup
-    ? { ...trace, stages: [...trace.stages, routineStepLookupStage(session.routineStepLookup)] }
+  trace && session.routineStepLookups
+    ? { ...trace, stages: [...trace.stages, ...session.routineStepLookups.map(routineStepLookupStage)] }
     : trace;

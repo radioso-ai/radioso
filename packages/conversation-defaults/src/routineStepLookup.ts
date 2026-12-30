@@ -8,7 +8,6 @@ import type {
   RoutineStepLookup,
   RoutineStepLookupAskedBy,
   RoutineStepLookupResult,
-  StagedContext,
 } from "@radioso/conversation-contract";
 
 import {
@@ -20,40 +19,57 @@ import {
 import { trimmedDeltas } from "./trimmedDeltas.js";
 
 /**
- * A step reply that may need a fact no source of the turn gives. The model writes the reply as
- * one object whose head says whether it needs one, before the message: a reply that needs none
- * is shown as it is written, at no extra cost, and one that does is replaced by the host's
- * grounded reply, or by the step's own when the search does not settle it. This module knows the shape of that object and nothing about how a host finds
- * evidence.
+ * A step reply that may need a fact no source of the turn gives. The model writes the reply as one
+ * object whose head says whether it needs one, before the message: a reply that needs none is shown
+ * as it is written, and one that does is replaced by the host's grounded reply. When the search does
+ * not settle what was asked, what it found is about something else, so the step is told only that
+ * it was not settled. After the visitor's question the step may still ask for a fact of its own;
+ * after its own it writes plain text. So a reply searches at most twice. This module knows the shape
+ * of that object and nothing about how a host finds evidence.
  */
 
 /** The longest query passed to a host; a search query is a sentence, not a document. */
 const MAX_QUERY_LENGTH = 500;
 const MESSAGE_FIELD = "message";
 
-export const ROUTINE_STEP_REPLY_SCHEMA: ConversationModelResponseSchema = {
-  name: "routine_step_reply",
-  visitorTextField: MESSAGE_FIELD,
-  schema: {
-    type: "object",
-    additionalProperties: false,
-    required: ["lookupFor", "lookupQuery", MESSAGE_FIELD],
-    properties: {
-      lookupFor: { type: "string", enum: ["none", "step", "visitor"] },
-      lookupQuery: { type: "string" },
-      [MESSAGE_FIELD]: { type: "string" },
-    },
-  },
+/** Who a reply may still ask for, given what searches did not settle: the visitor's question comes first. */
+const askableAfter = (unsettled: readonly RoutineStepLookupAskedBy[]): readonly RoutineStepLookupAskedBy[] =>
+  unsettled.length === 0 ? ["step", "visitor"] : ["step"];
+
+/**
+ * The reply's object. `userAsks` and `stepTells` are the model's own notes, which nothing reads.
+ * Asked only whether to search, a small model answered from general knowledge what the step had it
+ * tell; naming that first, it searches. One choice of who to search for, rather than a query for
+ * each, for the same reason: given two queries, it left out the step's and made the fact up.
+ */
+export const routineStepReplySchema = (unsettled: readonly RoutineStepLookupAskedBy[]): ConversationModelResponseSchema => {
+  const properties = {
+    ...(unsettled.length === 0 ? { userAsks: { type: "string" } } : {}),
+    stepTells: { type: "string" },
+    lookupFor: { type: "string", enum: ["none", ...askableAfter(unsettled)] },
+    lookupQuery: { type: "string" },
+    [MESSAGE_FIELD]: { type: "string" },
+  };
+  return {
+    name: "routine_step_reply",
+    visitorTextField: MESSAGE_FIELD,
+    schema: { type: "object", additionalProperties: false, required: Object.keys(properties), properties },
+  };
 };
+
+interface WantedLookup {
+  askedBy: RoutineStepLookupAskedBy;
+  query: string;
+}
 
 type LookupHead =
   | { status: "pending" }
   | { status: "invalid" }
   | { status: "reply" }
-  | { status: "lookup"; askedBy: RoutineStepLookupAskedBy; query: string };
+  | { status: "lookup"; lookup: WantedLookup };
 
 /** What the object's head says, read from as much of it as has arrived. */
-const readLookupHead = (raw: string): LookupHead => {
+const readLookupHead = (raw: string, askable: readonly RoutineStepLookupAskedBy[]): LookupHead => {
   const first = /\S/u.exec(raw)?.[0];
   if (first && first !== "{") {
     return { status: "invalid" };
@@ -65,10 +81,9 @@ const readLookupHead = (raw: string): LookupHead => {
   if (head.lookupFor === "none") {
     return { status: "reply" };
   }
-  const query = typeof head.lookupQuery === "string" ? head.lookupQuery.trim() : "";
-  return (head.lookupFor === "step" || head.lookupFor === "visitor") && query
-    ? { status: "lookup", askedBy: head.lookupFor, query: query.slice(0, MAX_QUERY_LENGTH) }
-    : { status: "invalid" };
+  const askedBy = askable.find((asker) => asker === head.lookupFor);
+  const query = typeof head.lookupQuery === "string" ? head.lookupQuery.trim().slice(0, MAX_QUERY_LENGTH) : "";
+  return askedBy && query ? { status: "lookup", lookup: { askedBy, query } } : { status: "invalid" };
 };
 
 /** As much of the object's message as has arrived. */
@@ -104,7 +119,7 @@ const repeatsValue = (query: string, values: readonly string[]): boolean => {
  * either is withheld whole. Otherwise only a query that repeats a held value is.
  */
 const isWithheld = (
-  { askedBy, query }: { askedBy: RoutineStepLookupAskedBy; query: string },
+  { askedBy, query }: WantedLookup,
   sensitive: RoutineSensitiveContent | undefined,
 ): boolean =>
   sensitive !== undefined
@@ -112,43 +127,54 @@ const isWithheld = (
     || (sensitive.stated === "kept" && askedBy === "visitor")
     || repeatsValue(query, sensitive.values));
 
-/** A search that did not settle what was asked: who asked it, and what it found, if anything. */
-export interface UnsettledLookup {
-  askedBy: RoutineStepLookupAskedBy;
-  excerpts?: StagedContext;
-}
-
+/**
+ * What the reply is written with. `unsettled` is who asked for what the searches so far did not
+ * settle, in the order they ran; empty before any.
+ */
 export interface LookupStepReply {
   modelGateway: ConversationModelGateway;
   /** The structured request for the reply. */
-  request: () => Promise<ConversationModelRequest>;
-  lookUp: (lookup: RoutineStepLookup) => Promise<RoutineStepLookupResult | null>;
+  request: (unsettled: readonly RoutineStepLookupAskedBy[]) => Promise<ConversationModelRequest>;
+  lookUp: (lookup: RoutineStepLookup, unsettled: readonly RoutineStepLookupAskedBy[]) => Promise<RoutineStepLookupResult | null>;
   sensitive?: RoutineSensitiveContent;
-  /** The step's own reply: told of a search that did not settle what was asked, or of none. */
-  plain: (unsettled?: UnsettledLookup) => PendingRenderableTurn;
+  /** The step's own reply, as plain text. */
+  plain: (unsettled: readonly RoutineStepLookupAskedBy[]) => PendingRenderableTurn;
   finish: (answer: string) => RenderableTurn;
 }
 
-type LookupRequest = Extract<LookupHead, { status: "lookup" }>;
+interface LookupEnd {
+  /** The host's grounded reply; it resolves null when it does not stand. */
+  grounded: RoutineStepLookupResult["reply"];
+  /** The step's reply when there is no grounded one that stands. */
+  otherwise: PendingRenderableTurn;
+}
 
-const lookUpFor = async (reply: LookupStepReply, { askedBy, query }: LookupRequest): Promise<RoutineStepLookupResult | null> =>
-  isWithheld({ askedBy, query }, reply.sensitive)
-    ? reply.lookUp({ askedBy, withheld: true })
-    : reply.lookUp({ askedBy, query });
+const lookUpFor = async (
+  reply: LookupStepReply,
+  lookup: WantedLookup,
+  unsettled: readonly RoutineStepLookupAskedBy[],
+): Promise<LookupEnd> => {
+  const { askedBy } = lookup;
+  const result = await reply.lookUp(isWithheld(lookup, reply.sensitive) ? { askedBy, withheld: true } : lookup, unsettled);
+  if (!result) {
+    return { grounded: undefined, otherwise: reply.plain(unsettled) };
+  }
+  const after = [...unsettled, askedBy];
+  return { grounded: result.reply, otherwise: askedBy === "visitor" ? lookupStepReply(reply, after) : reply.plain(after) };
+};
 
-/** The step's own reply after a lookup whose grounded reply does not stand. */
-const plainAfter = (reply: LookupStepReply, { askedBy }: LookupRequest, result: RoutineStepLookupResult | null): PendingRenderableTurn =>
-  reply.plain(result ? { askedBy, ...(result.excerpts ? { excerpts: result.excerpts } : {}) } : undefined);
-
-const renderLookupStepReply = async (reply: LookupStepReply): Promise<RenderableTurn> => {
-  const { text } = await reply.modelGateway.complete(await reply.request());
-  const head = readLookupHead(text);
+const renderLookupStepReply = async (
+  reply: LookupStepReply,
+  unsettled: readonly RoutineStepLookupAskedBy[],
+): Promise<RenderableTurn> => {
+  const { text } = await reply.modelGateway.complete(await reply.request(unsettled));
+  const head = readLookupHead(text, askableAfter(unsettled));
   if (head.status === "lookup") {
-    const result = await lookUpFor(reply, head);
-    return (await result?.reply?.render()) ?? plainAfter(reply, head, result).render();
+    const { grounded, otherwise } = await lookUpFor(reply, head.lookup, unsettled);
+    return (await grounded?.render()) ?? otherwise.render();
   }
   const message = head.status === "reply" ? messageSoFar(text).trim() : "";
-  return message ? reply.finish(message) : reply.plain().render();
+  return message ? reply.finish(message) : reply.plain(unsettled).render();
 };
 
 /** The message's deltas, from what has already arrived and then from the rest of the generation. */
@@ -188,9 +214,10 @@ async function* streamTurn<TTurn extends RenderableTurn | null>(turn: {
 
 async function* streamLookupStepReply(
   reply: LookupStepReply,
+  unsettled: readonly RoutineStepLookupAskedBy[],
   stream: (input: ConversationModelRequest) => AsyncIterable<string>,
 ): AsyncGenerator<string, RenderableTurn> {
-  const source = stream(await reply.request())[Symbol.asyncIterator]();
+  const source = stream(await reply.request(unsettled))[Symbol.asyncIterator]();
   let raw = "";
   let head: LookupHead = { status: "pending" };
   try {
@@ -200,7 +227,7 @@ async function* streamLookupStepReply(
         break;
       }
       raw += next.value;
-      head = readLookupHead(raw);
+      head = readLookupHead(raw, askableAfter(unsettled));
     }
     if (head.status === "reply") {
       const answer = yield* trimmedDeltas(messageDeltas(raw, source));
@@ -213,17 +240,19 @@ async function* streamLookupStepReply(
     await source.return?.();
   }
   if (head.status !== "lookup") {
-    return yield* streamTurn(reply.plain());
+    return yield* streamTurn(reply.plain(unsettled));
   }
-  const result = await lookUpFor(reply, head);
-  const grounded = result?.reply ? yield* streamTurn(result.reply) : null;
-  return grounded ?? (yield* streamTurn(plainAfter(reply, head, result)));
+  const { grounded, otherwise } = await lookUpFor(reply, head.lookup, unsettled);
+  return (grounded ? yield* streamTurn(grounded) : null) ?? (yield* streamTurn(otherwise));
 }
 
-export const lookupStepReply = (reply: LookupStepReply): PendingRenderableTurn => {
+export const lookupStepReply = (
+  reply: LookupStepReply,
+  unsettled: readonly RoutineStepLookupAskedBy[] = [],
+): PendingRenderableTurn => {
   const stream = reply.modelGateway.stream?.bind(reply.modelGateway);
   return {
-    render: () => renderLookupStepReply(reply),
-    ...(stream ? { stream: () => streamLookupStepReply(reply, stream) } : {}),
+    render: () => renderLookupStepReply(reply, unsettled),
+    ...(stream ? { stream: () => streamLookupStepReply(reply, unsettled, stream) } : {}),
   };
 };

@@ -87,7 +87,7 @@ import { resolveSkillEffectPolicy, type ConversationDurability, type SkillEffect
 import type { AnswerCoverageAssessment } from "../../answerCoverage/public.js";
 import type { ChatAnswerCoverageAssessment, ChatAnswerCoverageInteractionTrace } from "../contracts/answerCoverage.js";
 import type { AgentCapabilitiesHandle } from "./agentCapabilities.js";
-import type { RoutineStepLookupRecord } from "../contracts/routineStepLookup.js";
+import type { RoutineStepLookupRecord, SearchingLookup } from "../contracts/routineStepLookup.js";
 import { withVisitorIdentity } from "./visitorIdentityVariable.js";
 import { retrievalBoundsOf, routineStepLookupRequest, turnRetrievalRequest, type RetrievalBounds } from "./turnRetrievalRequest.js";
 
@@ -117,8 +117,8 @@ export interface PreparedSession {
   userMessage: MessageRecord;
   /** What the request narrows a search on this turn to, for a search run after preparation. */
   retrievalBounds?: RetrievalBounds;
-  /** Set when a routine step's reply asked for a fact to be looked up (`routineStepLookup.ts`). */
-  routineStepLookup?: RoutineStepLookupRecord;
+  /** The facts a routine step's reply asked to have looked up, in order (`routineStepLookup.ts`). */
+  routineStepLookups?: readonly RoutineStepLookupRecord[];
   /** The card the visitor picked, read from its stored block: the subject of this turn's reply. */
   itemSelection?: SelectedItem;
   /** What the user is effectively asking this turn; differs from the persisted user message for resolved selectors. */
@@ -955,11 +955,8 @@ export class ChatSessionPreparer {
   }
 
   /** Searches for a fact a routine step's reply asked for, as this turn's own retrieval would. */
-  async lookUpRetrieval(session: PreparedSession, query: string, responseLanguage: string | undefined): Promise<PreparedSession["retrieval"]> {
-    const input = { ...session.retrievalBounds, workspaceId: session.conversation.workspaceId, query, usageAttribution: session.usageAttribution };
-    const turn = { responseLanguage, referenceTimeZone: session.referenceTimeZone };
-    const request = routineStepLookupRequest(input, session.agent, session.history, session.conversation, session.userMessage, turn);
-    return (await this.prepareRetrievalEnabledTurn(request)).retrieval;
+  async lookUpRetrieval(session: PreparedSession, lookup: SearchingLookup, responseLanguage: string | undefined): Promise<PreparedSession["retrieval"]> {
+    return (await this.prepareRetrievalEnabledTurn(routineStepLookupRequest(session, lookup, responseLanguage))).retrieval;
   }
 
   /**

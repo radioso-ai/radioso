@@ -33,7 +33,7 @@ import { asksConsentField, type CapturedRoutineTransition } from "./routines/def
 import { routineRunEventFields } from "./routines/routineRunEvents.js";
 import { routineAwaitingDecisionEffects } from "./routines/routinePendingDecision.js";
 import { routineConsentTurnFacts } from "./routines/routineConsentTurn.js";
-import { routineStepLookupPorts, withRoutineStepLookupStage } from "./routines/routineStepLookup.js";
+import { routineStepLookupPorts, withRoutineStepLookupStages } from "./routines/routineStepLookup.js";
 import {
   buildChatTurnContext,
   toConversationAgentConfig,
@@ -288,7 +288,7 @@ export class ApprovalResumeTurn {
         requestReceivedAt,
         answerStartedAt,
         stream: false,
-        engineTrace: withRoutineStepLookupStage(
+        engineTrace: withRoutineStepLookupStages(
           result.trace ? conversationTraceWithRoutineTrace(session.turnTrace, result.trace) : session.turnTrace,
           session,
         ),

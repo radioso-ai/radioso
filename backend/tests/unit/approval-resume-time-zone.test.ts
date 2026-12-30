@@ -226,7 +226,7 @@ describe("an approval resume's routine steps that need a fact", () => {
       { askedBy: "step", query: "opening hours" },
     );
 
-    expect(lookUpRetrieval).toHaveBeenCalledWith(expect.anything(), "opening hours", undefined);
+    expect(lookUpRetrieval).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ query: "opening hours" }), undefined);
     expect(result).toEqual({});
   });
 });

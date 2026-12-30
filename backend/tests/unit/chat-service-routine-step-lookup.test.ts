@@ -119,18 +119,27 @@ const groundedAnswer = (answer: string, coverage = "answered_sufficient_evidence
   grounding: "grounded",
 });
 
-const stepReply = (lookupFor: string, lookupQuery: string, message = ""): string =>
-  JSON.stringify({ lookupFor, lookupQuery, message });
+/** The step reply's object: who it asks a search for, the query, and its message. */
+const stepReply = (lookup: { visitor?: string; step?: string }, message = ""): string => {
+  const [[lookupFor, lookupQuery] = ["none", ""]] = Object.entries(lookup);
+  return JSON.stringify({ userAsks: "", stepTells: "", lookupFor, lookupQuery, message });
+};
 
 const chunked = (text: string): string[] => text.match(/[\s\S]{1,7}/gu) ?? [];
 
-/** A model whose step reply is `structured`, whose free-text step reply is `plain`, and whose grounded answer is `grounded`. */
-const modelFor = (input: { structured: string; plain?: string; grounded?: string }) => {
+/**
+ * A model whose step reply is `structured`, whose free-text step reply is `plain`, and whose
+ * grounded answer is `grounded`; given several, each is used once and the last repeated.
+ */
+const modelFor = (input: { structured: string | readonly string[]; plain?: string; grounded?: string | readonly string[] }) => {
   const calls: ChatGatewayInput[] = [];
+  const structured = [input.structured].flat();
+  const grounded = [input.grounded ?? groundedAnswer("The retreat runs 29 December to 2 January[[1]].")].flat();
+  const next = (texts: string[]): string => (texts.length > 1 ? texts.shift()! : texts[0]);
   const textFor = (call: ChatGatewayInput): string => {
     calls.push(call);
-    if (call.generation?.responseFormat?.name === "routine_step_reply") return input.structured;
-    if (call.generation?.responseFormat) return input.grounded ?? groundedAnswer("The retreat runs 29 December to 2 January[[1]].");
+    if (call.generation?.responseFormat?.name === "routine_step_reply") return next(structured);
+    if (call.generation?.responseFormat) return next(grounded);
     return input.plain ?? "Which dates would you like?";
   };
   const gateway: ChatGateway = {
@@ -239,7 +248,7 @@ const harness = async (input: {
     return {
       shown: events.flatMap((event) => (event.type === "chunk" ? [event.text] : [])).join(""),
       done,
-      stage: done.turnTrace?.spine.stages.find((stage) => stage.kind === "routine_step_lookup"),
+      lookups: (done.turnTrace?.spine.stages ?? []).filter((stage) => stage.kind === "routine_step_lookup"),
       stored: turns.at(-1)!,
     };
   };
@@ -261,7 +270,7 @@ const lookupCounts = (metrics: { incrementCounter: ReturnType<typeof vi.fn> }) =
 
 describe("ChatService: a routine step looks a fact up before saying it does not have it", () => {
   it("answers the opening question from the agent's documents and counts it as a question", async () => {
-    const model = modelFor({ structured: stepReply("visitor", "winter retreat dates") });
+    const model = modelFor({ structured: stepReply({ visitor: "winter retreat dates" }) });
     const chat = await harness({ documents: ["The winter retreat runs 29 December to 2 January."], chatGateway: model.gateway });
 
     const turn = await chat.ask(OPENING);
@@ -272,12 +281,12 @@ describe("ChatService: a routine step looks a fact up before saying it does not 
     expect(chat.assessments).toEqual([expect.objectContaining({ coverage: "answered" })]);
     expect(turn.stored.routineStepReplyMessageId).toBeUndefined();
     expect(turn.done.route?.type).toBe("retrieval");
-    expect(turn.stage).toMatchObject({ status: "applied", outputs: { outcome: "found", askedBy: "visitor", excerptCount: 1 } });
+    expect(turn.lookups[0]).toMatchObject({ status: "applied", outputs: { outcome: "found", askedBy: "visitor", excerptCount: 1 } });
     expect(lookupCounts(chat.metrics)).toEqual([{ outcome: "found", asked_by: "visitor" }]);
   });
 
   it("answers a resumed step's own question from the documents and keeps the message a step reply", async () => {
-    const model = modelFor({ structured: stepReply("step", "winter retreat dates") });
+    const model = modelFor({ structured: stepReply({ step: "winter retreat dates" }) });
     const state = { current: null as RoutineState | null };
     const chat = await harness({
       documents: ["The winter retreat runs 29 December to 2 January."],
@@ -296,7 +305,7 @@ describe("ChatService: a routine step looks a fact up before saying it does not 
   });
 
   it("records an unanswered question when the search finds nothing, and hands nothing off", async () => {
-    const model = modelFor({ structured: stepReply("visitor", "winter retreat parking") });
+    const model = modelFor({ structured: [stepReply({ visitor: "winter retreat parking" }), stepReply({}, "Which dates would you like?")] });
     const chat = await harness({ documents: [], chatGateway: model.gateway });
 
     const turn = await chat.ask("Is there parking at the winter retreat?");
@@ -305,38 +314,66 @@ describe("ChatService: a routine step looks a fact up before saying it does not 
     expect(chat.assessments).toEqual([expect.objectContaining({ coverage: "unanswered", reason: "insufficient_evidence" })]);
     expect(turn.stored.routineStepReplyMessageId).toBeUndefined();
     expect(turn.stored.ownershipHandoff ?? null).toBeNull();
-    expect(turn.stage?.outputs).toEqual({ outcome: "empty", askedBy: "visitor", excerptCount: 0 });
+    expect(turn.lookups[0]?.outputs).toEqual({ outcome: "empty", askedBy: "visitor", excerptCount: 0 });
   });
 
-  it("replies as the step would, with what was found, when that does not answer the question", async () => {
+  it("answers from a second search for the step's own fact when the first does not answer the question", async () => {
     const model = modelFor({
-      structured: stepReply("visitor", "winter retreat parking"),
-      grounded: groundedAnswer("The retreat runs 29 December to 2 January.", "unanswered_insufficient_evidence"),
-      plain: "I don't have parking details. The retreat runs 29 December to 2 January. Which dates suit you?",
+      structured: [stepReply({ visitor: "winter retreat parking" }), stepReply({ step: "winter retreat dates" })],
+      grounded: [
+        groundedAnswer("The retreat runs 29 December to 2 January[[1]].", "unanswered_insufficient_evidence"),
+        groundedAnswer("I don't have parking details. The retreat runs 29 December to 2 January[[1]]."),
+      ],
     });
     const chat = await harness({ documents: ["The winter retreat runs 29 December to 2 January."], chatGateway: model.gateway });
 
     const turn = await chat.ask("Is there parking at the winter retreat, and how do I book?");
 
-    expect(turn.shown).toBe("I don't have parking details. The retreat runs 29 December to 2 January. Which dates suit you?");
-    const own = model.calls.at(-1)!;
-    expect(own.systemPrompt).toContain("were just searched for what the user's latest message asks");
-    expect(JSON.stringify(own)).toContain("The winter retreat runs 29 December to 2 January.");
+    expect(turn.shown).toBe("I don't have parking details. The retreat runs 29 December to 2 January.");
+    expect(chat.searches.map(({ query }) => query)).toEqual(["winter retreat parking", "winter retreat dates"]);
+    expect(new Set(chat.searches.map(({ usageContext }) => usageContext?.attemptKey)).size).toBe(2);
+    expect(JSON.stringify(model.calls.at(-1))).toContain("searched for what the user's latest message asks");
+    // Only the visitor's own question is counted, as not answered, and the message stays a question.
     expect(chat.assessments).toEqual([expect.objectContaining({ coverage: "unanswered" })]);
+    expect(turn.stored.routineStepReplyMessageId).toBeUndefined();
     expect(turn.stored.ownershipHandoff ?? null).toBeNull();
-    expect(turn.stage?.outputs).toEqual({ outcome: "unsettled", askedBy: "visitor", excerptCount: 1 });
-    expect(lookupCounts(chat.metrics)).toEqual([{ outcome: "unsettled", asked_by: "visitor" }]);
+    expect(turn.lookups.map((stage) => stage.outputs)).toEqual([
+      { outcome: "unsettled", askedBy: "visitor", excerptCount: 1 },
+      { outcome: "found", askedBy: "step", excerptCount: 1 },
+    ]);
+    expect(new Set(turn.lookups.map((stage) => stage.id)).size).toBe(2);
+    expect(lookupCounts(chat.metrics)).toEqual([
+      { outcome: "unsettled", asked_by: "visitor" },
+      { outcome: "found", asked_by: "step" },
+    ]);
+  });
+
+  it("keeps what a search found from the step's own reply when it does not give the step's fact", async () => {
+    const model = modelFor({
+      structured: stepReply({ step: "spring retreat price" }),
+      grounded: groundedAnswer("The spring retreat costs 40 euros[[1]].", "unanswered_insufficient_evidence"),
+      plain: "I don't have that price. Which dates suit you?",
+    });
+    const chat = await harness({ documents: ["The winter retreat costs 40 euros."], chatGateway: model.gateway });
+
+    const turn = await chat.ask("I'd like the spring retreat, please.");
+
+    expect(turn.shown).toBe("I don't have that price. Which dates suit you?");
+    const own = model.calls.at(-1)!;
+    expect(own.systemPrompt).toContain("searched for the fact the step instruction(s) ask you to give");
+    expect(JSON.stringify(own)).not.toContain("40 euros");
+    expect(turn.lookups.map((stage) => stage.outputs)).toEqual([{ outcome: "unsettled", askedBy: "step", excerptCount: 1 }]);
   });
 
   it("gives the plain step reply when the search fails, logging ids and the error class only", async () => {
-    const model = modelFor({ structured: stepReply("visitor", "winter retreat dates") });
+    const model = modelFor({ structured: stepReply({ visitor: "winter retreat dates" }) });
     const chat = await harness({ documents: new TypeError("secret detail"), chatGateway: model.gateway });
 
     const turn = await chat.ask(OPENING);
 
     expect(turn.shown).toBe("Which dates would you like?");
     expect(chat.assessments).toEqual([]);
-    expect(turn.stage).toMatchObject({ status: "failed", outputs: { outcome: "failed" } });
+    expect(turn.lookups[0]).toMatchObject({ status: "failed", outputs: { outcome: "failed" } });
     const logged = chat.logger.warn.mock.calls.find(([fields]) => fields.event === "routine_step_lookup_failed");
     expect(logged?.[0]).toEqual({
       event: "routine_step_lookup_failed",
@@ -348,7 +385,7 @@ describe("ChatService: a routine step looks a fact up before saying it does not 
   });
 
   it("runs no search and one model call for a step that needs no fact", async () => {
-    const model = modelFor({ structured: stepReply("none", "", "What is your name?") });
+    const model = modelFor({ structured: stepReply({}, "What is your name?") });
     const chat = await harness({ documents: ["unused"], chatGateway: model.gateway });
 
     const turn = await chat.ask("I would like to book.");
@@ -356,11 +393,11 @@ describe("ChatService: a routine step looks a fact up before saying it does not 
     expect(turn.shown).toBe("What is your name?");
     expect(chat.searches).toEqual([]);
     expect(model.calls).toHaveLength(1);
-    expect(turn.stage).toBeUndefined();
+    expect(turn.lookups[0]).toBeUndefined();
   });
 
   it("searches within what the request narrows documents to", async () => {
-    const model = modelFor({ structured: stepReply("visitor", "winter retreat dates") });
+    const model = modelFor({ structured: stepReply({ visitor: "winter retreat dates" }) });
     const chat = await harness({ documents: ["The winter retreat runs 29 December to 2 January."], chatGateway: model.gateway });
 
     await chat.ask(OPENING, { metadataFilter: { season: "winter" } });
@@ -380,7 +417,7 @@ describe("ChatService: a routine step looks a fact up before saying it does not 
   });
 
   it("keeps a sensitive slot's value out of the search", async () => {
-    const model = modelFor({ structured: stepReply("visitor", "parking for plate ZX 481") });
+    const model = modelFor({ structured: stepReply({ visitor: "parking for plate ZX 481" }) });
     const state = { current: null as RoutineState | null };
     const chat = await harness({
       documents: ["unused"],
@@ -395,12 +432,12 @@ describe("ChatService: a routine step looks a fact up before saying it does not 
 
     expect(chat.searches).toEqual([]);
     expect(turn.shown).toBe("Which dates would you like?");
-    expect(turn.stage).toMatchObject({ status: "skipped", outputs: { outcome: "withheld", askedBy: "visitor" } });
+    expect(turn.lookups[0]).toMatchObject({ status: "skipped", outputs: { outcome: "withheld", askedBy: "visitor" } });
     expect(lookupCounts(chat.metrics)).toEqual([{ outcome: "withheld", asked_by: "visitor" }]);
   });
 
   it("stores a question asked while the run holds a sensitive value as withheld", async () => {
-    const model = modelFor({ structured: stepReply("visitor", "parking at the retreat") });
+    const model = modelFor({ structured: stepReply({ visitor: "parking at the retreat" }) });
     const state = { current: null as RoutineState | null };
     const chat = await harness({
       documents: ["Park behind the main house."],
@@ -418,7 +455,7 @@ describe("ChatService: a routine step looks a fact up before saying it does not 
   });
 
   it("removes a link nobody gave the model from the structured reply's message", async () => {
-    const model = modelFor({ structured: stepReply("none", "", "Book at [our page](https://invented.example/book) today.") });
+    const model = modelFor({ structured: stepReply({}, "Book at [our page](https://invented.example/book) today.") });
     const chat = await harness({ documents: [], chatGateway: model.gateway });
 
     const turn = await chat.ask("I would like to book.");

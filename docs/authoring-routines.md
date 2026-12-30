@@ -630,8 +630,8 @@ way, such as "is there parking?" in the same message as their name. The search
 uses the agent's own sources and retrieval settings, and the reply cites what it
 found. A step that only collects a name or an email searches nothing.
 
-If the search finds nothing, the reply says it doesn't have the fact and asks
-for what the step needs. A visitor's own dates, such as "I'm free between the
+If the documents don't answer it, the reply says it doesn't have the fact and
+asks for what the step needs. A visitor's own dates, such as "I'm free between the
 17th and 27th", reach it as the visitor's words, not as a source, so they are
 never repeated back as the course's. Documents say what you wrote in them: they
 give the dates of an edition, not whether a place is still free.

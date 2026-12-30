@@ -1,4 +1,4 @@
-import type { RoutineStepLookupAskedBy } from "@radioso/conversation-contract";
+import type { RoutineStepLookup, RoutineStepLookupAskedBy } from "@radioso/conversation-contract";
 
 /** The trace stage a routine turn records when its reply asked for a fact. */
 export const ROUTINE_STEP_LOOKUP_STAGE_KIND = "routine_step_lookup";
@@ -11,7 +11,10 @@ export const ROUTINE_STEP_LOOKUP_STAGE_KIND = "routine_step_lookup";
  */
 export type RoutineStepLookupOutcome = "found" | "unsettled" | "empty" | "failed" | "withheld";
 
-/** What a turn keeps of its lookup: never the query, the excerpts, or any value. */
+/** A lookup that is not withheld, so it searches. */
+export type SearchingLookup = Extract<RoutineStepLookup, { query: string }>;
+
+/** What a turn keeps of a lookup: never the query, the excerpts, or any value. */
 export interface RoutineStepLookupRecord {
   outcome: RoutineStepLookupOutcome;
   askedBy: RoutineStepLookupAskedBy;

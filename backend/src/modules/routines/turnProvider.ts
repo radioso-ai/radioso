@@ -557,6 +557,8 @@ export const createRoutineTurnProvider = (
         stepEndingPromptTemplate: loadPromptTemplate("chat/routine-step-ending.md"),
         stepLookupPromptTemplate: loadPromptTemplate("chat/routine-step-lookup.md"),
         stepLookupUnsettledPromptTemplate: loadPromptTemplate("chat/routine-step-lookup-unsettled.md"),
+        stepLookupStepOnlyPromptTemplate: loadPromptTemplate("chat/routine-step-lookup-step-only.md"),
+        stepLookupAnswerPromptTemplate: loadPromptTemplate("chat/routine-step-lookup-answer.md"),
         stepToolResultsPromptTemplate: loadPromptTemplate("chat/routine-step-tool-results.md"),
         contextEvidencePromptTemplate: loadPromptTemplate("chat/routine-step-context-evidence.md"),
         stepSourcesPromptTemplate: loadPromptTemplate("chat/routine-step-sources.md"),

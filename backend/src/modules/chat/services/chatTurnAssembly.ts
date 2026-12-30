@@ -59,7 +59,7 @@ import {
 } from "./conversationTurnInterpreter.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import { RoutineChatModelGateway, type RoutineChatGateway } from "./routines/routineChatModelGateway.js";
-import { routineStepLookupPorts, withRoutineStepLookupStage, type RoutineStepLookupPorts } from "./routines/routineStepLookup.js";
+import { routineStepLookupPorts, withRoutineStepLookupStages, type RoutineStepLookupPorts } from "./routines/routineStepLookup.js";
 import { applyCoverageAssessment, applyCoverageInteractionTrace } from "./coverageSessionProjection.js";
 import { pageReadAwareRoutineRunner, type CommittedPageRead } from "./routines/pageReadAwareRoutineRunner.js";
 import { routineAwaitingDecisionEffects } from "./routines/routinePendingDecision.js";
@@ -463,7 +463,7 @@ export class ChatTurnAssembly {
       });
       return {
         presentation: outcome.presentation,
-        engineTrace: withRoutineStepLookupStage(outcome.result.trace, session),
+        engineTrace: withRoutineStepLookupStages(outcome.result.trace, session),
         actions,
         handoff: outcome.result.handoff,
         operatorNotice: outcome.result.operatorNotice,

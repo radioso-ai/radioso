@@ -58,7 +58,6 @@ export {
   RETRIEVAL_ANSWER_ADAPTER,
   RetrievalAnswerSkillExecutor,
   readRetrievalResult,
-  RETRIEVAL_CONTEXT_SKILL_NAME,
 } from "./services/retrievalAnswerSkillExecutor.js";
 export { skillActsOutsideConversation } from "./services/skillActsOutsideConversation.js";
 export type { ChunkCandidateHydratorPort } from "./infra/chunkCandidateHydrator.js";

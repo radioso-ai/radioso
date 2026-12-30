@@ -1,2 +1,1 @@
-The business's documents were just searched for {{asked}}, and they do not settle it. Say so plainly and briefly in this message, then follow the step instruction(s).
-You may still state a fact the step instruction(s) ask you to give when a retrieved document excerpt states it for the very thing the user is asking about. What an excerpt says about something else is not an answer: never present it as one.
+The business's documents were just searched for {{asked}}, and they do not settle it. Say so plainly and briefly in this message, and put nothing in its place: no estimate, usual figure, or general advice. Then follow the step instruction(s).

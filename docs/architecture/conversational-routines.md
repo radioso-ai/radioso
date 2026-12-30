@@ -832,14 +832,20 @@ When the host offers a lookup (`RoutineGroundedAnswerRenderer.lookUp`), the step
 reply is a structured envelope, head first (`routine-step-lookup.md`):
 `lookupFor` (`none`, `step`, or `visitor`), `lookupQuery`, and `message`.
 Two short notes come before them: what the visitor asks, and what the step has the
-reply tell them. Nothing reads the notes. Naming the fact first is what makes a
-small model search for it instead of answering from general knowledge.
+reply tell them (`userAsks` and `stepTells`). Naming the fact first is what makes
+a small model search for it instead of answering from general knowledge.
 
 | `lookupFor` | What it means | What the visitor gets |
 |---|---|---|
 | `none` | The listed sources give every fact the reply needs, or it needs none. | `message`, streamed and link-guarded as any step reply. |
 | `step` | The step instruction asks for a fact no listed source holds. | The host searches `lookupQuery`. |
 | `visitor` | The visitor's latest message asks for a fact no listed source holds, alongside answering or starting. | The host searches `lookupQuery`. |
+
+A small model notes the visitor's question reliably, but when the step needs a
+fact too, it mostly asks for the step's. So the renderer turns a `step` choice
+beside a noted question into a `visitor` search for the question and the step's
+fact together. One grounded reply then answers the question and does the step.
+When that search would be withheld, the step's fact is searched for alone.
 
 The renderer stops reading the generation once the head asks for a search. With
 excerpts found, the reply is the host's grounded answer for the step, written
@@ -870,7 +876,7 @@ no lookup.
 
 The backend searches through the chat turn's own retrieval path, so the agent's
 source scope, its retrieval settings, and the request's document filters apply.
-It searches `lookupQuery` as written, without query rewriting. The model is told
+It searches the query as written, without query rewriting. The model is told
 to leave personal details out of the query. The renderer withholds a query that
 repeats a sensitive slot's value or a longer word of one, any query on a turn
 that refused a sensitive value, and the visitor's question on a turn whose

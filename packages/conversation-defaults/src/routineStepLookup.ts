@@ -37,10 +37,11 @@ const askableAfter = (unsettled: readonly RoutineStepLookupAskedBy[]): readonly 
   unsettled.length === 0 ? ["step", "visitor"] : ["step"];
 
 /**
- * The reply's object. `userAsks` and `stepTells` are the model's own notes, which nothing reads.
- * Asked only whether to search, a small model answered from general knowledge what the step had it
- * tell; naming that first, it searches. One choice of who to search for, rather than a query for
- * each, for the same reason: given two queries, it left out the step's and made the fact up.
+ * The reply's object. `userAsks` and `stepTells` are the model's own notes. Asked only whether to
+ * search, a small model answered from general knowledge what the step had it tell; naming that
+ * first, it searches. One choice of who to search for, rather than a query for each, for the same
+ * reason: given two queries, it left out the step's and made the fact up. The choice is not relied
+ * on when both need a fact ({@link searchedFor}).
  */
 export const routineStepReplySchema = (unsettled: readonly RoutineStepLookupAskedBy[]): ConversationModelResponseSchema => {
   const properties = {
@@ -62,11 +63,18 @@ interface WantedLookup {
   query: string;
 }
 
+/** A lookup as the reply asked for it, with the question it noted the visitor's message asks. */
+interface AskedLookup extends WantedLookup {
+  userAsks: string;
+}
+
 type LookupHead =
   | { status: "pending" }
   | { status: "invalid" }
   | { status: "reply" }
-  | { status: "lookup"; lookup: WantedLookup };
+  | { status: "lookup"; lookup: AskedLookup };
+
+const trimmedText = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 
 /** What the object's head says, read from as much of it as has arrived. */
 const readLookupHead = (raw: string, askable: readonly RoutineStepLookupAskedBy[]): LookupHead => {
@@ -82,8 +90,10 @@ const readLookupHead = (raw: string, askable: readonly RoutineStepLookupAskedBy[
     return { status: "reply" };
   }
   const askedBy = askable.find((asker) => asker === head.lookupFor);
-  const query = typeof head.lookupQuery === "string" ? head.lookupQuery.trim().slice(0, MAX_QUERY_LENGTH) : "";
-  return askedBy && query ? { status: "lookup", lookup: { askedBy, query } } : { status: "invalid" };
+  const query = trimmedText(head.lookupQuery).slice(0, MAX_QUERY_LENGTH);
+  return askedBy && query
+    ? { status: "lookup", lookup: { askedBy, query, userAsks: trimmedText(head.userAsks) } }
+    : { status: "invalid" };
 };
 
 /** As much of the object's message as has arrived. */
@@ -128,6 +138,25 @@ const isWithheld = (
     || repeatsValue(query, sensitive.values));
 
 /**
+ * The search a reply's lookup runs. When the visitor asks something and the step needs a fact too,
+ * a small model notes the question and then mostly asks for the step's fact, and the question went
+ * unanswered and uncounted. So a noted question is searched for with that fact, as the visitor's:
+ * one grounded reply answers it and does the step. The step's fact is searched for alone when the
+ * question has to be withheld.
+ */
+const searchedFor = (
+  { userAsks, askedBy, query }: AskedLookup,
+  sensitive: RoutineSensitiveContent | undefined,
+): WantedLookup => {
+  const asked = { askedBy, query };
+  if (askedBy === "visitor" || !userAsks) {
+    return asked;
+  }
+  const both: WantedLookup = { askedBy: "visitor", query: `${userAsks}; ${query}`.slice(0, MAX_QUERY_LENGTH) };
+  return isWithheld(both, sensitive) ? asked : both;
+};
+
+/**
  * What the reply is written with. `unsettled` is who asked for what the searches so far did not
  * settle, in the order they ran; empty before any.
  */
@@ -151,9 +180,10 @@ interface LookupEnd {
 
 const lookUpFor = async (
   reply: LookupStepReply,
-  lookup: WantedLookup,
+  asked: AskedLookup,
   unsettled: readonly RoutineStepLookupAskedBy[],
 ): Promise<LookupEnd> => {
+  const lookup = searchedFor(asked, reply.sensitive);
   const { askedBy } = lookup;
   const result = await reply.lookUp(isWithheld(lookup, reply.sensitive) ? { askedBy, withheld: true } : lookup, unsettled);
   if (!result) {

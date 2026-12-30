@@ -26,10 +26,10 @@ const dates: RoutineStep = { id: "dates", kind: "chat", action: "Give the editio
 const stepSteering = [{ action: dates.action!, source: "routine" as const, lifespan: "response" as const }];
 const input: RoutineStepReplyInput = { step: dates, steering: stepSteering, turn };
 
-/** The reply's object: who it asks a search for, the query, and its message. */
-const envelope = (lookup: { visitor?: string; step?: string }, message = ""): string => {
+/** The reply's object: who it asks a search for, the query, its message, and the question it notes. */
+const envelope = (lookup: { visitor?: string; step?: string }, message = "", userAsks = ""): string => {
   const [[lookupFor, lookupQuery] = ["none", ""]] = Object.entries(lookup);
-  return JSON.stringify({ userAsks: "", stepTells: "", lookupFor, lookupQuery, message });
+  return JSON.stringify({ userAsks, stepTells: "", lookupFor, lookupQuery, message });
 };
 /** `text` as a stream of `size`-character deltas. */
 const chunked = (text: string, size = 4): string[] =>
@@ -228,6 +228,46 @@ describe("RoutineStepRenderer fact lookup", () => {
           expect(requests).toHaveLength(2);
         });
       }
+
+      it("searches for the question the reply notes together with the step's fact, when it asks only for the step's", async () => {
+        const { gateway, requests } = gatewayFor(envelope({ step: "winter retreat dates" }, "", " room at the retreat "));
+        const { host, lookups } = hostWith();
+
+        const replied = await reply(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }), input);
+
+        expect(lookups.map(({ lookup }) => lookup)).toEqual([{ askedBy: "visitor", query: "room at the retreat; winter retreat dates" }]);
+        expect(lookups[0]?.input.steering.map((rule) => rule.description)).toContain("routine visitor question");
+        expect(replied.turn).toEqual(found);
+        expect(requests).toHaveLength(1);
+      });
+
+      it("still searches for the step's own fact when the documents do not settle the question the reply noted", async () => {
+        const { gateway } = gatewayFor([
+          envelope({ step: "winter retreat dates" }, "", "room at the retreat"),
+          envelope({ step: "winter retreat dates" }),
+        ]);
+        const { host, lookups } = hostWith(unsettledReply, foundReply);
+
+        const replied = await reply(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }), input);
+
+        expect(lookups.map(({ lookup }) => lookup)).toEqual([
+          { askedBy: "visitor", query: "room at the retreat; winter retreat dates" },
+          { askedBy: "step", query: "winter retreat dates" },
+        ]);
+        expect(replied.turn).toEqual(found);
+      });
+
+      it("searches for the step's fact alone when the question the reply notes is withheld", async () => {
+        const { gateway } = gatewayFor(envelope({ step: "winter retreat dates" }, "", "is it suitable for diabetics"));
+        const { host, lookups } = hostWith();
+
+        await reply(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }), {
+          ...input,
+          sensitive: { slotKeys: ["private"], values: ["type 2 diabetes"], stated: "kept" },
+        });
+
+        expect(lookups.map(({ lookup }) => lookup)).toEqual([{ askedBy: "step", query: "winter retreat dates" }]);
+      });
 
       it("never searches for the visitor's question twice", async () => {
         const { gateway } = gatewayFor(envelope({ visitor: "room at the winter retreat" }));

@@ -1,7 +1,7 @@
 ---
 title: "Conversational Routines"
 description: "The engine-level design of multi-turn flows with slots, steps, guards, terminals, activation ranking, and runtime slot extraction mechanics."
-last_updated: 2026-12-18
+last_updated: 2026-12-30
 ---
 
 # Conversational Routines
@@ -668,9 +668,7 @@ On each turn, before normal skill selection, the engine checks for a routine:
      (`routine-step-sources.md`). A step that carries `skillResults` reads the
      same line naming the values tool steps returned as a source too
      (`routine-step-sources-tool-results.md`). A step with none of them is told
-     so in a sentence of its own (`routine-step-sources-none.md`). A routine chat step runs no
-     retrieval of its own, so on a channel that sends no page, or in `metadata`
-     mode, it usually has neither. A context block rendered into the
+     so in a sentence of its own (`routine-step-sources-none.md`). A context block rendered into the
      instruction, such as `<page_context>` or `<context_variable>`, is part of
      the instruction, and the reply can state what it says. A fact the step
      instruction asks for and does not state itself, such as the edition dates
@@ -682,6 +680,8 @@ On each turn, before normal skill selection, the engine checks for a routine:
      own, not as the course's. A fact the agent stated on an earlier turn from a
      source it no longer has, such as dates from a retrieval answer before the
      routine started, is not a source for the step either.
+   - A chat step looks a fact up before it says it doesn't have it
+     ([Looking a fact up](#looking-a-fact-up)).
    - An ending's text is written for the path its author intended, so its reply
      is told what the run did (`RoutineStepReplyInput.ending`, set by the runner
      on every `terminal` step it lands on). `requestPassedOn` is true when the
@@ -821,6 +821,53 @@ A routine keeps its position and captured values in session state until it
 completes or expires. If an action cannot run — for example, the agent no longer
 holds its capability — the turn fails rather than confirming a success that did
 not happen.
+
+### Looking a fact up
+
+A chat step never tells the visitor it doesn't have a fact until the agent's
+documents have been searched for that fact on the same turn. A turn that needs no
+fact makes one model call for its reply and searches nothing.
+
+When the host offers a lookup (`RoutineGroundedAnswerRenderer.lookUp`), the step
+reply is a structured envelope, head first (`routine-step-lookup.md`):
+`lookupFor` (`none`, `step`, or `visitor`), `lookupQuery`, and `message`.
+
+| `lookupFor` | What it means | What the visitor gets |
+|---|---|---|
+| `none` | The listed sources give every fact the reply needs, or it needs none. | `message`, streamed and link-guarded as any step reply. |
+| `step` | The step instruction asks for a fact no listed source holds. | The host searches `lookupQuery`. |
+| `visitor` | The visitor's latest message asks for a fact no listed source holds, alongside answering or starting. | The host searches `lookupQuery`. |
+
+The renderer stops reading the generation once the head asks for a search. With
+excerpts found, the reply is the host's grounded answer for the step, written
+from the step instruction and the excerpts, with citations. With nothing found,
+it is the plain step reply told it has no documents. A head that doesn't parse, a
+blank message, or a search that fails also gives the plain step reply;
+cancellation rethrows. A turn searches at most once.
+
+The lookup is offered to `chat` steps only. It is not offered to a step that
+presents a tool step's results, on a turn a `retrieval.context` step already
+staged excerpts for, on a turn an unanswered request started, or when the agent
+has retrieval off. A host without the port sends the same prompt as a step with
+no lookup.
+
+The backend searches through the chat turn's own retrieval path, so the agent's
+source scope, its retrieval settings, and the request's document filters apply.
+It searches `lookupQuery` as written, without query rewriting. The model is told
+to leave personal details out of the query, and the renderer drops a query that
+contains a value a sensitive slot holds.
+
+Who asked decides how the turn counts. A `visitor` lookup is a question: its
+coverage verdict is recorded, and a search that finds nothing records
+`unanswered` with `insufficient_evidence`. A `step` lookup leaves the visitor's
+message marked as a routine step reply. A search that finds nothing never hands
+the conversation to a person, because the routine still owns the turn.
+
+The turn trace records one `routine_step_lookup` entry with the outcome
+(`found`, `empty`, `failed`, or `withheld`), who asked, and the excerpt count.
+The counter `routine_step_lookup_total` carries the outcome and `asked_by`. A
+failed search logs `routine_step_lookup_failed` with the workspace and
+conversation ids and the error class.
 
 ### How an ending notifies operators
 
@@ -1209,7 +1256,7 @@ In live streaming chat, what the claim decided also settles how the reply reache
 the visitor (`backend/src/modules/chat/services/routines/routineReplyDelivery.ts`).
 A turn that only moves the routine to its next step streams its reply as the model
 writes it: a slot question, a re-ask, the reworded ask past the re-ask limit, a step
-instruction, or the grounded answer of a step fed by a retrieval skill step. A grounded
+instruction, or the grounded answer of a step fed by a retrieval skill step or a lookup. A grounded
 answer streams through the retrieval renderer's own stream, so its citation gate still
 holds text until the model cites a source. The message and the new step are saved
 together once the reply is complete. A turn that does something durable is saved first
@@ -1281,14 +1328,15 @@ slot-only reading when the retry is unreadable too. The step renderer (`routineS
 `backend/prompts/chat/routine-step-reply.md`, `routine-step-progress.md` on a
 chat step, `routine-step-context-evidence.md` around the visitor's page,
 `routine-step-sources.md` and `routine-step-sources-none.md` for the quoted
-sources the step has, `routine-step-tool-results.md` for what the turn's tool
+sources the step has, `routine-step-lookup.md` where the host offers a lookup, `routine-step-tool-results.md` for what the turn's tool
 steps returned, `routine-step-ending.md` for what the run did on an
 ending, also inside `routine-step-terminal-handoff-with-message.md`, and
 `routine-step-reask.md` with its `-unanswered` or
 `-unreadable` opening and its `-gap`, `-exhausted-gap`, `-missing-slots`, and
 `-exhausted` pieces on a re-ask) writes the reply. A routine turn therefore
 makes two or three model calls, and up to two more when the selector's
-completions come back unreadable, all on the workspace chat model at reasoning
+completions come back unreadable (a lookup that finds something adds a
+grounded answer), all on the workspace chat model at reasoning
 effort `none`, so small wording and layout changes move their behavior a lot.
 Each template reaches the selector or renderer as a template option, so a host
 can replace one, and

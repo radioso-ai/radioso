@@ -269,9 +269,9 @@ const retrievalContextMessages = (turn: TurnContext): ConversationMessage[] => {
 /**
  * The quoted sources a step reply has besides its own instruction (#1717): the excerpts a
  * retrieval step staged, the evidence of the context variables the step references, such
- * as the page the visitor is on, and the values this turn's tool steps returned (#1883). A routine
- * chat step runs no retrieval of its own, so on a turn with none of them it has none, and is told
- * so. A context block rendered into the instruction is part of the instruction, not one of these.
+ * as the page the visitor is on, and the values this turn's tool steps returned (#1883). On a turn
+ * with none of them a step has none, and is told so; where the host can search, its reply may then
+ * ask for a lookup. A context block rendered into the instruction is part of the instruction, not one of these.
  */
 interface StepReplySources {
   retrievedExcerpts: boolean;

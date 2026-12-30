@@ -1,17 +1,31 @@
 import { sql } from "kysely";
 
 import {
-  HAND_OFF_DELIVERY_KINDS,
+  HAND_OFF_NOTICE_KINDS,
+  type HandOffDestination,
+  type HandOffProofFacts,
   type SetupBriefFacts,
   type SetupMaterialFacts,
   type SetupOutcomeFacts,
   type SetupOutcomeFactsStore,
 } from "../../modules/onboarding/contracts/setupOutcomes.js";
+import { latestNoticeOf } from "../../modules/onboarding/domain/handOffDelivery.js";
 import { OPERATOR_TEST_SOURCE_CHANNELS } from "../../shared/domain/conversationSource.js";
 import type { Db } from "../../shared/infra/kysely/types.js";
 import type { AgentRepositoryPort } from "./agentRepository.js";
 import { AgentLiveSurfaceRepository } from "./agentLiveSurfaceRepository.js";
 import { visitorConversationsOf } from "./visitorConversations.js";
+
+/** What the delivery log is read for: one agent's hand-offs to the destination they go to now. */
+interface HandOffScope {
+  readonly workspaceId: string;
+  readonly agentId: string;
+  readonly destination: HandOffDestination;
+}
+
+const RECEIVED_EMAIL_LIMIT = 25;
+const WEBHOOK_DELIVERED_LIMIT = 10;
+const NOTICE_ROW_LIMIT = 10;
 
 /**
  * The rows the five setup outcomes are read from. Each read names the workspace, and the agent where
@@ -27,7 +41,7 @@ export class SetupOutcomeFactsRepository implements SetupOutcomeFactsStore {
     this.live = new AgentLiveSurfaceRepository(db, agents);
   }
 
-  async read(workspaceId: string): Promise<SetupOutcomeFacts> {
+  async read(workspaceId: string, destinationOf: (agentId: string) => Promise<HandOffDestination>): Promise<SetupOutcomeFacts> {
     const { agentId, brief } = await this.setupAgent(workspaceId);
     const workspaceHasPublishedAgent = await this.hasPublishedAgent(workspaceId);
     if (agentId === null) {
@@ -35,21 +49,21 @@ export class SetupOutcomeFactsRepository implements SetupOutcomeFactsStore {
         agentId: null,
         brief: null,
         material: await this.material(workspaceId, null),
-        latestHandOffDelivery: null,
+        handOff: { receivedEmails: [], webhookDelivered: [], latestNotice: null },
         live: { published: false, hasPublicDoor: false },
         workspaceHasPublishedAgent,
         hasFirstConversation: false,
         hasProductionConversation: await this.hasProductionConversation(workspaceId),
       };
     }
-    const [material, latestHandOffDelivery, live, hasFirstConversation, hasProductionConversation] = await Promise.all([
+    const [material, handOff, live, hasFirstConversation, hasProductionConversation] = await Promise.all([
       this.material(workspaceId, brief?.id ?? null),
-      this.latestHandOffDelivery(workspaceId, agentId),
+      destinationOf(agentId).then((destination) => this.handOffProof({ workspaceId, agentId, destination })),
       this.live.read({ workspaceId, agentId }),
       this.hasVisitorConversation(workspaceId, agentId),
       this.hasProductionConversation(workspaceId),
     ]);
-    return { agentId, brief, material, latestHandOffDelivery, live, workspaceHasPublishedAgent, hasFirstConversation, hasProductionConversation };
+    return { agentId, brief, material, handOff, live, workspaceHasPublishedAgent, hasFirstConversation, hasProductionConversation };
   }
 
   /** The open brief's agent, else the workspace's default agent, else none. */
@@ -103,26 +117,89 @@ export class SetupOutcomeFactsRepository implements SetupOutcomeFactsStore {
   }
 
   /**
-   * The latest notice a visitor's conversation with this agent produced; the owner's own test
-   * conversations send none. It reads the notice's mail: a webhook row is not "the mail went out".
+   * Where this agent's hand-offs went and whether they got there, for the destination they go to
+   * now. Every read starts at `notification_deliveries_agent_idx` (the agent first) and ends at a
+   * LIMIT. The walk over one agent's rows is not bounded when the proof is rare or old: a partial
+   * index on `(agent_id, created_at DESC, id DESC) WHERE kind = 'test' OR channel = 'webhook'` is
+   * the way to bound it, when an agent's log grows large enough to need one.
    */
-  private async latestHandOffDelivery(workspaceId: string, agentId: string): Promise<string | null> {
-    const row = await this.db
+  private async handOffProof(scope: HandOffScope): Promise<HandOffProofFacts> {
+    const queries = this.handOffQueries(scope);
+    const [received, webhooks, notices] = await Promise.all([
+      queries.received?.execute() ?? [],
+      queries.webhookDelivered?.execute() ?? [],
+      queries.latestNotice?.execute() ?? [],
+    ]);
+    const latest = latestNoticeOf(notices.map((row) => ({ requestId: row.request_id, outcome: row.outcome, channel: row.channel === "webhook" ? "webhook" as const : "email" as const })));
+    return {
+      receivedEmails: received.flatMap((row) => row.recipient_email === null ? [] : [row.recipient_email.toLowerCase()]),
+      webhookDelivered: webhooks.flatMap((row) => row.webhook_host === null ? [] : [{ host: row.webhook_host, at: new Date(row.proof_at) }]),
+      latestNotice: latest === null ? null : { outcome: latest.outcome, channel: latest.channel },
+    };
+  }
+
+  /**
+   * The three reads, unexecuted, so a test can plan the very queries production runs. A read the
+   * destination makes pointless (no address, no webhook) is null.
+   */
+  handOffQueries({ workspaceId, agentId, destination }: HandOffScope) {
+    const emails = [...new Set(destination.emails.map((email) => email.trim().toLowerCase()))];
+    const host = destination.webhookHost;
+    const { changedAt } = destination;
+    const base = () => this.db
       .selectFrom("notification_deliveries as nd")
-      .innerJoin("conversations as c", "c.id", "nd.conversation_id")
-      .select("nd.outcome")
-      .where("nd.workspace_id", "=", workspaceId)
       .where("nd.agent_id", "=", agentId)
-      .where("nd.kind", "in", HAND_OFF_DELIVERY_KINDS)
-      .where("nd.channel", "=", "email")
-      .where("c.workspace_id", "=", workspaceId)
-      .where("c.purpose", "=", "production")
+      .where("nd.workspace_id", "=", workspaceId);
+
+    // Real notices count through a production conversation; a test notice has none.
+    const forAgent = () => base()
+      .leftJoin("conversations as c", "c.id", "nd.conversation_id")
+      .where("nd.kind", "in", HAND_OFF_NOTICE_KINDS)
+      .where((eb) => eb.or([
+        eb("nd.kind", "=", "test"),
+        eb.and([eb("c.workspace_id", "=", workspaceId), eb("c.purpose", "=", "production")]),
+      ]));
+
+    const received = emails.length === 0 ? null : base()
+      .select("nd.recipient_email")
+      .where("nd.kind", "=", "test")
+      .where("nd.received_at", "is not", null)
+      .where("nd.recipient_email", "in", emails)
       .orderBy("nd.created_at", "desc")
       .orderBy("nd.id", "desc")
-      .limit(1)
-      .executeTakeFirst();
-    if (!row) return null;
-    return row.outcome;
+      .limit(RECEIVED_EMAIL_LIMIT);
+
+    // A real notice posts through its conversation's pinned release, so it proves the destination
+    // only if that release was published after the change as well as the notice being created.
+    const webhookDelivered = host === null ? null : forAgent()
+      .leftJoin("agent_revisions as r", "r.id", "c.agent_revision_id")
+      .select(sql<Date>`least(nd.created_at, coalesce(r.published_at, nd.created_at))`.as("proof_at"))
+      .select("nd.webhook_host")
+      .where("nd.channel", "=", "webhook")
+      .where("nd.outcome", "=", "sent")
+      .where("nd.webhook_host", "=", host)
+      .$if(changedAt !== null, (query) => query
+        // The plain bound lets the index walk stop at the change; the release bound is the exact rule.
+        .where("nd.created_at", ">", changedAt)
+        .where(sql<boolean>`least(nd.created_at, coalesce(r.published_at, nd.created_at)) > ${changedAt}`))
+      .orderBy("nd.created_at", "desc")
+      .orderBy("nd.id", "desc")
+      .limit(WEBHOOK_DELIVERED_LIMIT);
+
+    const latestNotice = emails.length === 0 && host === null ? null : forAgent()
+      .select(["nd.request_id", "nd.outcome", "nd.channel"])
+      // A notice from before the destination last changed says nothing about where it goes now,
+      // even when the host or address is the same as it was before an edit.
+      .$if(changedAt !== null, (query) => query.where("nd.created_at", ">", changedAt))
+      .where((eb) => eb.or([
+        ...(emails.length > 0 ? [eb.and([eb("nd.channel", "=", "email"), eb("nd.recipient_email", "in", emails)])] : []),
+        ...(host !== null ? [eb.and([eb("nd.channel", "=", "webhook"), eb("nd.webhook_host", "=", host)])] : []),
+      ]))
+      .orderBy("nd.created_at", "desc")
+      .orderBy("nd.id", "desc")
+      .limit(NOTICE_ROW_LIMIT);
+
+    return { received, webhookDelivered, latestNotice };
   }
 
   /** The first-conversation rule's definition of a counted conversation (`visitorConversationsOf`), as a yes or no. */

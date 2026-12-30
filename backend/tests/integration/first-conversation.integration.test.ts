@@ -153,14 +153,37 @@ describeIntegration("the first conversation (Postgres)", () => {
       expect(await conversations.facts({ workspaceId, agentId, conversationId })).toMatchObject({ latestDelivery: "sent", latestDeliveryRecipient: "maya@stillwater.example" });
     });
 
-    it("reads the notice's mail, not a later webhook row", async () => {
+    it("reads the conversation's rows across both channels, a delivered webhook counting as sent to its host", async () => {
       const conversationId = await insertConversation({ channel: "anonymous", messages: replied });
       await insertDelivery(conversationId, "not_dispatched", "2026-09-04T10:00:00Z", "handoff", agentId, "maya@stillwater.example");
       await database.query(
         "INSERT INTO notification_deliveries (workspace_id, agent_id, conversation_id, request_id, kind, channel, webhook_host, outcome, created_at) VALUES ($1,$2,$3,$4,'handoff','webhook','hooks.example','sent','2026-09-04T10:05:00Z')",
         [workspaceId, agentId, conversationId, randomUUID()],
       );
-      expect(await conversations.facts({ workspaceId, agentId, conversationId })).toMatchObject({ latestDelivery: "not_dispatched", latestDeliveryRecipient: "maya@stillwater.example" });
+      expect(await conversations.facts({ workspaceId, agentId, conversationId })).toMatchObject({ latestDelivery: "sent", latestDeliveryRecipient: "hooks.example" });
+    });
+
+    it("reports one notice as sent when its webhook went out though its mail was only recorded", async () => {
+      const conversationId = await insertConversation({ channel: "anonymous", messages: replied });
+      const requestId = randomUUID();
+      await database.query(
+        "INSERT INTO notification_deliveries (workspace_id, agent_id, conversation_id, request_id, kind, recipient_email, outcome, created_at) VALUES ($1,$2,$3,$4,'handoff','maya@stillwater.example','not_dispatched','2026-09-05T10:00:01Z')",
+        [workspaceId, agentId, conversationId, requestId],
+      );
+      await database.query(
+        "INSERT INTO notification_deliveries (workspace_id, agent_id, conversation_id, request_id, kind, channel, webhook_host, outcome, created_at) VALUES ($1,$2,$3,$4,'handoff','webhook','hooks.example','sent','2026-09-05T10:00:00Z')",
+        [workspaceId, agentId, conversationId, requestId],
+      );
+      expect(await conversations.facts({ workspaceId, agentId, conversationId })).toMatchObject({ latestDelivery: "sent", latestDeliveryRecipient: "hooks.example" });
+    });
+
+    it("reports a webhook that failed as a failed notice", async () => {
+      const conversationId = await insertConversation({ channel: "anonymous", messages: replied });
+      await database.query(
+        "INSERT INTO notification_deliveries (workspace_id, agent_id, conversation_id, request_id, kind, channel, webhook_host, outcome) VALUES ($1,$2,$3,$4,'handoff','webhook','hooks.example','failed')",
+        [workspaceId, agentId, conversationId, randomUUID()],
+      );
+      expect(await conversations.facts({ workspaceId, agentId, conversationId })).toMatchObject({ latestDelivery: "failed", latestDeliveryRecipient: "hooks.example" });
     });
 
     it("reports a conversation with no routine and no delivery as exactly that", async () => {
@@ -253,7 +276,7 @@ describeIntegration("the first conversation (Postgres)", () => {
       const jobs = new RecordingJobQueue();
       const setup = new SetupOutcomesService({
         facts: new SetupOutcomeFactsRepository(database.kysely, new AgentRepository(database.kysely)),
-        handOff: { hasDestination: async () => true },
+        handOff: { describe: async () => ({ emails: ["owner@stillwater.example"], emailsFromOwner: true, webhookHost: null, changedAt: null, via: "workspace_owner" }) },
       });
       const service = new OnboardingService({
         briefs, progress: new FakeSourceProgress(), websites: { crawlingEnabled: false, register: async () => { throw new Error("no site here"); } },

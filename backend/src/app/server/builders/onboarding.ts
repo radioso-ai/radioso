@@ -4,8 +4,9 @@ import { buildOnboardingComposition, type OnboardingCompositionInput } from "../
 import { buildJobDescriptionService, type JobDescriptionCompositionInput } from "../../composition/onboardingBundleApply.js";
 import { createCopilotWorkspaceAccountResolver } from "../../composition/copilotToolCatalog.js";
 import { buildOnboardingCopilot, createOnboardingThreadMessages, onboardingBundleProposals } from "../../composition/onboardingCopilot.js";
-import { buildAgentLiveSurface, buildSetupOutcomesReader } from "../../composition/setupOutcomes.js";
+import { buildAgentLiveSurface, buildHandOffDestinationPort, buildJobDescriptionHandOff, buildSetupOutcomesReader } from "../../composition/setupOutcomes.js";
 import type { CrawlerPort } from "../../../modules/agentWizard/public.js";
+import { AgentSkillRepository } from "../../../modules/agentSkills/repository.js";
 import { createOnboardingBundleProposalAdapter } from "../../../modules/operatorCopilot/public.js";
 import { assertPublicWebsiteUrl, createRadiosoSiteUrlDiscovery } from "../../../modules/websiteCrawler/public.js";
 import { createRewriteTierStructuredInferenceFactory } from "../../../shared/infra/llm/contextualGateways.js";
@@ -36,7 +37,17 @@ export const buildOnboardingServices = (input: {
   logger: AppLogger;
 }) => {
   const { infrastructure, repositories } = input;
+  const contactDeliveryResolver = buildContactDeliveryResolver(infrastructure.database);
+  const setupOutcomes = buildSetupOutcomesReader({
+    database: infrastructure.database,
+    agentRepository: repositories.agentRepository,
+    contactDeliveryResolver,
+  });
   const jobDescription = buildJobDescriptionService({
+    handOff: buildJobDescriptionHandOff({
+      destination: buildHandOffDestinationPort({ resolver: contactDeliveryResolver, skills: new AgentSkillRepository(infrastructure.database.kysely) }),
+      outcomes: setupOutcomes,
+    }),
     db: infrastructure.database.kysely,
     queue: input.queue,
     agentRepositoryOn: repositories.agentRepositoryOn,
@@ -64,11 +75,7 @@ export const buildOnboardingServices = (input: {
     executions: input.executions,
     starterPackDraftService: input.starterPack.starterPackDraftService,
     inference: createRewriteTierStructuredInferenceFactory({ resolver: input.resolver }, infrastructure.usageEventRecorder),
-    setupOutcomes: buildSetupOutcomesReader({
-      database: infrastructure.database,
-      agentRepository: repositories.agentRepository,
-      contactDeliveryResolver: buildContactDeliveryResolver(infrastructure.database),
-    }),
+    setupOutcomes,
     metrics: infrastructure.metricsRegistry,
     telemetry: infrastructure.telemetryService,
     logger: input.logger,

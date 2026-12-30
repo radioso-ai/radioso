@@ -8,6 +8,7 @@ import { LAUNCH_COPY_DE, LAUNCH_COPY_EN } from './copy-launch'
  */
 
 type OutcomeId = SetupOutcome['id']
+type HandOffTarget = NonNullable<NonNullable<SetupOutcome['detail']>['to']>
 type OutcomeDetailKind = NonNullable<SetupOutcome['detail']>['kind']
 
 const englishOrdinal = (value: number): string => {
@@ -41,11 +42,21 @@ const ONBOARDING_COPY_EN = {
     notice_sent: 'Notice sent. Not confirmed yet.',
     mail_not_sent: "This server can't send mail yet",
     notice_refused: 'The last notice was not sent',
+    received: 'Test notice received',
+    webhook_delivered: 'Delivered to your webhook',
+    inbox_only: 'Inbox only, your choice',
     no_public_door: 'Published. The chat link and the embed are off.',
     unconfirmed: 'Someone used the chat',
     by_operator: 'You tested it',
     by_visitor: 'A visitor used it',
   } satisfies Record<OutcomeDetailKind, string>,
+  destinationOnly: {
+    owner: 'Notices go to you. Not tested yet.',
+    owner_and_webhook: 'Notices go to you and your webhook. Not tested yet.',
+    recipients: 'Notices go to the recipients you set. Not tested yet.',
+    recipients_and_webhook: 'Notices go to the recipients you set and your webhook. Not tested yet.',
+    webhook: 'Notices go to your webhook. Not tested yet.',
+  } satisfies Record<HandOffTarget, string>,
   pagesRead: (ready: number, known: number) => `${ready} of ${known} pages read`,
   pagesReadDone: (count: number) => (count === 1 ? '1 page read' : `${count} pages read`),
   filesRead: (ready: number, total: number) => `${ready} of ${total} ${total === 1 ? 'file' : 'files'} read`,
@@ -178,10 +189,20 @@ const ONBOARDING_COPY_DE: OnboardingCopy = {
     notice_sent: 'Nachricht gesendet. Noch nicht bestätigt.',
     mail_not_sent: 'Dieser Server kann noch keine E-Mails senden',
     notice_refused: 'Die letzte Nachricht wurde nicht gesendet',
+    received: 'Testnachricht erhalten',
+    webhook_delivered: 'An Ihren Webhook zugestellt',
+    inbox_only: 'Nur der Posteingang, Ihre Wahl',
     no_public_door: 'Veröffentlicht. Chat-Link und Einbettung sind aus.',
     unconfirmed: 'Jemand hat den Chat benutzt',
     by_operator: 'Sie haben es getestet',
     by_visitor: 'Ein Besucher hat es benutzt',
+  },
+  destinationOnly: {
+    owner: 'Nachrichten gehen an Sie. Noch nicht getestet.',
+    owner_and_webhook: 'Nachrichten gehen an Sie und Ihren Webhook. Noch nicht getestet.',
+    recipients: 'Nachrichten gehen an die Empfänger, die Sie festgelegt haben. Noch nicht getestet.',
+    recipients_and_webhook: 'Nachrichten gehen an die Empfänger, die Sie festgelegt haben, und Ihren Webhook. Noch nicht getestet.',
+    webhook: 'Nachrichten gehen an Ihren Webhook. Noch nicht getestet.',
   },
   pagesRead: (ready, known) => `${ready} von ${known} Seiten gelesen`,
   pagesReadDone: (count) => (count === 1 ? '1 Seite gelesen' : `${count} Seiten gelesen`),

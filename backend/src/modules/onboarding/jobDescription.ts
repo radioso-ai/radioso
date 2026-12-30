@@ -5,6 +5,7 @@ import type {
   JobDescriptionAgentFacts,
   JobDescriptionApplyResult,
   JobDescriptionDraft,
+  JobDescriptionHandOffReader,
   JobDescriptionMembers,
   JobDescriptionUnitOfWork,
   OnboardingBundle,
@@ -15,13 +16,17 @@ import { onboardingJobRequests } from "./jobs.js";
 interface JobDescriptionServiceDependencies {
   readonly briefs: Pick<BriefStore, "find" | "listSlots">;
   readonly agents: JobDescriptionAgentFacts;
+  /** Where notices go and whether that is tested, shown on the hand-off item of a draft. */
+  readonly handOff?: JobDescriptionHandOffReader;
   readonly unitOfWork: JobDescriptionUnitOfWork;
   readonly telemetry?: Pick<TelemetryService, "emit"> | null;
+  readonly logger?: { warn(payload: Record<string, unknown>, message: string): void };
 }
 
 interface Read {
   readonly brief: BriefRecord;
   readonly members: JobDescriptionMembers;
+  readonly facts: Parameters<typeof readJobDescription>[0];
   readonly reading: JobDescriptionReading;
 }
 
@@ -32,10 +37,16 @@ interface Read {
 export class JobDescriptionService implements OnboardingBundle {
   constructor(private readonly deps: JobDescriptionServiceDependencies) {}
 
-  async draft(input: { workspaceId: string; briefId: string }): Promise<JobDescriptionDraft> {
+  /**
+   * `forDisplay` is the propose and offer path: a ready draft then also says where notices go. A
+   * hand-off that cannot be read leaves that line out and never fails the draft.
+   */
+  async draft(input: { workspaceId: string; briefId: string }, options: { forDisplay?: boolean } = {}): Promise<JobDescriptionDraft> {
     const read = await this.require(input);
     if (read.reading.state !== "ready") return read.reading;
-    return { state: "ready", payload: read.reading.payload, versionToken: jobDescriptionToken(read.members) };
+    const reading = options.forDisplay ? await this.withHandOff(read) : read.reading;
+    if (reading.state !== "ready") return reading;
+    return { state: "ready", payload: reading.payload, versionToken: jobDescriptionToken(read.members) };
   }
 
   async versionToken(input: { workspaceId: string; briefId: string }): Promise<string> {
@@ -101,6 +112,18 @@ export class JobDescriptionService implements OnboardingBundle {
     };
   }
 
+  private async withHandOff(read: Read): Promise<JobDescriptionReading> {
+    if (!this.deps.handOff) return read.reading;
+    const { brief } = read;
+    try {
+      const handOff = await this.deps.handOff.read({ workspaceId: brief.workspaceId, agentId: brief.agentId });
+      return readJobDescription({ ...read.facts, handOff });
+    } catch (error) {
+      this.deps.logger?.warn({ workspaceId: brief.workspaceId, briefId: brief.id, errorClass: error instanceof Error ? error.constructor.name : "non_error" }, "onboarding_job_description_hand_off_unavailable");
+      return read.reading;
+    }
+  }
+
   private async require(input: { workspaceId: string; briefId: string }): Promise<Read> {
     const read = await this.read(input);
     if (!read) throw notFound("Onboarding brief not found");
@@ -118,6 +141,7 @@ export class JobDescriptionService implements OnboardingBundle {
     return {
       brief,
       members: { brief: { id: brief.id, version: brief.version, agentLanguage: brief.agentLanguage }, agent: agent.members },
+      facts: { brief, slots, agent },
       reading: readJobDescription({ brief, slots, agent }),
     };
   }

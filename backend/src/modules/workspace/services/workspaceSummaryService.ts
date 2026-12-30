@@ -127,7 +127,7 @@ const projectSetup = (
     shouldShowFirstRun: snapshot.onboardingState === "eligible" || snapshot.onboardingState === "open",
     hasDirectivesOrRoutines: flags.hasDirectivesOrRoutines,
     hasNotifyDestination: handOff !== undefined && handOff.detail?.kind !== "no_hand_off",
-    hasNotifyDeliveryConfirmed: handOff?.detail?.kind === "notice_sent",
+    hasNotifyDeliveryConfirmed: handOff?.detail?.kind === "notice_sent" || handOff?.detail?.kind === "received" || handOff?.detail?.kind === "webhook_delivered",
     hasCredential: flags.hasCredential,
     agentId: snapshot.agentId,
     outcomes: [...snapshot.outcomes],

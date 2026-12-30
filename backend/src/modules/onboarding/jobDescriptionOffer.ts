@@ -53,7 +53,7 @@ type OfferOutcome = "posted" | "not_ready" | "card_open" | "failed";
 export const createJobDescriptionOffer = (deps: JobDescriptionOfferDependencies): JobDescriptionOffer => {
   const offerOnce = async (brief: BriefRecord & { readonly copilotConversationId: string }): Promise<OfferOutcome> => {
     const ref = { workspaceId: brief.workspaceId, briefId: brief.id };
-    const draft = await deps.jobDescription.draft(ref);
+    const draft = await deps.jobDescription.draft(ref, { forDisplay: true });
     if (draft.state !== "ready") return "not_ready";
     if ((await deps.openCard(ref)) !== null) return "card_open";
     const { payload, versionToken } = draft;

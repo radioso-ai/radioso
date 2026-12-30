@@ -17,8 +17,8 @@ const COMPLETE = setupSignals({
 const written = (greeting: string, suggestions: Array<{ id: string; text: string }>) => JSON.stringify({ greeting, suggestions });
 const FRESH_REPLY = written("Hello", [
   { id: "material_read", text: "Add your material" },
+  { id: "hand_off_tested", text: "Test the hand-off" },
   { id: "live", text: "Go live" },
-  { id: "first_conversation", text: "Ask a first question" },
 ]);
 
 const harness = (state: Summary, reply: string | null | (() => string) = FRESH_REPLY, options: { now?: () => Date; terminatedReason?: string } = {}) => {
@@ -58,20 +58,20 @@ describe("Ray empty state", () => {
   it("offers only the next open outcomes on a fresh workspace, each deep-linked", async () => {
     const { get, runStreaming } = harness(FRESH, written("Let's pick up your setup.", [
       { id: "material_read", text: "Add your material" },
+      { id: "hand_off_tested", text: "Test the hand-off" },
       { id: "live", text: "Go live" },
-      { id: "first_conversation", text: "Ask a first question" },
     ]));
     const state = await get();
 
-    expect(offeredIds(runStreaming.mock.calls[0][0])).toEqual(["material_read", "live", "first_conversation"]);
+    expect(offeredIds(runStreaming.mock.calls[0][0])).toEqual(["material_read", "hand_off_tested", "live"]);
     expect(state).toEqual({
       phase: "setup",
       firstConversationHappened: false,
       greeting: "Let's pick up your setup.",
       suggestions: [
         { kind: "setup_outcome", outcome: "material_read", text: "Add your material", href: "/w/acme/knowledge" },
+        { kind: "setup_outcome", outcome: "hand_off_tested", text: "Test the hand-off", href: "/w/acme/agents?tab=behavior&anchor=assistant-skills" },
         { kind: "setup_outcome", outcome: "live", text: "Go live", href: "/w/acme/agents?tab=channels&anchor=web-chat" },
-        { kind: "setup_outcome", outcome: "first_conversation", text: "Ask a first question", href: "/w/acme/agents?tab=channels&anchor=web-chat" },
       ],
     });
   });
@@ -93,14 +93,14 @@ describe("Ray empty state", () => {
     ]));
     const state = await get();
 
-    expect(offeredIds(runStreaming.mock.calls[0][0])).toEqual(["live", "first_conversation"]);
-    expect(state.suggestions.map((suggestion) => suggestion.kind === "setup_outcome" ? suggestion.outcome : suggestion.intent)).toEqual(["live", "first_conversation"]);
+    expect(offeredIds(runStreaming.mock.calls[0][0])).toEqual(["hand_off_tested", "live", "first_conversation"]);
+    expect(state.suggestions.map((suggestion) => suggestion.kind === "setup_outcome" ? suggestion.outcome : suggestion.intent)).toEqual(["hand_off_tested", "live", "first_conversation"]);
   });
 
   it("does not offer an outcome the operator skipped", async () => {
     const { get, runStreaming } = harness(setupSignals({ readyDocuments: true, skippedOutcomes: ["live"] }));
     await get();
-    expect(offeredIds(runStreaming.mock.calls[0][0])).toEqual(["first_conversation"]);
+    expect(offeredIds(runStreaming.mock.calls[0][0])).toEqual(["hand_off_tested", "first_conversation"]);
   });
 
   it("moves to the open-ended tail once setup is complete, with no links and no setup step offered", async () => {

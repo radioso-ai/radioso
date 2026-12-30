@@ -246,7 +246,7 @@ the case genuinely needs to exist.
 
 Ray is told where the workspace's setup stands on every turn, through a context contributor that
 reads the same port as `workspace_setup_state`. A case that names a `setupState` (`fresh`,
-`partly_set_up`, `complete`, or `dismissed_before_first_conversation`) runs under the fixture of
+`partly_set_up`, `complete`, `dismissed_before_first_conversation`, or `hand_off_sent_unconfirmed`) runs under the fixture of
 that name, in both fidelities, because a live workspace holds whatever state it holds and could not
 stand in for a fresh one. The fixtures go through the real contributor, so a case cannot assert a
 state the product would not derive.

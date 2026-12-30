@@ -5,6 +5,7 @@ import { canonicalLocaleTagOf, DEFAULT_AGENT_LOCALE_FALLBACK, localeTagOfLanguag
 import type { BriefRecord, BriefSlotRecord } from "../contracts/briefs.js";
 import type {
   JobDescriptionAgentState,
+  JobDescriptionHandOff,
   JobDescriptionItem,
   JobDescriptionMembers,
   JobDescriptionPayload,
@@ -24,6 +25,8 @@ interface JobDescriptionFacts {
   readonly brief: Pick<BriefRecord, "id" | "version" | "agentLanguage" | "operatorLanguage" | "signedAt">;
   readonly slots: readonly BriefSlotRecord[];
   readonly agent: Pick<JobDescriptionAgentState, "name" | "assistantDefaultLocale" | "published" | "members">;
+  /** Where notices go and whether that is tested; absent when the reading is not for display. */
+  readonly handOff?: JobDescriptionHandOff;
 }
 
 type Slot<K extends SlotKey> = { readonly record: BriefSlotRecord; readonly value: SlotValue<K> | null };
@@ -109,7 +112,7 @@ const greetingOf = (voice: JobDescriptionContent["voice"], language: string | nu
 
 const ruleKey = (rule: Rule): string => `rule:${rule.itemKey}`;
 
-const itemsOf = (content: Omit<JobDescriptionContent, "payload">, taken: JobDescriptionAgentState["members"]): JobDescriptionItem[] => {
+const itemsOf = (content: Omit<JobDescriptionContent, "payload">, taken: JobDescriptionAgentState["members"], handOff: JobDescriptionHandOff | undefined): JobDescriptionItem[] => {
   const { voice, greeting, language, neverList, routine, notes } = content;
   const keptRules = (neverList?.value?.items ?? []).filter((rule) => rule.kept);
   const notesItems = notes?.record.status === "settled" ? notes.value?.items ?? [] : [];
@@ -134,7 +137,11 @@ const itemsOf = (content: Omit<JobDescriptionContent, "payload">, taken: JobDesc
     ...(notesItems.length > 0
       ? [item({ itemKey: "notes", kind: "notes", lifecycle: "live", excludable: true, origin: "operator", exactText: notesItems.map((note) => note.text).join("\n\n") })]
       : []),
-    item({ itemKey: "hand_off", kind: "hand_off", lifecycle: "fixed", excludable: false }),
+    item({
+      itemKey: "hand_off", kind: "hand_off", lifecycle: "fixed", excludable: false,
+      line: handOff && handOff.places.length > 0 ? handOff.places.join(", ") : null,
+      ...(handOff ? { handOffTested: handOff.tested, handOffCheckedAt: handOff.checkedAt.toISOString() } : {}),
+    }),
   ];
 };
 
@@ -184,7 +191,7 @@ export const readJobDescription = (facts: JobDescriptionFacts): JobDescriptionRe
     presentation: { agentPublished: facts.agent.published, routineDrafted: content.routine?.value != null },
     briefId: facts.brief.id,
     briefVersion: facts.brief.version,
-    items: itemsOf(content, facts.agent.members),
+    items: itemsOf(content, facts.agent.members, facts.handOff),
   };
   return { state: "ready", payload, content: { ...content, payload } };
 };

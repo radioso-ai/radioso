@@ -346,6 +346,9 @@ components:
                 - notice_sent
                 - mail_not_sent
                 - notice_refused
+                - received
+                - webhook_delivered
+                - inbox_only
                 - no_public_door
                 - unconfirmed
                 - by_operator
@@ -362,6 +365,24 @@ components:
               type: string
               format: uuid
               description: "With kind processing_file: the document still being read."
+            to:
+              type: string
+              enum:
+                - owner
+                - owner_and_webhook
+                - recipients
+                - recipients_and_webhook
+                - webhook
+              description: "With kind destination_only: where notices go. owner is mail to the workspace owner, recipients is mail to the addresses set on the agent, either with _and_webhook when a webhook is set too, and webhook is a webhook with no address to mail."
+            reason:
+              type: string
+              enum:
+                - skipped_unconfirmed
+                - skipped_revoked
+                - skipped_suppressed
+                - skipped_cap
+                - failed
+              description: "With kind notice_refused: why the notice was not sent."
           required:
             - kind
           description: A typed description of what the outcome looks like now; null when the state says it all.
@@ -414,7 +435,7 @@ components:
         hasNotifyDeliveryConfirmed:
           type: boolean
           deprecated: true
-          description: "Deprecated: computed from the setup outcomes. True when the latest hand-off notice was sent."
+          description: "Deprecated: computed from the setup outcomes. True when hand-off tested reads notice_sent, received, or webhook_delivered: the latest notice to the current destination went out, or was confirmed or delivered."
         hasCredential:
           type: boolean
         agentId:

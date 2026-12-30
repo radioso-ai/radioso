@@ -52,7 +52,7 @@ const planRows = (brief: OnboardingBrief, copy: OnboardingCopy): PlanRow[] => OU
   const state = outcome?.state ?? 'todo'
   const detail = id === 'material_read' && brief.sources.length > 0
     ? materialDetail(brief, copy)
-    : outcome?.detail ? copy.outcomeDetails[outcome.detail.kind] : null
+    : outcome?.detail ? (outcome.detail.kind === 'destination_only' && outcome.detail.to ? copy.destinationOnly[outcome.detail.to] : copy.outcomeDetails[outcome.detail.kind]) : null
   return { id, label: copy.outcomes[id], state, detail }
 })
 

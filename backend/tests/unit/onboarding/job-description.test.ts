@@ -95,6 +95,21 @@ describe("the job description's items", () => {
     ]);
   });
 
+  it("words the hand-off by where notices go and whether a test proved it, never by a URL", () => {
+    const checkedAt = new Date("2026-12-21T10:00:00Z");
+    const withHandOff = (handOff: { places: string[]; tested: boolean }) => {
+      const draft = readJobDescription({ brief, slots: signedSlots(), agent, handOff: { ...handOff, checkedAt } });
+      if (draft.state !== "ready") throw new Error(draft.state);
+      return draft.payload.items.find((entry) => entry.kind === "hand_off");
+    };
+    expect(withHandOff({ places: ["maya@stillwater.example", "hooks.stillwater.example"], tested: true })).toMatchObject({
+      line: "maya@stillwater.example, hooks.stillwater.example", handOffTested: true, handOffCheckedAt: "2026-12-21T10:00:00.000Z",
+    });
+    expect(withHandOff({ places: [], tested: false })).toMatchObject({ line: null, handOffTested: false });
+    // A reading that is not for display carries no claim about the hand-off.
+    expect(ready().payload.items.find((entry) => entry.kind === "hand_off")).not.toHaveProperty("handOffTested");
+  });
+
   it("words a rule by what it says, never by the machine name of its directive", () => {
     const { payload } = ready();
     const rules = payload.items.filter((item) => item.kind === "rule");
@@ -302,9 +317,11 @@ describe("JobDescriptionService", () => {
       }),
     };
     const telemetry = { emit: vi.fn(async () => null) };
-    const service = new JobDescriptionService({ briefs, agents, unitOfWork, telemetry });
+    const logger = { warn: vi.fn() };
+    const handOff = { read: vi.fn(async () => ({ places: ["maya@stillwater.example"], tested: true, checkedAt: new Date("2026-12-21T10:00:00Z") })) };
+    const service = new JobDescriptionService({ briefs, agents, unitOfWork, telemetry, handOff, logger });
     const setAgent = (overrides: Partial<JobDescriptionAgentState["members"]>) => { state = agentState(overrides); };
-    return { briefs, brief: record, service, unitOfWork, signings, telemetry, setAgent };
+    return { briefs, brief: record, service, unitOfWork, signings, telemetry, setAgent, handOff, logger };
   };
 
   const apply = (w: Awaited<ReturnType<typeof world>>, versionToken: string, excludedItemKeys: string[] = []) =>
@@ -315,6 +332,40 @@ describe("JobDescriptionService", () => {
     const draft = await w.service.draft({ workspaceId: WORKSPACE, briefId: w.brief.id });
     if (draft.state !== "ready") throw new Error(draft.state);
     expect(draft.versionToken).toBe(await w.service.versionToken({ workspaceId: WORKSPACE, briefId: w.brief.id }));
+  });
+
+  it("shows where notices go on a draft only, and never lets it move the token or hold up a signing", async () => {
+    const w = await world();
+    const draft = await w.service.draft({ workspaceId: WORKSPACE, briefId: w.brief.id }, { forDisplay: true });
+    if (draft.state !== "ready") throw new Error(draft.state);
+    expect(draft.payload.items.find((entry) => entry.kind === "hand_off")).toMatchObject({ line: "maya@stillwater.example", handOffTested: true });
+    expect(w.handOff.read).toHaveBeenCalledTimes(1);
+    await w.service.versionToken({ workspaceId: WORKSPACE, briefId: w.brief.id });
+    await apply(w, draft.versionToken);
+    expect(w.handOff.read).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the hand-off only for a draft that is ready and shown, never for the context reads", async () => {
+    const w = await world();
+    await w.service.draft({ workspaceId: WORKSPACE, briefId: w.brief.id });
+    expect(w.handOff.read).not.toHaveBeenCalled();
+    await w.service.draft({ workspaceId: WORKSPACE, briefId: w.brief.id }, { forDisplay: true });
+    expect(w.handOff.read).toHaveBeenCalledTimes(1);
+    // A description that is not ready (here: already signed) is not shown, so nothing is read for it.
+    w.briefs.briefs.set(w.brief.id, { ...w.briefs.briefs.get(w.brief.id)!, signedAt: new Date() });
+    expect((await w.service.draft({ workspaceId: WORKSPACE, briefId: w.brief.id }, { forDisplay: true })).state).toBe("signed");
+    expect(w.handOff.read).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the hand-off line out and logs without text when the hand-off cannot be read", async () => {
+    const w = await world();
+    w.handOff.read.mockRejectedValueOnce(new TypeError("resolver down for maya@stillwater.example"));
+    const draft = await w.service.draft({ workspaceId: WORKSPACE, briefId: w.brief.id }, { forDisplay: true });
+    if (draft.state !== "ready") throw new Error(draft.state);
+    expect(draft.payload.items.find((entry) => entry.kind === "hand_off")).toMatchObject({ line: null });
+    expect(draft.payload.items.find((entry) => entry.kind === "hand_off")).not.toHaveProperty("handOffTested");
+    expect(w.logger.warn).toHaveBeenCalledWith(expect.objectContaining({ errorClass: "TypeError" }), "onboarding_job_description_hand_off_unavailable");
+    expect(JSON.stringify(w.logger.warn.mock.calls)).not.toContain("maya@");
   });
 
   it("goes stale when a slot is edited after the proposal", async () => {

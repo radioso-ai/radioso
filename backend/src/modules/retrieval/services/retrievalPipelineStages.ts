@@ -157,6 +157,8 @@ export interface CandidateRetrievalStageResult extends QueryInterpretationStageR
   originalContexts: RetrievedChunk[];
   rewrittenContexts: RetrievedChunk[];
   lexicalContexts: RetrievedChunk[];
+  /** Hits of the visitor's message as written, on a turn that searched it beside the rewrite. */
+  visitorQuestionContexts?: RetrievedChunk[];
   temporalContexts?: RetrievedChunk[];
   temporalQueryMode?: TemporalQueryMode;
   /**

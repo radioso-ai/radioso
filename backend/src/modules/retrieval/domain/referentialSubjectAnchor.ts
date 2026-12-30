@@ -6,6 +6,12 @@ import {
 } from "./lexicalQueryPlan.js";
 import type { LexicalSearchOption, ResponseLanguagePolicy, RetrievalSubquery } from "./retrievalPipelineTypes.js";
 
+const VISITOR_QUESTION_SEARCH_ID = "visitor_question";
+
+/** Whether the search is the visitor's message as written, added beside the model's own searches. */
+export const isVisitorQuestionSearch = (subquery: Pick<RetrievalSubquery, "id">): boolean =>
+  subquery.id === VISITOR_QUESTION_SEARCH_ID;
+
 /** Whether every token of the subject appears as a whole token of the query. */
 const namesSubject = (query: string, subject: string): boolean => {
   const subjectTokens = tokensOf(subject);
@@ -33,9 +39,18 @@ const anchorSemanticQuery = (semanticQuery: string, subject: string): string =>
  *
  * Without model subqueries the model's single query becomes the first branch; the
  * subject search shares its semantic query, so it costs no extra embedding.
+ *
+ * The visitor's message runs last, as written and by meaning only. A question with a topic of
+ * its own ("What time is breakfast?" after a room request) can be read as a follow-up to the
+ * earlier subject, and then every other search is about that subject. Its hits never rank against
+ * the other searches' hits; its closest few keep a place in the answer (`visitorQuestionHits.ts`).
+ * Being a second search, it also keeps retrieval sense clarification from scoping the answer to
+ * the documents closest to the subject (`retrievalSenseClarification.ts`).
  */
 export const anchorRetrievalToSubject = (input: {
   subject: string;
+  /** Absent when the message is too long to be a search query. */
+  visitorQuestion?: string;
   semanticQuery: string;
   lexicalQuery: string;
   retrievalSubqueries?: RetrievalSubquery[];
@@ -55,29 +70,35 @@ export const anchorRetrievalToSubject = (input: {
     semanticQuery: anchorSemanticQuery(branch.semanticQuery, input.subject),
   }));
   const semanticAnchored = anchoredBranches.some((branch, index) => branch.semanticQuery !== branches[index].semanticQuery);
-  if (anchoredBranches.some((branch) => searchesSubjectAlone(branch.lexicalQuery, input.subject))) {
-    return {
-      semanticQuery,
-      retrievalSubqueries: input.retrievalSubqueries ? anchoredBranches : undefined,
-      anchored: semanticAnchored,
-    };
-  }
+  const subjectSearched = anchoredBranches.some((branch) => searchesSubjectAlone(branch.lexicalQuery, input.subject));
+  // Model subquery ids can skip numbers, so the added searches are named rather than numbered.
+  const subjectSearch: RetrievalSubquery[] = subjectSearched ? [] : [{
+    id: "referential_subject",
+    label: input.labelFor(input.subject, anchoredBranches.length + 1),
+    semanticQuery: anchoredBranches[0].semanticQuery,
+    lexicalQuery: input.subject,
+    reason: "referential_subject",
+    responseLanguagePolicy: input.responseLanguagePolicy,
+  }];
+  const questionSearch: RetrievalSubquery[] = !input.visitorQuestion
+    || anchoredBranches.some((branch) => branch.semanticQuery === input.visitorQuestion)
+    ? []
+    : [{
+        id: VISITOR_QUESTION_SEARCH_ID,
+        label: input.labelFor(input.visitorQuestion, anchoredBranches.length + subjectSearch.length + 1),
+        semanticQuery: input.visitorQuestion,
+        lexicalQuery: "",
+        reason: VISITOR_QUESTION_SEARCH_ID,
+        responseLanguagePolicy: input.responseLanguagePolicy,
+      }];
+  const addedSearches = [...subjectSearch, ...questionSearch];
 
   return {
     semanticQuery,
-    retrievalSubqueries: [
-      ...anchoredBranches,
-      {
-        // Model subquery ids can skip numbers, so this one is named rather than numbered.
-        id: "referential_subject",
-        label: input.labelFor(input.subject, anchoredBranches.length + 1),
-        semanticQuery: anchoredBranches[0].semanticQuery,
-        lexicalQuery: input.subject,
-        reason: "referential_subject",
-        responseLanguagePolicy: input.responseLanguagePolicy,
-      },
-    ],
-    anchored: true,
+    retrievalSubqueries: input.retrievalSubqueries || addedSearches.length > 0
+      ? [...anchoredBranches, ...addedSearches]
+      : undefined,
+    anchored: semanticAnchored || !subjectSearched,
   };
 };
 

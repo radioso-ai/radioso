@@ -46,6 +46,28 @@ describe("activity trace assembler", () => {
     );
   });
 
+  it("reports no keyword search for the visitor's own words, which are searched by meaning only", () => {
+    const input = baseInput();
+    const [first] = input.prompt.retrievalBranches;
+    input.prompt.retrievalBranches = [first, {
+      ...first,
+      subqueryId: "visitor_question",
+      label: "When is breakfast?",
+      semanticQuery: "When is breakfast?",
+      lexicalQuery: "",
+      source: "original",
+      lexicalContexts: [],
+    }];
+
+    const { stages } = new ActivityTraceAssembler().assemble(input);
+
+    expect(stages.filter((stage) => stage.kind === "lexical").map((stage) => stage.stageId)).toEqual(["lexical"]);
+    expect(stages.filter((stage) => stage.kind.startsWith("semantic")).map((stage) => [stage.kind, stage.inputs?.query])).toEqual([
+      ["semantic_rewritten", first.semanticQuery],
+      ["semantic_original", "When is breakfast?"],
+    ]);
+  });
+
   it("counts each lexical branch's some-terms matches and tags every lexical chunk with its coverage", () => {
     const input = baseInput();
     const [first, second] = input.prompt.retrievalBranches;

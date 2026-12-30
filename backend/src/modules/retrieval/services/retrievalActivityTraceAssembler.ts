@@ -158,7 +158,6 @@ export class ActivityTraceAssembler {
   assemble(input: ActivityTraceAssemblerInput): ActivityTrace {
     const { prompt, diagnostics, timings } = input;
     const rewriteReason = prompt.rewrittenQuery.rejectionReason ?? prompt.rewrittenQuery.fallbackReason;
-    const semanticKind = prompt.rewrittenQuery.retrievalEligible ? "semantic_rewritten" : "semantic_original";
     // Semantic search runs once per distinct semantic query (and is capped per turn),
     // while lexical search runs once per branch. Reflect that asymmetry in the trace:
     // collapse the semantic side to the queries actually searched so a single shared
@@ -173,12 +172,13 @@ export class ActivityTraceAssembler {
       seenSemanticQueries.add(branch.semanticQuery);
       searchedSemanticBranches.push(branch);
     }
+    const semanticKindOf = (branch: (typeof searchedSemanticBranches)[number]): string => `semantic_${branch.source}`;
     const semanticBranches = searchedSemanticBranches.map((branch, index) => ({
       stageId:
         searchedSemanticBranches.length === 1
-          ? semanticKind
-          : `${semanticKind}_${index + 1}_${toSafeStageId(branch.label || branch.subqueryId)}`,
-      kind: semanticKind,
+          ? semanticKindOf(branch)
+          : `${semanticKindOf(branch)}_${index + 1}_${toSafeStageId(branch.label || branch.subqueryId)}`,
+      kind: semanticKindOf(branch),
       label: searchedSemanticBranches.length === 1 ? "Semantic retrieval" : `Semantic retrieval: ${branch.label}`,
       query: branch.semanticQuery,
       reason: branch.reason,
@@ -187,13 +187,15 @@ export class ActivityTraceAssembler {
       searchStartedAtMs: branch.semanticSearchStartedAtMs,
       searchDurationMs: branch.semanticSearchDurationMs,
     }));
-    const lexicalBranches = prompt.retrievalBranches.map((branch, index) => ({
+    // A branch without a lexical query is searched by meaning only.
+    const lexicallySearchedBranches = prompt.retrievalBranches.filter((branch) => branch.lexicalQuery !== "");
+    const lexicalBranches = lexicallySearchedBranches.map((branch, index) => ({
       stageId:
-        prompt.retrievalBranches.length === 1
+        lexicallySearchedBranches.length === 1
           ? "lexical"
           : `lexical_${index + 1}_${toSafeStageId(branch.label || branch.subqueryId)}`,
       kind: "lexical",
-      label: prompt.retrievalBranches.length === 1 ? "Lexical retrieval" : `Lexical retrieval: ${branch.label}`,
+      label: lexicallySearchedBranches.length === 1 ? "Lexical retrieval" : `Lexical retrieval: ${branch.label}`,
       query: branch.lexicalQuery,
       reason: branch.reason,
       responseLanguagePolicy: branch.responseLanguagePolicy,

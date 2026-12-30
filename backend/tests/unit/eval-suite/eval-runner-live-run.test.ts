@@ -523,6 +523,7 @@ describe("live runner reply block corpus", () => {
       "refinement-fresh-subject-after-sensitive-data-en",
       "refinement-narrows-previous-question-en",
       "refinement-narrows-previous-question-it",
+      "refinement-own-topic-after-request-en",
       "refinement-swaps-place-de",
       "refinement-swaps-plan-en",
     ]);

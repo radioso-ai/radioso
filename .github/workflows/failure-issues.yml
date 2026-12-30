@@ -1,6 +1,6 @@
 name: Failure Issues
 
-# Files a failed main-branch run of CI or a nightly eval suite as one open issue per workflow, and
+# Files a failed main-branch run of CI or a weekly eval suite as one open issue per workflow, and
 # hands each issue it opens to the Agent Fix workflow. CI's failed jobs get one retry first, so a
 # flake files nothing. The rules live in scripts/automation/failure-issues.mjs; docs/agent-fix.md
 # describes the whole loop.

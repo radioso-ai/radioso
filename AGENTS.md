@@ -99,12 +99,12 @@ pnpm run test:integration
 pnpm run test:contract
 ```
 
-Conversation-quality evals (grounded/routing/directive/routine behavior, distinct from unit tests). The deterministic harness runs in normal CI via `tests/unit/eval-suite`; the live model suite is a nightly/on-demand gate, not a per-PR check (needs Postgres, `OPENAI_API_KEY`, and a running document worker):
+Conversation-quality evals (grounded/routing/directive/routine behavior, distinct from unit tests). The deterministic harness runs in normal CI via `tests/unit/eval-suite`; the live model suite is a weekly/on-demand gate, not a per-PR check (needs Postgres, `OPENAI_API_KEY`, and a running document worker):
 
 ```bash
 cd backend
 pnpm run evals                 # live five-sample run, gated against the committed baseline
-pnpm run evals:ci              # same five-sample gated shape the nightly workflow runs
+pnpm run evals:ci              # same five-sample gated shape the weekly workflow runs
 pnpm run evals:update-baseline # re-record the committed baseline from five samples
 pnpm run evals:classification  # the labelled attribute-classification set; needs only the rewrite model's key
 ```

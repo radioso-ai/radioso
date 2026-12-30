@@ -869,7 +869,7 @@ unit tests: one committed dataset scored at two fidelities. The deterministic
 fidelity replays each case's authored tool plan against the real catalog with a
 scripted model and gates every PR — it catches a renamed tool, a tightened input
 schema, and a descriptor requiring a permission the turn route never resolves.
-The live fidelity runs the same cases against a real model nightly and adds the
+The live fidelity runs the same cases against a real model weekly and adds the
 assertions only a model can satisfy. Cases naming a `copilotNeverList` boundary
 are hard-gated: they fail the run outright rather than being compared to the
 baseline, because a violation recorded once would read as unchanged thereafter.
@@ -3899,7 +3899,7 @@ Primary paths:
   baseline comparison) the three live runners use; the document worker records
   `provider_quota_exhausted` on a document job that failed for it; `EvalProviderQuotaExhaustedError` in
   `backend/src/modules/eval/suite/`
-- `.github/workflows/conversation-quality-evals.yml` — nightly live run,
+- `.github/workflows/conversation-quality-evals.yml` — weekly live run,
   voice cases included
 
 Full-assistant runs use the same conversation turn assembly as production chat
@@ -3924,7 +3924,7 @@ Focused checks:
   harness (runs in normal CI), including `voice-behaviour.test.ts` and
   `eval-infrastructure-failure.test.ts`
 - `cd backend && pnpm run evals:ci` — live sampled run (needs Postgres,
-  `OPENAI_API_KEY`, and a running document worker); nightly, not per-PR; runs
+  `OPENAI_API_KEY`, and a running document worker); weekly, not per-PR; runs
   the voice cases against the real brain too
 
 Related docs:

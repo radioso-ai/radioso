@@ -704,8 +704,7 @@ export interface ConversationEvent {
 export type {
   ConversationModelCompletion,
   ConversationModelGateway,
-  ConversationModelRequest,
-  ConversationModelResponseSchema,
+  ConversationModelRequest, ConversationModelResponseSchema,
   ConversationModelStopReason,
 } from "./modelGateway.js";
 

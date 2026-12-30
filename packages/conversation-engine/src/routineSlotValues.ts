@@ -1,7 +1,7 @@
 // The values a routine run holds: which of them may enter its state, and how they read in a copy
 // that leaves the conversation.
 import { readableSlotValue } from "@radioso/conversation-contract";
-import type { Routine, RoutineTraceRejectedSlot } from "@radioso/conversation-contract";
+import type { Routine, RoutineStep, RoutineTraceRejectedSlot } from "@radioso/conversation-contract";
 import { redactSensitiveValues } from "@radioso/conversation-contract";
 
 import { checkSlotValue } from "./slotValue.js";
@@ -84,11 +84,18 @@ const valueTexts = (value: unknown): string[] => {
   return readable && typeof readable === "object" ? Object.values(readable).flatMap(valueTexts) : [];
 };
 
-/** What the run holds for its sensitive slots, for a step reply to keep out of a search. */
+/**
+ * What the run holds for its sensitive slots, for a chat step's reply to keep out of a search.
+ * Only a chat step's reply asks for one, so no other is handed them.
+ */
 export const sensitiveSlotValuesField = (
   routine: Routine,
+  step: RoutineStep,
   variables: Record<string, unknown>,
 ): { sensitiveValues?: readonly string[] } => {
+  if (step.kind !== "chat") {
+    return {};
+  }
   const values = sensitiveSlotKeys(routine)
     .filter((key) => hasVariable(variables, key))
     .flatMap((key) => valueTexts(variables[key]));

@@ -33,9 +33,17 @@ const anchorSemanticQuery = (semanticQuery: string, subject: string): string =>
  *
  * Without model subqueries the model's single query becomes the first branch; the
  * subject search shares its semantic query, so it costs no extra embedding.
+ *
+ * The visitor's message runs last, as written. A question with a topic of its own ("What time
+ * is breakfast?" after a room request) can be read as a follow-up to the earlier subject, and
+ * then every other search is about that subject. Being a second search, it also keeps retrieval
+ * sense clarification from scoping the answer to the documents closest to that subject
+ * (`retrievalSenseClarification.ts`). When the model's subqueries already fill the per-turn
+ * semantic cap, it is lexical only.
  */
 export const anchorRetrievalToSubject = (input: {
   subject: string;
+  visitorQuestion: string;
   semanticQuery: string;
   lexicalQuery: string;
   retrievalSubqueries?: RetrievalSubquery[];
@@ -55,29 +63,33 @@ export const anchorRetrievalToSubject = (input: {
     semanticQuery: anchorSemanticQuery(branch.semanticQuery, input.subject),
   }));
   const semanticAnchored = anchoredBranches.some((branch, index) => branch.semanticQuery !== branches[index].semanticQuery);
-  if (anchoredBranches.some((branch) => searchesSubjectAlone(branch.lexicalQuery, input.subject))) {
-    return {
-      semanticQuery,
-      retrievalSubqueries: input.retrievalSubqueries ? anchoredBranches : undefined,
-      anchored: semanticAnchored,
-    };
-  }
+  const subjectSearched = anchoredBranches.some((branch) => searchesSubjectAlone(branch.lexicalQuery, input.subject));
+  // Model subquery ids can skip numbers, so the added searches are named rather than numbered.
+  const subjectSearch: RetrievalSubquery[] = subjectSearched ? [] : [{
+    id: "referential_subject",
+    label: input.labelFor(input.subject, anchoredBranches.length + 1),
+    semanticQuery: anchoredBranches[0].semanticQuery,
+    lexicalQuery: input.subject,
+    reason: "referential_subject",
+    responseLanguagePolicy: input.responseLanguagePolicy,
+  }];
+  const questionSearched = anchoredBranches.some((branch) => branch.semanticQuery === input.visitorQuestion);
+  const questionSearch: RetrievalSubquery[] = questionSearched ? [] : [{
+    id: "visitor_question",
+    label: input.labelFor(input.visitorQuestion, anchoredBranches.length + subjectSearch.length + 1),
+    semanticQuery: input.visitorQuestion,
+    lexicalQuery: input.visitorQuestion,
+    reason: "visitor_question",
+    responseLanguagePolicy: input.responseLanguagePolicy,
+  }];
+  const addedSearches = [...subjectSearch, ...questionSearch];
 
   return {
     semanticQuery,
-    retrievalSubqueries: [
-      ...anchoredBranches,
-      {
-        // Model subquery ids can skip numbers, so this one is named rather than numbered.
-        id: "referential_subject",
-        label: input.labelFor(input.subject, anchoredBranches.length + 1),
-        semanticQuery: anchoredBranches[0].semanticQuery,
-        lexicalQuery: input.subject,
-        reason: "referential_subject",
-        responseLanguagePolicy: input.responseLanguagePolicy,
-      },
-    ],
-    anchored: true,
+    retrievalSubqueries: input.retrievalSubqueries || addedSearches.length > 0
+      ? [...anchoredBranches, ...addedSearches]
+      : undefined,
+    anchored: semanticAnchored || !subjectSearched,
   };
 };
 

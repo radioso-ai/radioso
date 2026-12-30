@@ -41,14 +41,23 @@ export const dateRangeLookupDepth = (rerankTopK: number): number =>
     answerCandidatePoolSize(rerankTopK, RETRIEVAL_BEHAVIOR.temporal.dateRangeListingContextTopK),
   );
 
-/** The `count` candidates semantic search ranks closest to the question, closest first. */
-export const semanticBestOf = <T extends { semanticScore: number }>(
+const UNRANKED = Number.MAX_SAFE_INTEGER;
+
+type SemanticallyRanked = { semanticScore: number; semanticRank?: number };
+
+/**
+ * The `count` candidates semantic search ranks closest to the question, closest first. A turn that
+ * ran several searches takes the closest of each before the next closest of any: `semanticRank` is
+ * a candidate's place within its own search, and scores against different queries do not compare.
+ */
+export const semanticBestOf = <T extends SemanticallyRanked>(
   candidates: readonly T[],
   count: number,
 ): T[] =>
   candidates
     .filter((candidate) => candidate.semanticScore > 0)
-    .sort((left, right) => right.semanticScore - left.semanticScore)
+    .sort((left, right) =>
+      (left.semanticRank ?? UNRANKED) - (right.semanticRank ?? UNRANKED) || right.semanticScore - left.semanticScore)
     .slice(0, count);
 
 /**
@@ -58,7 +67,7 @@ export const semanticBestOf = <T extends { semanticScore: number }>(
  * every other candidate keeps its relative order. A lexical-preferred shape's term hits still
  * lead the answer pool, but they cannot push the question's closest semantic matches out of it.
  */
-export const keepSemanticBest = <T extends { semanticScore: number }>(
+export const keepSemanticBest = <T extends SemanticallyRanked>(
   candidates: readonly T[],
   options: { count: number; within: number },
 ): { candidates: T[]; liftedCount: number } => {

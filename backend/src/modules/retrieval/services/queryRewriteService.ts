@@ -51,7 +51,7 @@ const MAX_REWRITE_LENGTH = 300;
 const MAX_RETRIEVAL_SUBQUERIES = 4;
 // How retrieval keeps the subject a turn took from an earlier turn. A reference back ("the
 // event") has no searchable term of its own, so the subject runs as a search alongside the
-// model's. A narrowing follow-up asks the earlier question again with something added, so the
+// model's, and the visitor's own words as another in case the turn was misread. A narrowing follow-up asks the earlier question again with something added, so the
 // subject is joined to each of the model's searches and never searched alone. A fresh subject
 // or an explicit recenter names its subject in the turn itself, a comparison has no single
 // subject, and an ambiguous turn has none resolved.
@@ -166,7 +166,7 @@ export class QueryRewriteService {
     const earlierSubject = hasConversationContext
       ? this.earlierSubject(normalizedStructuredResult, input.proposal)
       : undefined;
-    const anchoring = this.anchorEarlierSubject(earlierSubject, {
+    const anchoring = this.anchorEarlierSubject(earlierSubject, input.query, {
       semanticQuery: selectedSemanticQuery,
       lexicalQuery: modelLexicalQuery,
       retrievalSubqueries: modelRetrievalSubqueries,
@@ -596,6 +596,7 @@ export class QueryRewriteService {
 
   private anchorEarlierSubject(
     earlierSubject: { subject: string; anchoring: SubjectAnchoring } | undefined,
+    visitorQuestion: string,
     queries: {
       semanticQuery: string;
       lexicalQuery: string;
@@ -612,7 +613,7 @@ export class QueryRewriteService {
       return anchorNarrowingToSubject({ subject: earlierSubject.subject, ...searches, responseLanguagePolicy, labelFor });
     }
     return {
-      ...anchorRetrievalToSubject({ subject: earlierSubject.subject, ...searches, responseLanguagePolicy, labelFor }),
+      ...anchorRetrievalToSubject({ subject: earlierSubject.subject, visitorQuestion, ...searches, responseLanguagePolicy, labelFor }),
       lexicalQuery: searches.lexicalQuery,
     };
   }

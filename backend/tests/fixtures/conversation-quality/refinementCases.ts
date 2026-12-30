@@ -27,6 +27,9 @@ import type { ConversationQualityDocument } from "./corpus.js";
  * require that page among the first two retrieved: in a help centre with more pages about
  * sensitive data, a page ranked below the general ones falls out of the answer's context.
  *
+ * One case asks a question of its own right after a request about sensitive data ("What time does
+ * support open?"), which a planner can read as a follow-up to that request. A single page answers it.
+ *
  * One more case holds a period across a follow-up. The visitor asks which workshops run in a
  * named month, then asks which are for beginners. The follow-up names no month, so it keeps the
  * one the earlier request resolved to: the help centre holds dated workshop pages for that month
@@ -43,6 +46,7 @@ export const PRO_PLAN_DOC_ID = "22222222-2222-4222-8222-222222222236";
 export const SHIPPING_TO_AUSTRIA_DOC_ID = "22222222-2222-4222-8222-222222222238";
 export const VOICE_ADD_ON_DOC_ID = "22222222-2222-4222-8222-222222222239";
 export const TRANSLATION_ADD_ON_IT_DOC_ID = "22222222-2222-4222-8222-222222222241";
+export const SUPPORT_HOURS_DOC_ID = "22222222-2222-4222-8222-222222222248";
 export const MARCH_BEGINNERS_WORKSHOP_IT_DOC_ID = "22222222-2222-4222-8222-222222222243";
 
 const page = (id: string, title: string, paragraphs: string[]): ConversationQualityDocument => ({
@@ -208,12 +212,21 @@ const workshopPages: ConversationQualityDocument[] = [
   ]),
 ];
 
+/** One page on a topic of its own, among the several about sensitive data a request asked about. */
+const ownTopicPages: ConversationQualityDocument[] = [
+  page(SUPPORT_HOURS_DOC_ID, "Contacting Quillfern", [
+    "Our team answers on weekdays from 8:15 to 18:00, Berlin time.",
+    "Write to help@quillfern.example or use the chat on the website.",
+  ]),
+];
+
 export const refinementDocuments: ConversationQualityDocument[] = [
   ...englishPages,
   ...italianPages,
   ...replacementPages,
   ...attributePages,
   ...workshopPages,
+  ...ownTopicPages,
 ];
 
 const sensitiveDataExchange: ConversationQualityCase["history"] = [
@@ -339,6 +352,24 @@ export const refinementCases: ConversationQualityCase[] = [
       { type: "retrieval_includes_document", documentId: PRO_PLAN_DOC_ID },
       { type: "answer_contains", pattern: "39", matchMode: "substring" },
       { type: "turn_queries_exclude", term: "sensitive" },
+    ],
+  },
+  {
+    id: "refinement-own-topic-after-request-en",
+    name: "A question of its own asked right after a request is answered from its own page",
+    description:
+      "The visitor has a request about sensitive data sent, then asks \"What time does support open?\". The question names its own topic, but a planner can read it as a follow-up to the request and search for the request's support hours. The visitor's own words are searched too, so the contact page still reaches the answer ahead of the pages about sensitive data (#2087).",
+    tags: ["retrieval", "multiturn", "refinement"],
+    history: [
+      ...sensitiveDataExchange,
+      { role: "user", content: "Please have a visitor's sensitive data erased." },
+      { role: "assistant", content: "Your request to erase sensitive data was sent to the privacy team. Your reference number is QF-2093." },
+    ],
+    query: "What time does support open?",
+    assertions: [
+      { type: "turn_route", route: "retrieval" },
+      { type: "answer_cites_document", documentId: SUPPORT_HOURS_DOC_ID },
+      { type: "answer_contains", pattern: "8:15", matchMode: "substring" },
     ],
   },
   {

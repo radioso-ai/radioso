@@ -9,6 +9,7 @@ import {
 } from "./temporal/temporalCandidateMergeService.js";
 import { applyUpcomingEventBoost } from "./temporal/upcomingBoostService.js";
 import {
+  distinctSemanticSearches,
   runTimeZone,
   type CandidatePreparationStage as CandidatePreparationStageContract,
   type CandidatePreparationStageResult,
@@ -33,10 +34,12 @@ export class CandidatePreparationStageService implements CandidatePreparationSta
   ) {}
 
   async execute(input: CandidateRetrievalStageResult): Promise<CandidatePreparationStageResult> {
+    const semanticSearches = distinctSemanticSearches(input.retrievalBranches).map((branch) => branch.semanticContexts);
     const preparedCandidates = this.candidatePreparationService.prepare({
       original: input.originalContexts,
       rewritten: input.rewrittenContexts,
       lexical: input.lexicalContexts,
+      ...(semanticSearches.length > 1 ? { semanticSearches } : {}),
     });
     const documentScope = input.request.documentScope;
     const normalizedCandidates = documentScope && documentScope.length > 0

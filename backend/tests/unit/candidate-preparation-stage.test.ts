@@ -1150,6 +1150,45 @@ describe("candidate preparation stage", () => {
       expect(chunkIds(answer.contexts)).toContain("flow-limit");
     });
 
+    // A question of its own read as a follow-up to a room request: the rewrite's search is about
+    // the room, and the visitor's own words find the page that answers.
+    const roomHits = Array.from({ length: 14 }, (_, index) =>
+      semanticChunk(index + 1, { chunkId: `room-${index + 1}`, documentId: `room-doc-${index + 1}`, similarity: 0.7 - index / 100 }));
+    const breakfastHit = semanticChunk(60, { chunkId: "breakfast", documentId: "house-rules", similarity: 0.35 });
+    const twoSearches = (): CandidateRetrievalStageResult => ({
+      ...buildInput([...roomHits, breakfastHit]),
+      settings: defaultSettings,
+      retrievalBranches: [
+        ["subquery_1", "breakfast time for the single room", roomHits] as const,
+        ["referential_subject", "breakfast time for the single room", roomHits] as const,
+        ["visitor_question", "what time is breakfast?", [breakfastHit]] as const,
+      ].map(([subqueryId, semanticQuery, semanticContexts]) => ({
+        subqueryId,
+        label: subqueryId,
+        semanticQuery,
+        lexicalQuery: semanticQuery,
+        source: "rewritten",
+        semanticSearched: true,
+        semanticContexts: [...semanticContexts],
+        lexicalContexts: [],
+      })),
+    });
+
+    it("come from each of the turn's searches, whose scores do not compare", async () => {
+      const prepared = await stage().execute(twoSearches());
+      const answer = await selection().execute(prepared);
+
+      expect(chunkIds(prepared.scoredCandidates.slice(0, 3))).toEqual(["room-1", "breakfast", "room-2"]);
+      expect(chunkIds(answer.contexts)).toContain("breakfast");
+    });
+
+    it("come from each of the turn's searches when a lexical-preferred shape ranks term hits first", async () => {
+      const prepared = await stage().execute({ ...definitionLookup(twoSearches()), lexicalContexts: contentsHits });
+      const answer = await selection().execute(prepared);
+
+      expect(chunkIds(answer.contexts)).toEqual(expect.arrayContaining(["room-1", "breakfast", "room-2"]));
+    });
+
     it("keep their place even when the operator's rerank top K widens the pool past the answer", async () => {
       const prepared = await stage().execute({
         ...definitionLookup(buildInput(semanticHits)),

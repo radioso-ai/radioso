@@ -117,7 +117,9 @@ imports from `services/` or `infra/`.
   item's bare name beside its full phrase, `Planet plan OR Planet`, the model
   deciding whether the question names an item and which word is its name),
   `domain/referentialSubjectAnchor.ts` (adds a
-  referential turn's resolved subject to the retrieval queries, and joins a
+  referential turn's resolved subject to the retrieval queries and searches the
+  visitor's message as written beside them, so a question of its own read as a
+  follow-up still finds its answer, and joins a
   narrowing follow-up's earlier subject to each query, or each `OR`
   alternative, that names none of its words; a relaxation keeps its own words
   and follows its joined sibling's terms). Turn routing is supplied to the conversation
@@ -241,6 +243,10 @@ secondary-source boost. Metadata and temporal boosts remain bounded in the same
 range. The semantic similarity threshold still applies inside vector search before
 semantic and lexical candidates are merged.
 
+A turn that runs several semantic searches ranks each search's hits on their own, and
+a chunk takes its best rank. Similarities to different queries do not compare: a dozen
+chunks that resemble one query can all score above the best match of another.
+
 ### The closest semantic matches keep their place
 
 A `lexicalBias: "preferred"` shape (`definition_lookup`) sorts every all-terms lexical
@@ -248,8 +254,9 @@ hit ahead of every candidate without one, by `lexicalScore`. A short subject ter
 holds on many chunks of one long document (a manual's contents pages) would then fill
 the answer with hits semantic search never found, ahead of the section that answers.
 Two steps keep the `RETRIEVAL_BEHAVIOR.hybrid.semanticBestKeptInAnswer` (3) candidates
-with the highest `semanticScore` (`semanticBestOf`, `domain/answerCandidatePool.ts`) in
-the answer of such a shape:
+semantic search ranks closest (`semanticBestOf`, `domain/answerCandidatePool.ts`), by
+`semanticRank` and then `semanticScore`, in the answer of such a shape. When the turn
+ran several searches, the closest match of each comes before the next closest of any:
 
 - **Answer pool.** `candidatePreparationStage.ts` passes the final ranked order, after
   temporal placement and before `mergedCandidateCap`, through `keepSemanticBest`: those

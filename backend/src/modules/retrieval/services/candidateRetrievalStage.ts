@@ -25,6 +25,7 @@ import {
   DEGRADABLE_RETRIEVAL_CHANNELS,
   type CandidateRetrievalStage as CandidateRetrievalStageContract,
   type DegradableRetrievalChannel,
+  distinctSemanticSearches,
   runTimeZone,
   type QueryInterpretationStageResult,
 } from "./retrievalPipelineStages.js";
@@ -207,10 +208,7 @@ export class CandidateRetrievalStageService implements CandidateRetrievalStageCo
       }),
     );
 
-    // Branches that share a semantic query share one search; count its hits once.
-    const semanticContexts = retrievalBranches
-      .filter((branch, index) => retrievalBranches.findIndex((other) => other.semanticQuery === branch.semanticQuery) === index)
-      .flatMap((branch) => branch.semanticContexts);
+    const semanticContexts = distinctSemanticSearches(retrievalBranches).flatMap((branch) => branch.semanticContexts);
     const originalContexts = input.rewrittenQuery.retrievalEligible ? [] : semanticContexts;
     const rewrittenContexts = input.rewrittenQuery.retrievalEligible ? semanticContexts : [];
     const lexicalContexts = retrievalBranches.flatMap((branch) => branch.lexicalContexts);

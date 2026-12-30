@@ -12,6 +12,8 @@ export class CandidatePreparationService {
     original: RetrievedChunk[];
     rewritten: RetrievedChunk[];
     lexical: RetrievedChunk[];
+    /** The semantic hits of each search, when the turn ran more than one. */
+    semanticSearches?: RetrievedChunk[][];
   }): RetrievedCandidate[] {
     const byChunkId = new Map<string, RetrievedCandidate>();
 
@@ -19,9 +21,8 @@ export class CandidatePreparationService {
     this.addSource(byChunkId, input.rewritten, "semantic_rewritten");
     this.addSource(byChunkId, input.lexical, "lexical");
 
-    const semanticRanks = this.buildSourceRanks(
-      [...input.original, ...input.rewritten],
-      (left, right) => right.similarity - left.similarity,
+    const semanticRanks = this.buildSemanticRanks(
+      input.semanticSearches ?? [[...input.original, ...input.rewritten]],
     );
     const lexicalRanks = this.buildSourceRanks(input.lexical, compareLexicalEvidence);
 
@@ -84,6 +85,19 @@ export class CandidatePreparationService {
         attributeMatchScore: 0,
       });
     }
+  }
+
+  // Similarities to different queries do not compare: a chunk that only loosely matches one
+  // query can score above the best match of another. Each search ranks its own hits, and a chunk
+  // takes its best rank, so every search contributes its closest matches.
+  private buildSemanticRanks(searches: RetrievedChunk[][]): Map<string, number> {
+    const bestRanks = new Map<string, number>();
+    for (const rows of searches) {
+      for (const [chunkId, rank] of this.buildSourceRanks(rows, (left, right) => right.similarity - left.similarity)) {
+        bestRanks.set(chunkId, Math.min(rank, bestRanks.get(chunkId) ?? rank));
+      }
+    }
+    return bestRanks;
   }
 
   // `compare` orders the stronger row first. A chunk found by several branches ranks

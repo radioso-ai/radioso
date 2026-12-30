@@ -118,6 +118,13 @@ export interface RetrievalBranchResult {
   lexicalSearchDurationMs?: number;
 }
 
+/** One branch per semantic search: branches that share a semantic query share its search and its hits. */
+export const distinctSemanticSearches = <T extends Pick<RetrievalBranchResult, "semanticQuery" | "semanticSearched">>(
+  branches: readonly T[],
+): T[] =>
+  branches.filter((branch, index) =>
+    branch.semanticSearched && branches.findIndex((other) => other.semanticQuery === branch.semanticQuery) === index);
+
 export type SemanticRetrievalAvailability =
   | "available"
   | "degraded"

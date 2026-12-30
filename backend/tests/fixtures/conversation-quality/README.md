@@ -342,6 +342,10 @@ other add-on's page names its price with the request's own word, so a turn that 
 subject finds it first. Each requires the earlier add-on's page cited, its price in the answer, and
 the other add-on's price absent.
 
+`refinement-own-topic-after-request-en` asks "What time does support open?" right after a request
+about sensitive data was sent. One page answers it, among the several about sensitive data, so the
+case fails when the turn searches only for the request the visitor made before (#2087).
+
 `refinement-follow-up-keeps-period-it` holds a period across a follow-up. The visitor asks "Vorrei
 fare un workshop a marzo 2027, cosa posso fare?", gets the two March workshops, then asks "Quali
 sono per principianti?" (which are for beginners?). The follow-up names no period, so it keeps the

@@ -176,7 +176,7 @@ export interface RewrittenRetrievalQuery {
   rejectionReason?: string;
 }
 
-export type RetrievalSource = "semantic_original" | "semantic_rewritten" | "lexical" | "temporal";
+export type RetrievalSource = "semantic_original" | "semantic_rewritten" | "lexical" | "temporal" | "visitor_question";
 
 export interface RetrievedCandidate extends RetrievedChunk {
   retrievalSources: RetrievalSource[];
@@ -185,6 +185,8 @@ export interface RetrievedCandidate extends RetrievedChunk {
   lexicalScore: number;
   fusedScore?: number;
   semanticRank?: number;
+  /** Set on the closest hits of the visitor's own words, which keep a place in the answer: 1 is the closest. */
+  visitorQuestionRank?: number;
   lexicalRank?: number;
   attributeMatchScore?: number;
 }

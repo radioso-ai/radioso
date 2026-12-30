@@ -24,6 +24,7 @@ import {
   holdsPrimaryEvidence,
 } from "./candidateScoring.js";
 import { keepSemanticBest } from "../domain/answerCandidatePool.js";
+import { joinVisitorQuestionBest } from "./visitorQuestionHits.js";
 
 export class CandidatePreparationStageService implements CandidatePreparationStageContract {
   constructor(
@@ -150,11 +151,12 @@ export class CandidatePreparationStageService implements CandidatePreparationSta
     // candidate before they are merged or composed. The rules are applied here, not in the
     // lookup query: which match_turn rules hold is decided by trigger analysis and backoff,
     // after the lookup has already run.
-    const temporalCandidates = this.scopeTemporalCandidates(input.temporalContexts ?? [], {
+    const lookupScope = {
       documentScope,
       metadataRules: [...alwaysOnRules, ...matchedTriggerBoostRules, ...retainedHardFilterRules],
       today,
-    });
+    };
+    const temporalCandidates = this.scopeLookupHits(input.temporalContexts ?? [], lookupScope);
     const requestedRangeLookup = input.temporalLookupRanking !== undefined;
     const temporallyMergedCandidates = mergeTemporalCandidates({
       placement: (input.settings.temporalStructuredLookupEnabled ?? true)
@@ -178,7 +180,14 @@ export class CandidatePreparationStageService implements CandidatePreparationSta
       || (requestedRangeLookup && temporalCandidates.length > 0)
       ? semanticBest.candidates
       : [];
-    const mergedCandidates = supportedCandidates.slice(0, RETRIEVAL_BEHAVIOR.hybrid.mergedCandidateCap);
+    // The visitor's own words were searched beside a rewrite about an earlier subject. Their
+    // closest hits meet the same scope and rules, and join last: they take no part in ranking,
+    // boosts, rule backoff, or the evidence check above.
+    const mergedCandidates = joinVisitorQuestionBest(
+      supportedCandidates.slice(0, RETRIEVAL_BEHAVIOR.hybrid.mergedCandidateCap),
+      this.scopeLookupHits(input.visitorQuestionContexts ?? [], lookupScope),
+      RETRIEVAL_BEHAVIOR.hybrid.visitorQuestionBestKeptInAnswer,
+    );
     const triggerBackoffApplied = relaxedRuleIds.length > 0;
 
     return {
@@ -201,16 +210,16 @@ export class CandidatePreparationStageService implements CandidatePreparationSta
     };
   }
 
-  private scopeTemporalCandidates(
-    temporalContexts: RetrievedChunk[],
+  private scopeLookupHits(
+    hits: RetrievedChunk[],
     scope: { documentScope?: string[]; metadataRules: RetrievalMetadataRule[]; today: string },
   ): RetrievedChunk[] {
     const scopedDocuments = scope.documentScope && scope.documentScope.length > 0
       ? new Set(scope.documentScope)
       : undefined;
     const inScope = scopedDocuments
-      ? temporalContexts.filter((chunk) => scopedDocuments.has(chunk.documentId))
-      : temporalContexts;
+      ? hits.filter((chunk) => scopedDocuments.has(chunk.documentId))
+      : hits;
     if (scope.metadataRules.length === 0) {
       return inScope;
     }

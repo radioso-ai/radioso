@@ -332,6 +332,7 @@ export const RETRIEVAL_BEHAVIOR = {
   // embedding plus a concurrent pgvector search. Cap how many *distinct* semantic
   // searches a single turn issues; branches beyond the cap contribute lexical-only
   // (their contexts are pooled downstream regardless). Lexical fan-out is unaffected.
+  // A follow-up's search for the visitor's message as written runs beside the capped ones.
   maxSemanticBranches: 2,
   temporal: {
     // The longest date range a question may request: a whole leap year. A longer range
@@ -410,6 +411,11 @@ export const RETRIEVAL_BEHAVIOR = {
     // subject term also holds on a long document's contents pages, those hits would
     // otherwise fill the answer ahead of the section that answers it.
     semanticBestKeptInAnswer: 3,
+    // The same for the visitor's message as written, in every shape, on a turn read as a
+    // follow-up to an earlier subject. The rewrite's searches are about that subject, so a
+    // question of its own may be answered only from these places; a message that says nothing
+    // by itself ("tell me more") costs the answer no more than them.
+    visitorQuestionBestKeptInAnswer: 2,
     minimumUsefulCandidateCount: 3,
     hardFilterConfidenceThreshold: 0.85,
     attributeValueHardFilterConfidenceThreshold: 0.85,

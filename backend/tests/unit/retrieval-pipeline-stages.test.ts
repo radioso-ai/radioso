@@ -2197,12 +2197,16 @@ describe("retrieval pipeline stages", () => {
 
     expect(result.originalContexts).toEqual([]);
     expect(result.rewrittenContexts).toHaveLength(1);
+    // The visitor's own words are a search of their own, kept apart from the rewrite's.
+    expect(result.visitorQuestionContexts?.map((context) => context.chunkId)).toEqual(["c1"]);
+    expect(result.retrievalBranches.map((branch) => branch.source)).toEqual(["rewritten", "rewritten", "original"]);
     expect(result.lexicalContexts).toEqual([]);
     expect(result.activeQuery).toBe("summer retreat pricing");
     expect(result.activeParsedQuery.lexicalQuery).toBe("summer retreat price");
     expect(result.activeRetrievalSubqueries.map((subquery) => subquery.lexicalQuery)).toEqual([
       "summer retreat price",
       "summer retreat",
+      "",
     ]);
   });
 

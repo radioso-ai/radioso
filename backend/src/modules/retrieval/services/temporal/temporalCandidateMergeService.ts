@@ -4,8 +4,7 @@ import type {
   TemporalQueryMode,
 } from "../../domain/retrievalPipelineTypes.js";
 import type { RetrievedChunk } from "../../domain/vectorSearch.js";
-import { buildRetrievalText } from "../searchTextRenderer.js";
-import { clampNormalizedScore } from "../candidateScoring.js";
+import { addCandidateSource, toUnrankedCandidate } from "../unrankedCandidate.js";
 
 const TEMPORAL_SOURCE: RetrievalSource = "temporal";
 
@@ -46,7 +45,7 @@ export const mergeTemporalCandidates = (input: {
   for (const temporalCandidate of input.temporalCandidates) {
     const existing = byChunkId.get(temporalCandidate.chunkId);
     if (existing) {
-      byChunkId.set(temporalCandidate.chunkId, addTemporalSource(existing));
+      byChunkId.set(temporalCandidate.chunkId, addCandidateSource(existing, TEMPORAL_SOURCE));
       continue;
     }
 
@@ -72,28 +71,5 @@ export const mergeTemporalCandidates = (input: {
   return [...orderedTemporalCandidates, ...remainingRankedCandidates];
 };
 
-const addTemporalSource = (candidate: RetrievedCandidate): RetrievedCandidate => ({
-  ...candidate,
-  retrievalSources: candidate.retrievalSources.includes(TEMPORAL_SOURCE)
-    ? candidate.retrievalSources
-    : [...candidate.retrievalSources, TEMPORAL_SOURCE],
-});
-
-export const toTemporalCandidate = (chunk: RetrievedChunk): RetrievedCandidate => {
-  const fusedScore = clampNormalizedScore(chunk.similarity);
-  return {
-    ...chunk,
-    retrievalSources: [TEMPORAL_SOURCE],
-    retrievalText:
-      chunk.searchText ??
-      buildRetrievalText({
-        title: chunk.title,
-        content: chunk.content,
-      }),
-    semanticScore: 0,
-    lexicalScore: 0,
-    fusedScore,
-    similarity: fusedScore,
-    attributeMatchScore: 0,
-  };
-};
+export const toTemporalCandidate = (chunk: RetrievedChunk): RetrievedCandidate =>
+  toUnrankedCandidate(chunk, { source: TEMPORAL_SOURCE, score: chunk.similarity });

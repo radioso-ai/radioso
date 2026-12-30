@@ -17,6 +17,7 @@ import type {
 import type { RequestedDateRange } from "../domain/temporal/requestedDateRange.js";
 import type { RetrievalSubquery, TemporalQueryMode } from "../domain/retrievalPipelineTypes.js";
 import { isLexicalRelaxation } from "../domain/lexicalQueryPlan.js";
+import { isVisitorQuestionSearch } from "../domain/referentialSubjectAnchor.js";
 import { weighRelaxedLexicalHits } from "../domain/lexicalRelaxation.js";
 import { deriveChunkHeadings } from "./subjectIdentityService.js";
 import { dateRangeLookupDepth } from "../domain/answerCandidatePool.js";
@@ -56,12 +57,18 @@ export class CandidateRetrievalStageService implements CandidateRetrievalStageCo
     const retrievalNow = this.clock();
     const sourceFilter = input.request.sourceFilter;
     const metadataFilter = normalizeVectorMetadataFilter(input.request.metadataFilter);
-    const semanticQueries = input.activeRetrievalSubqueries.map((subquery) => subquery.semanticQuery);
+    const semanticQueriesOf = (subqueries: RetrievalSubquery[]): string[] =>
+      [...new Set(subqueries.map((subquery) => subquery.semanticQuery))];
     // Lexical fan-out stays per-branch (cheap); distinct semantic searches are
     // capped because each costs an embedding + a concurrent pgvector search.
     // Branches whose semantic query falls outside the cap resolve to empty
-    // semantic contexts below and contribute lexical-only.
-    const uniqueSemanticQueries = [...new Set(semanticQueries)].slice(0, RETRIEVAL_BEHAVIOR.maxSemanticBranches);
+    // semantic contexts below and contribute lexical-only. The visitor's own words run beside
+    // the capped searches: when a turn was misread, no other search is about what they asked.
+    const uniqueSemanticQueries = [...new Set([
+      ...semanticQueriesOf(input.activeRetrievalSubqueries.filter((subquery) => !isVisitorQuestionSearch(subquery)))
+        .slice(0, RETRIEVAL_BEHAVIOR.maxSemanticBranches),
+      ...semanticQueriesOf(input.activeRetrievalSubqueries.filter(isVisitorQuestionSearch)),
+    ])];
     const searchedSemanticQueries = new Set(uniqueSemanticQueries);
     // A failing channel degrades the answer; it must never abort the turn. Semantic
     // search is already guarded below, so an unguarded lexical or temporal query was
@@ -69,7 +76,7 @@ export class CandidateRetrievalStageService implements CandidateRetrievalStageCo
     const degradedChannels = new Set<DegradableRetrievalChannel>();
     const lexicalTiming = startBranchTiming();
     const lexicalSearchBySubquery = new Map(
-      input.activeRetrievalSubqueries.map((subquery) => [
+      input.activeRetrievalSubqueries.filter((subquery) => subquery.lexicalQuery !== "").map((subquery) => [
         subquery.id,
         lexicalTiming.track(this.lexicalSearch.search({
           workspaceId: input.request.workspaceId,
@@ -193,7 +200,9 @@ export class CandidateRetrievalStageService implements CandidateRetrievalStageCo
           lexicalQuery: subquery.lexicalQuery,
           reason: subquery.reason,
           responseLanguagePolicy: subquery.responseLanguagePolicy,
-          source: input.rewrittenQuery.retrievalEligible ? ("rewritten" as const) : ("original" as const),
+          source: input.rewrittenQuery.retrievalEligible && !isVisitorQuestionSearch(subquery)
+            ? ("rewritten" as const)
+            : ("original" as const),
           semanticSearched,
           semanticContexts: semanticSearch.contexts,
           lexicalContexts: weighBranchLexicalHits(subquery, lexicalResult.matches),
@@ -208,9 +217,14 @@ export class CandidateRetrievalStageService implements CandidateRetrievalStageCo
     );
 
     // Branches that share a semantic query share one search; count its hits once.
+    // The visitor's own words stay apart: their hits never rank against the rewrite's.
+    const isVisitorQuestionBranch = (branch: { subqueryId: string }): boolean =>
+      isVisitorQuestionSearch({ id: branch.subqueryId });
     const semanticContexts = retrievalBranches
       .filter((branch, index) => retrievalBranches.findIndex((other) => other.semanticQuery === branch.semanticQuery) === index)
+      .filter((branch) => !isVisitorQuestionBranch(branch))
       .flatMap((branch) => branch.semanticContexts);
+    const visitorQuestionContexts = retrievalBranches.find(isVisitorQuestionBranch)?.semanticContexts ?? [];
     const originalContexts = input.rewrittenQuery.retrievalEligible ? [] : semanticContexts;
     const rewrittenContexts = input.rewrittenQuery.retrievalEligible ? semanticContexts : [];
     const lexicalContexts = retrievalBranches.flatMap((branch) => branch.lexicalContexts);
@@ -237,6 +251,7 @@ export class CandidateRetrievalStageService implements CandidateRetrievalStageCo
       originalContexts,
       rewrittenContexts,
       lexicalContexts,
+      visitorQuestionContexts,
       temporalContexts,
       temporalQueryMode,
       ...(temporalDateRange ? { temporalDateRange } : {}),

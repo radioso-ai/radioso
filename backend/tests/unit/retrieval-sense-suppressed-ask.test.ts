@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { ClarificationPolicy } from "@radioso/conversation-contract";
 
 import { buildLexicalAlternativeSubqueries } from "../../src/modules/retrieval/domain/lexicalQueryPlan.js";
+import { anchorRetrievalToSubject } from "../../src/modules/retrieval/domain/referentialSubjectAnchor.js";
+import type { RetrievalSubquery } from "../../src/modules/retrieval/domain/retrievalPipelineTypes.js";
 import { evaluateRetrievalSenseClarification } from "../../src/modules/retrieval/services/retrievalSenseClarification.js";
 import type { RetrievalSenseClarificationCandidate } from "../../src/modules/retrieval/services/senseGroupingService.js";
 
@@ -65,7 +67,14 @@ describe("retrieval sense with the visitor's question suppressed", () => {
 });
 
 describe("retrieval sense across lexical alternatives", () => {
-  const evaluateBranches = async (lexicalQuery: string) => {
+  const evaluateBranches = async (lexicalQuery: string) =>
+    evaluateSearches(buildLexicalAlternativeSubqueries({
+      semanticQuery: "Pro plan price",
+      lexicalQuery,
+      responseLanguagePolicy: "match_user_question",
+    }));
+
+  const evaluateSearches = async (retrievalSubqueries: RetrievalSubquery[] | undefined) => {
     const detect = vi.fn(async () => [sense("doc_pro_a", 0.8), sense("doc_pro_b", 0.79)]);
     const effect = await evaluateRetrievalSenseClarification({
       detector: { detect },
@@ -74,11 +83,7 @@ describe("retrieval sense across lexical alternatives", () => {
       conversationId: "conv_1",
       messageId: "msg_1",
       originalQuery: "How much is the Pro plan?",
-      retrievalSubqueries: buildLexicalAlternativeSubqueries({
-        semanticQuery: "Pro plan price",
-        lexicalQuery,
-        responseLanguagePolicy: "match_user_question",
-      }),
+      retrievalSubqueries,
       policy: PRODUCTION_POLICY,
       suppressAsk: false,
       expiresAt: new Date(Date.now() + 30 * 60 * 1000),
@@ -91,6 +96,23 @@ describe("retrieval sense across lexical alternatives", () => {
 
     expect(detected).toBe(true);
     expect(effect).not.toBeNull();
+  });
+
+  it("does not pick a reading for a follow-up, whose searches are the earlier subject's and the visitor's own words", async () => {
+    // Read as a follow-up to a room request, "What time is breakfast?" ranks the rooms page first,
+    // and picking that reading dropped the breakfast page from the answer (#2087).
+    const { retrievalSubqueries } = anchorRetrievalToSubject({
+      subject: "single room",
+      visitorQuestion: "What time is breakfast?",
+      semanticQuery: "breakfast time for the single room",
+      lexicalQuery: "single room",
+      responseLanguagePolicy: "match_user_question",
+      labelFor: (text) => text,
+    });
+    const { effect, detected } = await evaluateSearches(retrievalSubqueries);
+
+    expect(detected).toBe(false);
+    expect(effect).toBeNull();
   });
 
   it("asks nothing when the alternatives are searches of their own", async () => {

@@ -174,7 +174,7 @@ describe("candidate retrieval branches", () => {
     expect(result.lexicalContexts).toHaveLength(2);
   });
 
-  it("caps distinct semantic searches while still running every lexical branch", async () => {
+  it("caps the rewrite's distinct semantic searches, and still runs every lexical branch and the visitor's own words", async () => {
     const embeddedTexts: string[][] = [];
     const vectorQueries: number[] = [];
     const lexicalQueries: string[] = [];
@@ -221,6 +221,7 @@ describe("candidate retrieval branches", () => {
       { id: "subquery_2", label: "Beta", semanticQuery: "who is beta", lexicalQuery: "beta" },
       { id: "subquery_3", label: "Gamma", semanticQuery: "who is gamma", lexicalQuery: "gamma" },
       { id: "subquery_4", label: "Delta", semanticQuery: "who is delta", lexicalQuery: "delta" },
+      { id: "visitor_question", label: "Alpha beta gamma delta?", semanticQuery: "alpha beta gamma delta?", lexicalQuery: "" },
     ];
 
     const result = await stage.execute({
@@ -293,12 +294,14 @@ describe("candidate retrieval branches", () => {
       continuityDecision: "updated",
     });
 
-    // Semantic is the expensive side: only the first two distinct queries embed and search.
-    expect(embeddedTexts).toEqual([["who is alpha", "who is beta"]]);
-    expect(vectorQueries).toEqual([1, 2]);
+    // Semantic is the expensive side: only the rewrite's first two distinct queries embed and
+    // search, and the visitor's own words with them, in the same embedding call.
+    expect(embeddedTexts).toEqual([["who is alpha", "who is beta", "alpha beta gamma delta?"]]);
+    expect(vectorQueries).toEqual([1, 2, 3]);
+    expect(result.visitorQuestionContexts.map((context) => context.chunkId)).toEqual(["semantic-3"]);
     // Lexical is cheap: every branch still runs its own lexical search.
     expect(lexicalQueries).toEqual(["alpha", "beta", "gamma", "delta"]);
-    expect(result.retrievalBranches).toHaveLength(4);
+    expect(result.retrievalBranches).toHaveLength(5);
     expect(result.lexicalContexts).toHaveLength(4);
     // The two overflow branches contribute lexical-only (no extra semantic searches).
     expect(result.rewrittenContexts).toHaveLength(2);

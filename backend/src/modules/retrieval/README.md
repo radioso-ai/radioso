@@ -117,7 +117,9 @@ imports from `services/` or `infra/`.
   item's bare name beside its full phrase, `Planet plan OR Planet`, the model
   deciding whether the question names an item and which word is its name),
   `domain/referentialSubjectAnchor.ts` (adds a
-  referential turn's resolved subject to the retrieval queries, and joins a
+  referential turn's resolved subject to the retrieval queries and searches the
+  visitor's message as written beside them, by meaning only, so a question of its
+  own read as a follow-up still finds its answer, and joins a
   narrowing follow-up's earlier subject to each query, or each `OR`
   alternative, that names none of its words; a relaxation keeps its own words
   and follows its joined sibling's terms). Turn routing is supplied to the conversation
@@ -267,6 +269,23 @@ the answer of such a shape:
 Every other shape keeps its own order, operator boost rules included. The candidate
 preparation trace stage reports `semanticBestLiftedCount`, the candidates moved up in
 the final order, and its span `retrieval.candidates.semantic_best_lifted.count`.
+
+### The visitor's own words keep two places
+
+A turn read as a follow-up searches for the earlier subject, so the page that answers a
+question of its own ranks last or is missing from that order. The visitor's message as
+written is searched beside it, by meaning only (`visitorQuestionContexts`), and its
+`RETRIEVAL_BEHAVIOR.hybrid.visitorQuestionBestKeptInAnswer` (2) closest hits keep a place
+in every answer shape.
+
+`visitorQuestionHits.ts` joins those hits at the end of candidate preparation, within the
+turn's document scope and metadata rules, and leaves the message's further hits out. They
+take no part in fusion, boosts, rule backoff, or the check for primary evidence. Context
+selection ranks them beside the answer pool and selects the prompt's passages without
+them; when the prompt is full, the lowest-ranked passages outside the three places above
+make room. So a message that says nothing by itself ("tell me more") gives up at most its
+two weakest passages. An answer about a requested range fills its places by date and
+leaves out a hit only this search found.
 
 ### Two lexical gates
 

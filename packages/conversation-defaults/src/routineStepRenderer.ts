@@ -10,6 +10,7 @@ import type {
   RoutineGroundedAnswerRenderer,
   RenderableTurn,
   RoutineStep,
+  RoutineStepLookupAskedBy,
   RoutineStepReask,
   RoutineStepReplyInput,
   SteeringRule,
@@ -19,6 +20,10 @@ import type {
 import {
   DEFAULT_ROUTINE_STEP_CONTEXT_EVIDENCE_PROMPT,
   DEFAULT_ROUTINE_STEP_ENDING_PROMPT,
+  DEFAULT_ROUTINE_STEP_LOOKUP_ANSWER_PROMPT,
+  DEFAULT_ROUTINE_STEP_LOOKUP_PROMPT,
+  DEFAULT_ROUTINE_STEP_LOOKUP_STEP_ONLY_PROMPT,
+  DEFAULT_ROUTINE_STEP_LOOKUP_UNSETTLED_PROMPT,
   DEFAULT_ROUTINE_STEP_PROGRESS_PROMPT,
   DEFAULT_ROUTINE_STEP_REASK_EXHAUSTED_GAP_PROMPT,
   DEFAULT_ROUTINE_STEP_REASK_EXHAUSTED_PROMPT,
@@ -38,8 +43,10 @@ import {
 } from "./generated/defaultPrompts.js";
 import { partitionRoutineStepSteering, steeringForSurface, type RoutineStepSteering } from "./domain.js";
 import { renderPromptTemplate } from "./promptTemplate.js";
+import { lookupStepReply, routineStepReplySchema, type LookupStepReply } from "./routineStepLookup.js";
 import { IDENTIFIER_TOKEN, toolResultsBlock } from "./routineStepToolResults.js";
 import { renderRoutineStepInstructions, renderSteeringRules, routineStepSteeringOptions } from "./steeringPrompt.js";
+import { trimmedDeltas } from "./trimmedDeltas.js";
 
 export {
   DEFAULT_ROUTINE_STEP_REASK_EXHAUSTED_PROMPT,
@@ -266,9 +273,9 @@ const retrievalContextMessages = (turn: TurnContext): ConversationMessage[] => {
 /**
  * The quoted sources a step reply has besides its own instruction (#1717): the excerpts a
  * retrieval step staged, the evidence of the context variables the step references, such
- * as the page the visitor is on, and the values this turn's tool steps returned (#1883). A routine
- * chat step runs no retrieval of its own, so on a turn with none of them it has none, and is told
- * so. A context block rendered into the instruction is part of the instruction, not one of these.
+ * as the page the visitor is on, and the values this turn's tool steps returned (#1883). On a turn
+ * with none of them a step has none, and is told so; where the host can search, its reply may then
+ * ask for a lookup. A context block rendered into the instruction is part of the instruction, not one of these.
  */
 interface StepReplySources {
   retrievedExcerpts: boolean;
@@ -284,6 +291,10 @@ const hasRetrievedExcerpt = (turn: TurnContext): boolean =>
     Array.isArray(staged.data.contexts) &&
     staged.data.contexts.some((context) => isRecord(context) && textField(context.content) !== null));
 
+/** Whether a retrieval step already ran on this turn, whatever it found. */
+const hasStagedRetrieval = (turn: TurnContext): boolean =>
+  turn.stagedContext.some((staged) => staged.source === "retrieval.context");
+
 const stepReplySources = (turn: TurnContext, contextEvidence: readonly string[], toolResults: string): StepReplySources => ({
   retrievedExcerpts: hasRetrievedExcerpt(turn),
   contextEvidence: contextEvidence.length > 0,
@@ -291,6 +302,24 @@ const stepReplySources = (turn: TurnContext, contextEvidence: readonly string[],
 });
 
 const sourcePresence = (present: boolean): "provided" | "none" => (present ? "provided" : "none");
+
+/** The templates a reply that can ask for a fact is written from (`chat/routine-step-lookup*.md`). */
+interface StepLookupTemplates {
+  /** The object the reply is written as, before any search. */
+  open: string;
+  /** The same after a search for the visitor's question that did not settle it. */
+  stepOnly: string;
+  /** What searches did not settle (`{{asked}}`). */
+  unsettled: string;
+  /** That a looked-up answer to the visitor still does what the step asks. */
+  answer: string;
+}
+
+/** What a lookup was for, as the prompts name it. */
+const LOOKED_UP_FOR: Record<RoutineStepLookupAskedBy, string> = {
+  visitor: "what the user's latest message asks",
+  step: "the fact the step instruction(s) ask you to give",
+};
 
 /** The templates the reply prompt's sources line is written from (`chat/routine-step-sources*.md`). */
 interface StepSourcesTemplates {
@@ -422,6 +451,7 @@ export class RoutineStepRenderer implements ConversationRoutineStepRenderer {
   private readonly stuckHandoffPromptTemplate: string;
   private readonly stepProgressPromptTemplate: string;
   private readonly stepEndingPromptTemplate: string;
+  private readonly stepLookupTemplates: StepLookupTemplates;
   private readonly stepToolResultsPromptTemplate: string;
   private readonly contextEvidencePromptTemplate: string;
   private readonly stepSourcesTemplates: StepSourcesTemplates;
@@ -452,6 +482,12 @@ export class RoutineStepRenderer implements ConversationRoutineStepRenderer {
       stepProgressPromptTemplate?: string;
       /** What an ending's reply hears the run did (`{{request_passed_on}}`: `yes` or `no`; `{{skill_outcomes}}`: the tool outcomes or `none`; #1820). */
       stepEndingPromptTemplate?: string;
+      /** How a chat step's reply asks for a fact to be searched for, when the host can search. */
+      stepLookupPromptTemplate?: string;
+      /** What a step's own reply hears of a search that did not settle what was asked (`{{asked}}`: who needs the fact). */
+      stepLookupUnsettledPromptTemplate?: string;
+      stepLookupStepOnlyPromptTemplate?: string;
+      stepLookupAnswerPromptTemplate?: string;
       /** Frames what this turn's tool steps returned (`{{tool_results}}`: each result under its tool and outcome; #1883). */
       stepToolResultsPromptTemplate?: string;
       /** Frames the evidence a step's context variables carry (`{{evidence}}`). */
@@ -486,6 +522,12 @@ export class RoutineStepRenderer implements ConversationRoutineStepRenderer {
     this.stuckHandoffPromptTemplate = options.stuckHandoffPromptTemplate ?? DEFAULT_ROUTINE_STEP_STUCK_HANDOFF_PROMPT;
     this.stepProgressPromptTemplate = options.stepProgressPromptTemplate ?? DEFAULT_ROUTINE_STEP_PROGRESS_PROMPT;
     this.stepEndingPromptTemplate = options.stepEndingPromptTemplate ?? DEFAULT_ROUTINE_STEP_ENDING_PROMPT;
+    this.stepLookupTemplates = {
+      open: options.stepLookupPromptTemplate ?? DEFAULT_ROUTINE_STEP_LOOKUP_PROMPT,
+      stepOnly: options.stepLookupStepOnlyPromptTemplate ?? DEFAULT_ROUTINE_STEP_LOOKUP_STEP_ONLY_PROMPT,
+      unsettled: options.stepLookupUnsettledPromptTemplate ?? DEFAULT_ROUTINE_STEP_LOOKUP_UNSETTLED_PROMPT,
+      answer: options.stepLookupAnswerPromptTemplate ?? DEFAULT_ROUTINE_STEP_LOOKUP_ANSWER_PROMPT,
+    };
     this.stepToolResultsPromptTemplate = options.stepToolResultsPromptTemplate ?? DEFAULT_ROUTINE_STEP_TOOL_RESULTS_PROMPT;
     this.contextEvidencePromptTemplate =
       options.contextEvidencePromptTemplate ?? DEFAULT_ROUTINE_STEP_CONTEXT_EVIDENCE_PROMPT;
@@ -587,7 +629,10 @@ export class RoutineStepRenderer implements ConversationRoutineStepRenderer {
     return added.length > 0 ? { ...input, steering: [...input.steering, ...added] } : input;
   }
 
-  /** The reply that follows the step's own instruction, generated through the model gateway. */
+  /**
+   * The reply that follows the step's own instruction, generated through the model gateway.
+   * Where the host can search, a chat step's reply may ask for a fact first.
+   */
   private stepReply(input: RoutineStepReplyInput): PendingRenderableTurn {
     // What the host puts on a reply it did not ground, such as the turn's retrieval miss (#1820).
     const metadata = this.options.groundedAnswerRenderer?.stepReplyMetadata?.(input);
@@ -595,18 +640,93 @@ export class RoutineStepRenderer implements ConversationRoutineStepRenderer {
       const citations = citationsFromStagedContext(input.turn);
       return { answer, ...(citations.length > 0 ? { citations } : {}), ...(metadata ? { metadata } : {}) };
     };
-    return {
+    const plain = (unsettled: readonly RoutineStepLookupAskedBy[]): PendingRenderableTurn => ({
       render: async () => {
-        const { text } = await this.modelGateway.complete(await this.stepReplyRequest(input));
+        const { text } = await this.modelGateway.complete(await this.stepReplyRequest(input, unsettled));
         return finish(text.trim());
       },
       ...(this.modelGateway.stream
-        ? { stream: () => this.streamStepReply(input, finish) }
+        ? { stream: () => this.streamStepReply(input, finish, unsettled) }
         : {}),
-    };
+    });
+    const lookUp = this.offeredLookup(input);
+    return lookUp
+      ? lookupStepReply({
+        modelGateway: this.modelGateway,
+        request: (unsettled) => this.lookupReplyRequest(input, unsettled),
+        lookUp,
+        ...(input.sensitive ? { sensitive: input.sensitive } : {}),
+        plain,
+        finish,
+      })
+      : plain([]);
   }
 
-  private async stepReplyRequest(input: RoutineStepReplyInput): Promise<ConversationModelRequest> {
+  /**
+   * The host's lookup, when this reply may use it: a chat step's, on a turn that has not searched
+   * already. A step that presents a tool step's results has its facts, and a routine a coverage
+   * gap started just found that the knowledge does not hold them.
+   */
+  private offeredLookup(input: RoutineStepReplyInput): LookupStepReply["lookUp"] | undefined {
+    const host = this.options.groundedAnswerRenderer;
+    if (
+      !host?.lookUp
+      || input.step.kind !== "chat"
+      || input.step.present
+      || hasStagedRetrieval(input.turn)
+      || unresolvedRequestBlock(input.turn)
+    ) {
+      return undefined;
+    }
+    return (lookup, unsettled) => host.lookUp!(this.lookupInput(input, lookup.askedBy, unsettled), lookup);
+  }
+
+  private async lookupReplyRequest(
+    input: RoutineStepReplyInput,
+    unsettled: readonly RoutineStepLookupAskedBy[],
+  ): Promise<ConversationModelRequest> {
+    const { writesVisitorText: _plainText, systemPrompt, ...request } = await this.stepReplyRequest(input, unsettled);
+    const lookupPrompt = unsettled.length === 0
+      ? renderPromptTemplate("chat/routine-step-lookup.md", this.stepLookupTemplates.open, {})
+      : renderPromptTemplate("chat/routine-step-lookup-step-only.md", this.stepLookupTemplates.stepOnly, {});
+    return { ...request, systemPrompt: `${systemPrompt}\n\n${lookupPrompt}`, responseSchema: routineStepReplySchema(unsettled) };
+  }
+
+  /**
+   * The step as a looked-up answer gets it: a grounded one's input, that the step is being asked
+   * again, what an earlier search of this reply did not settle, and, for the visitor's question,
+   * that the step still needs doing.
+   */
+  private lookupInput(
+    input: RoutineStepReplyInput,
+    askedBy: RoutineStepLookupAskedBy,
+    unsettled: readonly RoutineStepLookupAskedBy[],
+  ): RoutineStepReplyInput {
+    const grounded = this.groundedInput(input);
+    const added = [
+      { action: reaskBlock(input.reask, this.reaskTemplates), description: "routine re-ask" },
+      { action: this.unsettledLookupBlock(unsettled), description: "routine unsettled lookup" },
+      {
+        action: askedBy === "visitor" ? renderPromptTemplate("chat/routine-step-lookup-answer.md", this.stepLookupTemplates.answer, {}) : "",
+        description: "routine visitor question",
+      },
+    ].filter(({ action }) => action.length > 0).map((rule): SteeringRule => ({ ...rule, source: "routine", lifespan: "response" }));
+    return added.length > 0 ? { ...grounded, steering: [...grounded.steering, ...added] } : grounded;
+  }
+
+  /** What a reply hears of the searches that did not settle what was asked; empty when none ran. */
+  private unsettledLookupBlock(unsettled: readonly RoutineStepLookupAskedBy[]): string {
+    return unsettled.length > 0
+      ? renderPromptTemplate("chat/routine-step-lookup-unsettled.md", this.stepLookupTemplates.unsettled, {
+        asked: unsettled.map((askedBy) => LOOKED_UP_FOR[askedBy]).join(", and for "),
+      })
+      : "";
+  }
+
+  private async stepReplyRequest(
+    input: RoutineStepReplyInput,
+    unsettled: readonly RoutineStepLookupAskedBy[],
+  ): Promise<ConversationModelRequest> {
     const responseLanguage = await this.options.responseLanguage;
     const { instructions, guidance } = stepSteering(input.step, input.steering);
     const contextEvidence = input.contextEvidence ?? [];
@@ -616,7 +736,7 @@ export class RoutineStepRenderer implements ConversationRoutineStepRenderer {
       step_progress_instruction: stepProgressInstruction(input.step, this.stepProgressPromptTemplate),
       ending_run: endingRunBlock(input.ending, this.stepEndingPromptTemplate),
       response_language_instruction: responseLanguageInstruction(responseLanguage),
-      unresolved_request_context: unresolvedRequestBlock(input.turn),
+      unresolved_request_context: this.unsettledLookupBlock(unsettled) || unresolvedRequestBlock(input.turn),
       subordinate_guidance: renderSteeringRules(guidance, routineStepSteeringOptions(this.steeringPromptTemplate)),
       instructions: renderRoutineStepInstructions(instructions.map((rule) => rule.action)),
       reask_context: reaskBlock(input.reask, this.reaskTemplates),
@@ -638,8 +758,9 @@ export class RoutineStepRenderer implements ConversationRoutineStepRenderer {
   private async *streamStepReply(
     input: RoutineStepReplyInput,
     finish: (answer: string) => RenderableTurn,
+    unsettled: readonly RoutineStepLookupAskedBy[],
   ): AsyncGenerator<string, RenderableTurn> {
-    const request = await this.stepReplyRequest(input);
+    const request = await this.stepReplyRequest(input, unsettled);
     let answer = yield* trimmedDeltas(this.streamCompletion(request));
     if (!answer) {
       answer = yield* trimmedDeltas(this.streamCompletion(request));
@@ -670,24 +791,4 @@ export class RoutineStepRenderer implements ConversationRoutineStepRenderer {
     });
     return { answer: text.trim() };
   }
-}
-
-/**
- * Passes a completion's deltas on as the text `.trim()` would leave: leading whitespace is
- * dropped and trailing whitespace held back until more text follows it. Returns the text it
- * passed on, empty when the completion was blank.
- */
-async function* trimmedDeltas(deltas: AsyncIterable<string>): AsyncGenerator<string, string> {
-  let shown = "";
-  let heldWhitespace = "";
-  for await (const delta of deltas) {
-    const text = shown ? heldWhitespace + delta : (heldWhitespace + delta).trimStart();
-    const visible = text.trimEnd();
-    heldWhitespace = text.slice(visible.length);
-    if (visible) {
-      shown += visible;
-      yield visible;
-    }
-  }
-  return shown;
 }

@@ -26,7 +26,6 @@ import type { ChannelPersonKey, ConversationChannelPersonKeys } from "../../../s
 import { turnChannelPersonKey } from "./turnChannelPersonKey.js";
 import type { RoutineInvocation } from "../contracts/routineInvocation.js";
 import type { ChatRoutineInvocationReport } from "../contracts/routineTurnState.js";
-import { repliesAreSpoken } from "../contracts/operatorReplySpeech.js";
 import type { DescribedRoutineTurn } from "./routines/routineTurnDescription.js";
 import { enqueueFacetExtraction } from "./facetExtractionEligibility.js";
 import type { FacetExtractionJobStore } from "../../facets/public.js";
@@ -35,7 +34,6 @@ import type { WorkspaceRecordReader } from "../../settings/contracts/workspaceRe
 import type { BootstrapGreetingCacheRepositoryPort } from "../../../db/repositories/bootstrapGreetingCacheRepository.js";
 import type { AuditService } from "../../audit/contracts/index.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
-import type { ResponseIdentity } from "../../../shared/domain/responseIdentity.js";
 import type {
   AgenticRetrievalToolFactory,
   RetrievalPipelineRequest,
@@ -89,7 +87,9 @@ import { resolveSkillEffectPolicy, type ConversationDurability, type SkillEffect
 import type { AnswerCoverageAssessment } from "../../answerCoverage/public.js";
 import type { ChatAnswerCoverageAssessment, ChatAnswerCoverageInteractionTrace } from "../contracts/answerCoverage.js";
 import type { AgentCapabilitiesHandle } from "./agentCapabilities.js";
+import type { RoutineStepLookupRecord, SearchingLookup } from "../contracts/routineStepLookup.js";
 import { withVisitorIdentity } from "./visitorIdentityVariable.js";
+import { retrievalBoundsOf, routineStepLookupRequest, turnRetrievalRequest, type RetrievalBounds } from "./turnRetrievalRequest.js";
 
 interface ChatAnswerAuditMetadata {
   rewriteContinuityState?: RewriteContinuityState;
@@ -115,6 +115,10 @@ export interface PreparedSession {
   turnRoute: ChatTurnRoute;
   turnFraming?: TurnRouting["framing"];
   userMessage: MessageRecord;
+  /** What the request narrows a search on this turn to, for a search run after preparation. */
+  retrievalBounds?: RetrievalBounds;
+  /** The facts a routine step's reply asked to have looked up, in order (`routineStepLookup.ts`). */
+  routineStepLookups?: readonly RoutineStepLookupRecord[];
   /** The card the visitor picked, read from its stored block: the subject of this turn's reply. */
   itemSelection?: SelectedItem;
   /** What the user is effectively asking this turn; differs from the persisted user message for resolved selectors. */
@@ -218,8 +222,9 @@ export interface PreparedSession {
    * outcome. Distinct from the lifecycle's post-answer `ActivityTrace`.
    */
   turnTrace: ConversationTrace;
-  /** Optional caller-owned usage attribution shared by every model call in this turn. */
+  /** Optional caller-owned usage attribution shared by every model call in this turn; `usageAttemptScope` names an answer the turn may write more than once. */
   usageAttribution?: ModelCallUsageAttribution;
+  usageAttemptScope?: string;
   executionMode?: TurnExecutionMode;
   /** Resolved once here from `executionMode` (+ any requested override); rides on the session for every downstream skill dispatch site. */
   skillEffects?: SkillEffectPolicy;
@@ -259,9 +264,8 @@ export interface PrepareChatSessionInput {
   channelPersonKey?: ChannelPersonKey | null;
   verifiedIdentity?: Record<string, unknown> | null;
   /**
-   * Edge-observed request facts for this turn's first message (spec 1277). Slice 3
-   * populates this from the HTTP edge; today every caller leaves it unset and it is
-   * simply persisted verbatim on conversation creation, never overwritten.
+   * Edge-observed request facts for this turn's first message (spec 1277); persisted
+   * verbatim on conversation creation, never overwritten.
    */
   requestContext?: ConversationRequestContext | null;
   /** Client-claimed referrer of the host page (FR-013); persisted once alongside `pageContext.pageUrl`. */
@@ -556,7 +560,7 @@ export class ChatSessionPreparer {
     // recompute with the real gate decision.
     const requestFacts = this.resolveVisitorRequestFacts(conversationForTurn, false);
     const directOnlyTurn = this.prepareDirectOnlyTurn(
-      this.buildPipelineInput(input, agent, turnHistory, conversationForTurn, userMessage, { referenceTimeZone }),
+      turnRetrievalRequest(input, agent, turnHistory, conversationForTurn, userMessage, { referenceTimeZone }),
       agent,
     );
     const { retrieval, turnRoute } = options.skipRetrieval
@@ -601,6 +605,7 @@ export class ChatSessionPreparer {
       priorRewriteContinuityState: rewriteContinuityState,
       conversationSummary,
       usageAttribution: input.usageAttribution,
+      retrievalBounds: retrievalBoundsOf(input),
       executionMode: input.executionMode,
       skillEffects: resolveSkillEffectPolicy(input.executionMode, input.skillEffects),
       conversationDurability: input.conversationDurability ?? "durable",
@@ -927,7 +932,7 @@ export class ChatSessionPreparer {
       session.conversation,
       this.gatedPageContext(session) != null,
     );
-    const pipelineInput = this.buildPipelineInput(
+    const pipelineInput = turnRetrievalRequest(
       input,
       session.agent,
       session.history,
@@ -947,6 +952,11 @@ export class ChatSessionPreparer {
       effectiveQuery: input.query,
       ...this.stagedSpineFor(retrieval, this.gatedPageContext(session), variables, requestFacts),
     };
+  }
+
+  /** Searches for a fact a routine step's reply asked for, as this turn's own retrieval would. */
+  async lookUpRetrieval(session: PreparedSession, lookup: SearchingLookup, responseLanguage: string | undefined): Promise<PreparedSession["retrieval"]> {
+    return (await this.prepareRetrievalEnabledTurn(routineStepLookupRequest(session, lookup, responseLanguage))).retrieval;
   }
 
   /**
@@ -973,7 +983,7 @@ export class ChatSessionPreparer {
       this.gatedPageContext(session) != null,
     );
     const pipelineInput = {
-      ...this.buildPipelineInput(
+      ...turnRetrievalRequest(
         input,
         session.agent,
         session.history,
@@ -1014,46 +1024,6 @@ export class ChatSessionPreparer {
       turnFraming: framing,
       effectiveQuery: input.query,
       ...this.stagedSpineFor(retrieval, this.gatedPageContext(session), variables, requestFacts),
-    };
-  }
-
-  private buildPipelineInput(
-    input: PrepareChatSessionInput,
-    agent: AgentRecord,
-    history: MessageRecord[],
-    conversation?: ConversationRecord,
-    userMessage?: MessageRecord,
-    turn: Pick<PreparedSession, "responseLanguage" | "referenceTimeZone"> = {},
-  ): RetrievalPipelineRequest {
-    return {
-      workspaceId: input.workspaceId,
-      query: input.query,
-      history,
-      responseIdentity: this.resolveResponseIdentity(agent),
-      responseBehavior: {
-        customInstruction: agent.customInstruction,
-        citationDisplayEnabled: agent.citationDisplayEnabled,
-      },
-      responseLanguage: turn.responseLanguage,
-      referenceTimeZone: turn.referenceTimeZone,
-      spokenReply: conversation ? repliesAreSpoken(conversation) : false,
-      markdownTables: input.clientContextCapabilities?.["reply.markdown"]?.tables ?? true,
-      responseBehaviorEnabled: true,
-      agentSkillSettings: agent.skillSettings,
-      agenticToolFactories: input.agenticToolFactories,
-      metadataFilter: input.metadataFilter,
-      documentScope: input.documentScope,
-      precomputedRewriteProposal: input.precomputedRewriteProposal,
-      sourceScope: agent.sourceScope,
-      retrievalSettingsOverride: input.retrievalSettingsOverride,
-      usageContext: {
-        workspaceId: input.workspaceId,
-        conversationId: conversation?.id ?? null,
-        messageId: userMessage?.id ?? null,
-        surface: "assistant",
-        attemptKey: userMessage?.id ?? conversation?.id ?? "chat_turn",
-        ...input.usageAttribution,
-      },
     };
   }
 
@@ -1150,15 +1120,6 @@ export class ChatSessionPreparer {
       },
       turnFraming: framing,
     };
-  }
-
-  private resolveResponseIdentity(agent: AgentRecord): ResponseIdentity | null {
-    const name = agent.name.trim();
-    return name
-      ? {
-          name,
-        }
-      : null;
   }
 
   private async resolveLegacyAgent(workspaceId: string): Promise<AgentRecord> {

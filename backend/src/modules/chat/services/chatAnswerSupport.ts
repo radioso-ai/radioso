@@ -50,6 +50,7 @@ export class ChatAnswerSupport {
       surface: "assistant",
       operation: "answer",
       attemptKey,
+      ...(session.usageAttemptScope ? { attemptScope: session.usageAttemptScope } : {}),
       ...session.usageAttribution,
     };
   }

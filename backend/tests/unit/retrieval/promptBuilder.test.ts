@@ -166,3 +166,25 @@ describe("PromptBuilder answer layout", () => {
     expect(prompt).not.toMatch(/Markdown table/i);
   });
 });
+
+describe("PromptBuilder search written for a message", () => {
+  const build = (latestMessage?: string) => new PromptBuilder().build({
+    timeZone: "UTC",
+    query: "delivery cost to islands",
+    ...(latestMessage ? { latestMessage } : {}),
+    history: [],
+    contexts: [],
+    settings: {},
+  }).prompt;
+
+  it("shows the answer the user's message beside the search", () => {
+    const prompt = build("I'll take two. What does delivery to the islands cost?");
+
+    expect(prompt).toContain("Original latest user question:\nI'll take two. What does delivery to the islands cost?");
+    expect(prompt).toContain("Answer request:\ndelivery cost to islands");
+  });
+
+  it("shows the query as the question when the search is the message itself", () => {
+    expect(build()).toContain("Original latest user question:\ndelivery cost to islands");
+  });
+});

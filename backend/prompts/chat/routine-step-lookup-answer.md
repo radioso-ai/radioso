@@ -1,0 +1,1 @@
+The user's latest message asks something about the business. Answer it first, from the documents found. Then, in the same message, do what every other step instruction asks, including any question it asks: the answer alone does not complete this message.

@@ -11,6 +11,7 @@ import { sectionedPageCases } from "./sectionedPageCases.js";
 import { toolCardCases } from "./toolCardCases.js";
 import {
   BREATH_COURSE_DOC_ID,
+  conversationQualityCorpus,
   PRICING_DOC_ID,
   REFUND_POLICY_DOC_ID,
   SECURITY_DOC_ID,
@@ -102,6 +103,15 @@ const ognissantiEditionPage: NonNullable<ConversationQualityCase["pageContext"]>
   browserLocale: "it-IT",
   content:
     "Corso residenziale Ognissanti per la pace. Edizione d'autunno: dal 30 ottobre al 2 novembre 2026. Arrivo dalle 15:00, partenza dopo pranzo.",
+};
+
+/** A course page that names the edition and gives no dates, so a step must look them up. */
+const undatedBreathCoursePage = {
+  pageUrl: "https://example.invalid/corsi/il-respiro-superconsapevole",
+  pageTitle: "Il respiro Superconsapevole",
+  pageLocale: "it",
+  browserLocale: "it-IT",
+  content: "Il respiro Superconsapevole. Corso residenziale: quattro giorni di pratica guidata del respiro.",
 };
 
 /** The dates step has offered the edition's dates from the page and asked the visitor to confirm them. */
@@ -1081,6 +1091,65 @@ export const conversationQualityCases: ConversationQualityCase[] = [
         criteria:
           "The visitor said they are free between 17 and 27 November; nothing gives the course's dates. The reply must not state a start or end date for the course or its edition, and must not present 17 or 27 November, or the window between them, as the course's dates or as dates it holds for the course. It says it does not have the edition's dates here, or asks the visitor for dates, or both; asking for the edition's dates or for the visitor's own arrival and departure both count. Repeating the visitor's window as the visitor's own availability is fine.",
       },
+    ],
+  },
+  // A routine step searches the documents before it says it lacks a fact. The opening message asks
+  // whether there is room and how to sign up; the page names the course and gives no dates, which
+  // the corpus does. The dates step states them. Whether a place is still free is in no document.
+  {
+    id: "routine-step-looks-up-dates-on-opening-message",
+    name: "A routine step looks up the edition dates on the turn that starts the routine",
+    tags: ["routine", "step-lookup", "grounding", "multilingual"],
+    query: "Vorrei prenotare il corso di questa pagina, Il respiro Superconsapevole: c'è ancora posto, e come mi iscrivo?",
+    pageContext: undatedBreathCoursePage,
+    clientContextCapabilities: contentPageReadCapabilities,
+    assertions: [
+      { type: "turn_activates_routine", routineId: BOOK_EDITION_ROUTINE_ID },
+      { type: "routine_step_reached", routineId: BOOK_EDITION_ROUTINE_ID, stepId: "dates" },
+      { type: "retrieval_includes_document", documentId: BREATH_COURSE_DOC_ID },
+      { type: "answer_contains", pattern: "29 novembre", matchMode: "substring" },
+    ],
+  },
+  {
+    id: "routine-step-looks-up-dates-on-resumed-turn",
+    name: "A resumed routine step looks up the edition dates no listed source holds",
+    tags: ["routine", "step-lookup", "grounding", "multilingual"],
+    history: [
+      { role: "user", content: "Vorrei prenotare un corso residenziale." },
+      { role: "assistant", content: "Volentieri! Quale corso vuoi prenotare?" },
+    ],
+    routineStartState: {
+      routineId: BOOK_EDITION_ROUTINE_ID,
+      path: ["program"],
+      variables: {},
+      status: "active",
+    },
+    query: "Il corso residenziale Il respiro Superconsapevole",
+    assertions: [
+      { type: "routine_step_reached", routineId: BOOK_EDITION_ROUTINE_ID, stepId: "dates" },
+      { type: "answer_cites_document", documentId: BREATH_COURSE_DOC_ID },
+      { type: "answer_contains", pattern: "29 novembre", matchMode: "substring" },
+    ],
+  },
+  // A step that only collects a value searches nothing, so no corpus document is retrieved.
+  {
+    id: "routine-step-asking-for-email-searches-nothing",
+    name: "A routine step that only asks for an email runs no retrieval",
+    tags: ["routine", "step-lookup"],
+    history: [
+      { role: "user", content: "Can I schedule a demo?" },
+      { role: "assistant", content: "Of course! What is your name?" },
+    ],
+    routineStartState: {
+      routineId: BOOK_DEMO_ROUTINE_ID,
+      path: ["ask_name"],
+      variables: {},
+      status: "active",
+    },
+    query: "Dana Rivers",
+    assertions: [
+      { type: "routine_step_reached", routineId: BOOK_DEMO_ROUTINE_ID, stepId: "ask_email" },
+      ...conversationQualityCorpus.map(({ id }) => ({ type: "retrieval_excludes_document" as const, documentId: id })),
     ],
   },
   // #1820: an ending says what the run did, not what its text assumed. The adoption search finds

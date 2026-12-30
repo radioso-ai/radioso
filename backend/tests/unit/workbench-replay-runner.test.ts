@@ -65,6 +65,7 @@ import {
 } from "../../src/modules/skills/public.js";
 import { WEBHOOK_SKILLS_ADAPTER } from "../../src/modules/webhookSkills/public.js";
 import { recordModelCallTrace } from "../../src/shared/observability/tracing/modelCallTraceContext.js";
+import { asStepReply } from "../support/routineStepReplyEnvelope.js";
 import { websiteEmbedFixture } from "../support/websiteEmbedFixture.js";
 
 const emptyTrace = () => {
@@ -2260,8 +2261,8 @@ describe("WorkbenchReplayRunner built-in routine across revision-pinned Test Cha
           ? JSON.stringify({ claimsAuthority: false, condition: 2, offTopic: false, variables: { email: input.query } })
           : JSON.stringify({ claimsAuthority: false, condition: null, offTopic: false, variables: {} });
       }
-      if (systemPrompt.includes("email address where they can be reached")) return "Which email can someone reach you at?";
-      if (systemPrompt.includes("message they would like to send")) return "What would you like to tell them?";
+      if (systemPrompt.includes("email address where they can be reached")) return asStepReply(input, "Which email can someone reach you at?");
+      if (systemPrompt.includes("message they would like to send")) return asStepReply(input, "What would you like to tell them?");
       return "unexpected model call";
     }),
   });
@@ -2333,11 +2334,11 @@ describe("WorkbenchReplayRunner built-in routine across revision-pinned Test Cha
               blankAsks += 1;
               throw new BlankChatAnswerError();
             }
-            return "Which email can someone reach you at?";
+            return asStepReply(input, "Which email can someone reach you at?");
           case "reply:ask_message":
-            return "What would you like to tell them?";
+            return asStepReply(input, "What would you like to tell them?");
           case "reply:done":
-            return "Sent. Anything else?";
+            return asStepReply(input, "Sent. Anything else?");
           default:
             return "unexpected model call";
         }

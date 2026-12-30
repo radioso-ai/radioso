@@ -198,6 +198,7 @@ describeIntegration("resolving a decision while its resumed routine waits on the
       chatAnswerPresenter: {
         presentRoutineAnswer: (answer: string) => ({ answer, skillName: "routine.answer", skillOutcome: "completed", skillStatus: "completed" }),
       } as unknown as ChatAnswerPresenter,
+      chatSessionPreparer: { lookUpRetrieval: async () => { throw new Error("no search expected"); } },
       turnSkills: [],
       conversationEngine: { resumeAwaitingDecision } as unknown as ConversationEngine,
       chatTurnLifecycle: new ChatTurnLifecycle(conversations, messages, audit, input.analytics, undefined, persistence),

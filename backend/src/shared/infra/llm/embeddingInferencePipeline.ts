@@ -1,4 +1,4 @@
-import type { ModelCallUsageContext } from "../../domain/modelCallUsageContext.js";
+import { usageAttemptIdentity, type ModelCallUsageContext } from "../../domain/modelCallUsageContext.js";
 import { setTraceAttributes, traceOperation } from "../../observability/tracing/operations.js";
 import {
   NoopUsageEventRecorder,
@@ -69,7 +69,7 @@ const buildUsageIdempotencyKey = (
   context.operation,
   context.conversationId ?? `request:${context.requestId ?? "none"}`,
   context.messageId ?? "none",
-  context.attemptKey,
+  usageAttemptIdentity(context),
   provider,
   model,
   status,

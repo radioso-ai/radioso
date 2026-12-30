@@ -741,6 +741,7 @@ export const buildChatServices = (input: {
     recordClarificationDecision: clarificationDecisionRecorder,
     agentSkillTurnSkillProvider,
     logger: input.logger,
+    metrics: input.metricsRegistry,
   });
   const agentRevisionRuntimeResolver = new AgentRevisionRuntimeResolver(
     new AgentRevisionRuntimeRepository(input.database.kysely),

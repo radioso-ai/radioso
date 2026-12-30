@@ -24,6 +24,21 @@ const turnContext = {
 };
 
 describe("RoutineChatModelGateway", () => {
+  it("asks the host for a structured reply and names the property the visitor reads", async () => {
+    const calls: ChatGatewayInput[] = [];
+    const gateway = new RoutineChatModelGateway({ answer: async (input) => { calls.push(input); return "{}"; } }, turnContext);
+    const schema = { type: "object", properties: { message: { type: "string" } } };
+
+    await gateway.complete({
+      messages: [{ role: "user", content: "hi" }],
+      responseSchema: { name: "routine_step_reply", schema, visitorTextField: "message" },
+    });
+
+    expect(calls[0]?.generation).toEqual({ responseFormat: { type: "json_schema", name: "routine_step_reply", strict: true, schema } });
+    expect(calls[0]?.visitorTextField).toBe("message");
+    expect(calls[0]?.writesVisitorText).toBeUndefined();
+  });
+
   it("serializes the transcript into the prompt and forwards the turn's usage + workspace context", async () => {
     const calls: ChatGatewayInput[] = [];
     const chatGateway: Pick<ChatGateway, "answer"> = {

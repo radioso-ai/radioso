@@ -4,8 +4,10 @@
 -- A message is marked when a successful `chat.answer` or `chat.suspended` audit event names it as
 -- `userMessageId` and the turn it records took it as a routine step's reply: its
 -- `turnTrace.spine.stages` hold an applied `routine_resume` or `routine_slot_correction` stage, its
--- `answerOutcome` is `non_retrieval_response`, its reply cites nothing (`citationCount` 0), and no
--- `answer_coverage_head` stage assessed an answer. It is the rule `isRoutineStepReplyTurn` (backend/src/modules/chat/services/routines/
+-- `answerOutcome` is `non_retrieval_response`, its reply cites nothing (`citationCount` 0), no
+-- `answer_coverage_head` stage assessed an answer, and no `routine_step_lookup` stage searched for
+-- the visitor's own question. A turn whose lookup was for the step (`askedBy` `step`) is marked
+-- whatever its outcome and citations. It is the rule `isRoutineStepReplyTurn` (backend/src/modules/chat/services/routines/
 -- visitorMessageMarks.ts) applies when a turn commits. A marked message's facets are deleted, as
 -- the turn's commit deletes them.
 --
@@ -43,14 +45,14 @@ BEGIN
         WHEN a.metadata_json ->> 'userMessageId' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
           THEN (a.metadata_json ->> 'userMessageId')::uuid
       END AS message_id,
-      a.metadata_json #> '{turnTrace,spine,stages}' AS stages
+      a.metadata_json #> '{turnTrace,spine,stages}' AS stages,
+      a.metadata_json ->> 'answerOutcome' = 'non_retrieval_response'
+        AND coalesce(a.metadata_json -> 'citationCount', '0'::jsonb) = '0'::jsonb AS answered_nothing
     FROM audit_events a
     WHERE a.event_type IN ('chat.answer', 'chat.suspended')
       AND a.event_status = 'success'
       AND a.created_at >= now() - make_interval(days => window_days)
       AND (only_workspace IS NULL OR a.workspace_id = only_workspace)
-      AND a.metadata_json ->> 'answerOutcome' = 'non_retrieval_response'
-      AND coalesce(a.metadata_json -> 'citationCount', '0'::jsonb) = '0'::jsonb
   ),
   step_replies AS (
     SELECT DISTINCT m.id, m.metadata_json @> '{"routineStepReply": true}'::jsonb AS marked
@@ -59,6 +61,9 @@ BEGIN
     WHERE (t.stages @> '[{"kind": "routine_resume", "status": "applied"}]'::jsonb
         OR t.stages @> '[{"kind": "routine_slot_correction", "status": "applied"}]'::jsonb)
       AND NOT t.stages @> '[{"kind": "answer_coverage_head", "outputs": {"availability": "assessed"}}]'::jsonb
+      AND NOT t.stages @> '[{"kind": "routine_step_lookup", "outputs": {"askedBy": "visitor"}}]'::jsonb
+      AND (t.answered_nothing
+        OR t.stages @> '[{"kind": "routine_step_lookup", "outputs": {"askedBy": "step"}}]'::jsonb)
   )
   SELECT
     coalesce(array_agg(id), '{}'),

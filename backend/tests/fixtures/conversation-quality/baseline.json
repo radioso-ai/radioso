@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-14T11:04:10.010Z",
+  "generatedAt": "2026-12-30T11:59:11.946Z",
   "passThreshold": 1,
   "cases": {
     "directive-refund-empathy": {
@@ -611,6 +611,21 @@
       "status": "pass",
       "passRate": 1,
       "samples": 5
+    },
+    "routine-step-asking-for-email-searches-nothing": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "routine-step-looks-up-dates-on-opening-message": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
+    },
+    "routine-step-looks-up-dates-on-resumed-turn": {
+      "status": "pass",
+      "passRate": 1,
+      "samples": 3
     }
   }
 }

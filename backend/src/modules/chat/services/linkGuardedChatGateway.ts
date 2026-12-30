@@ -3,13 +3,15 @@ import type { ChatGateway, ChatGatewayInput } from "../contracts/chatGateway.js"
 import { AnswerLinkGuard } from "./answerLinkGuard.js";
 import { BlankChatAnswerError } from "./chatAnswerErrors.js";
 import { RetrievalAnswerMetrics, type AnswerLinkPath } from "./retrievalAnswerMetrics.js";
+import { StructuredVisitorText } from "./structuredVisitorText.js";
 
 /**
  * A {@link ChatGateway} that keeps the visitor-facing text it completes to the addresses its
  * own input holds. It guards only a call that says its completion is read as written
  * (`writesVisitorText`): a routine step's reply, a handoff message. Every other completion is
- * something else's input, such as a router's JSON or a structured envelope, and passes
- * through byte for byte.
+ * something else's input, such as a router's JSON, and passes through byte for byte. A
+ * structured completion that names the property a visitor reads (`visitorTextField`) has that
+ * property guarded and nothing else.
  *
  * It knows the gateway port and the link guard, nothing about routines: a caller marks what a
  * visitor reads, and the allow-list is exactly what that call sent its model. An address the
@@ -30,6 +32,12 @@ export class LinkGuardedChatGateway implements ChatGateway {
 
   async answer(input: ChatGatewayInput): Promise<string> {
     const completion = await this.inner.answer(input);
+    if (input.visitorTextField) {
+      const { guarded, structured } = this.guardField(input, input.visitorTextField);
+      const presented = structured.push(completion) + structured.flush();
+      this.counters.unwrappedLinks(guarded.unwrapped, false, this.path);
+      return presented;
+    }
     if (!input.writesVisitorText) {
       return completion;
     }
@@ -44,6 +52,21 @@ export class LinkGuardedChatGateway implements ChatGateway {
   }
 
   async *streamAnswer(input: ChatGatewayInput): AsyncIterable<string> {
+    if (input.visitorTextField) {
+      const { guarded, structured } = this.guardField(input, input.visitorTextField);
+      for await (const delta of this.inner.streamAnswer(input)) {
+        const released = structured.push(delta);
+        if (released) {
+          yield released;
+        }
+      }
+      const tail = structured.flush();
+      this.counters.unwrappedLinks(guarded.unwrapped, true, this.path);
+      if (tail) {
+        yield tail;
+      }
+      return;
+    }
     if (!input.writesVisitorText) {
       yield* this.inner.streamAnswer(input);
       return;
@@ -62,5 +85,13 @@ export class LinkGuardedChatGateway implements ChatGateway {
     if (tail) {
       yield tail;
     }
+  }
+
+  /** The link guard over the one property of a structured completion the visitor reads. */
+  private guardField(input: ChatGatewayInput, field: string) {
+    const guard = new AnswerLinkGuard();
+    guard.sendsAnswer(input);
+    const guarded = guard.stream();
+    return { guarded, structured: new StructuredVisitorText(field, guarded) };
   }
 }

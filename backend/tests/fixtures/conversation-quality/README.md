@@ -61,6 +61,15 @@ Two layers (see `src/modules/eval/suite/`):
   case left with nothing to gate, so a filtered run that selects a judge-only case must grade its
   tag too.
 
+## Routine step lookup cases
+
+The `step-lookup`-tagged cases cover a routine chat step that needs a fact no listed source holds.
+Two assert that the dates step states the course's dates from the corpus, on the turn that starts
+the routine and on a resumed one. One asserts that a step asking only for an email retrieves no
+corpus document.
+`routine-step-without-sources-keeps-visitor-dates-theirs` is the counter-case: the corpus has no
+dates for the course it names, so a search invents none.
+
 ## Quick-reply cases
 
 The `quick-reply`-tagged cases cover the turn planner's quick-reply lane. On a turn of pure

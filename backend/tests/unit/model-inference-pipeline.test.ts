@@ -72,6 +72,26 @@ describe("ModelInferencePipelineService", () => {
     await shutdownTracing();
   });
 
+  it("meters the same call made once for each of two scopes as two calls", async () => {
+    const { recorder, events } = recordingUsageRecorder();
+    const pipeline = new ModelInferencePipelineService({
+      metadata: { capability: "chat", provider: "openai", model: "gpt-test" },
+      complete: async () => textResult("ok"),
+      stream: () => streamResult([""]),
+    } satisfies TextGenerationClient, recorder);
+
+    for (const attemptScope of [undefined, "first", "second"]) {
+      await pipeline.complete({
+        prompt: "hello",
+        operation: { ...usageContext, ...(attemptScope ? { attemptScope } : {}) },
+      });
+    }
+
+    expect(new Set(events.map((event) => event.idempotencyKey)).size).toBe(3);
+    // A call with no scope keeps the identity it has always had.
+    expect(events[0]?.idempotencyKey).toBe("model:assistant:answer:request:request-1:none:attempt-1:openai:gpt-test:succeeded");
+  });
+
   it("exports a privacy-safe provider span for non-streaming calls", async () => {
     const exporter = new RecordingExporter();
     initializeTracing({

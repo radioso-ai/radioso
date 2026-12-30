@@ -10,6 +10,7 @@ import { CHAT_TURN_ROUTE } from "../../../shared/domain/chatTurnRoute.js";
 import type { ConversationChannelPersonKeys } from "../../../shared/domain/channelPersonKey.js";
 import { RETRIEVAL_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
+import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import type { ConversationRepositoryPort } from "../../../db/repositories/conversationRepository.js";
 import type { MessageRepositoryPort } from "../../../shared/domain/messageRecord.js";
 import type { PendingDecisionRecord } from "../../../db/repositories/pendingDecisionRepository.js";
@@ -20,7 +21,7 @@ import type { ChatAnswerPresenter } from "./chatAnswerPresenter.js";
 import { ChatAnswerSupport } from "./chatAnswerSupport.js";
 import type { ChatTurnLifecycle } from "./chatTurnLifecycle.js";
 import type { ChatRoutineProvider } from "../contracts/routineProvider.js";
-import type { PreparedSession } from "./chatSessionPreparer.js";
+import type { ChatSessionPreparer, PreparedSession } from "./chatSessionPreparer.js";
 import { routineEndingEffectsForTurn } from "./routineEndingEffects.js";
 import { RoutineChatModelGateway } from "./routines/routineChatModelGateway.js";
 import {
@@ -32,6 +33,7 @@ import { asksConsentField, type CapturedRoutineTransition } from "./routines/def
 import { routineRunEventFields } from "./routines/routineRunEvents.js";
 import { routineAwaitingDecisionEffects } from "./routines/routinePendingDecision.js";
 import { routineConsentTurnFacts } from "./routines/routineConsentTurn.js";
+import { routineStepLookupPorts, withRoutineStepLookupStages } from "./routines/routineStepLookup.js";
 import {
   buildChatTurnContext,
   toConversationAgentConfig,
@@ -72,6 +74,9 @@ interface ApprovalResumeTurnOptions {
   chatGateway: ChatGateway;
   chatAnswerPresenter: ChatAnswerPresenter;
   chatAnswerSupport?: ChatAnswerSupport;
+  /** Searches for a fact the step after the decision needs. */
+  chatSessionPreparer: Pick<ChatSessionPreparer, "lookUpRetrieval">;
+  metrics?: Pick<MetricsRegistry, "incrementCounter"> | null;
   turnSkills: TurnSkill[];
   /** Writes a routine step that shows a skill step's results after the decision (#1763). */
   presentingSteps?: RoutinePresentingSteps;
@@ -214,6 +219,10 @@ export class ApprovalResumeTurn {
         turnSkills: this.options.turnSkills,
         presentingSteps: this.options.presentingSteps,
         chatAnswerPresenter: this.options.chatAnswerPresenter,
+        // No coverage recorder: the decision is the turn's trigger, so no visitor question is counted.
+        lookup: routineStepLookupPorts(session, {
+          chatSessionPreparer: this.options.chatSessionPreparer, logger: this.options.logger, metrics: this.options.metrics,
+        }),
       }),
       throwIfCancelled: () => this.checkTurnCancellation(coordination, "routing"),
       consent: routineConsentTurnFacts(session, session.responseLanguage),
@@ -279,7 +288,10 @@ export class ApprovalResumeTurn {
         requestReceivedAt,
         answerStartedAt,
         stream: false,
-        engineTrace: result.trace ? conversationTraceWithRoutineTrace(session.turnTrace, result.trace) : session.turnTrace,
+        engineTrace: withRoutineStepLookupStages(
+          result.trace ? conversationTraceWithRoutineTrace(session.turnTrace, result.trace) : session.turnTrace,
+          session,
+        ),
         modelCallTrace,
         actions: decisionEffects.actions,
         ownershipHandoff: routineEnding.ownershipHandoff,

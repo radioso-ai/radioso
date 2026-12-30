@@ -89,6 +89,19 @@ const toConversationStopReason = (reason: TextGenerationStopReason | undefined):
   }
 };
 
+/** The call's generation options: the activation ranking's own budget, and a structured reply's schema. */
+const generationFor = (
+  routineActivation: boolean,
+  responseSchema: ConversationModelRequest["responseSchema"],
+): ChatGatewayInput["generation"] => {
+  const activation = routineActivation ? CHAT_BEHAVIOR.intentRouting : undefined;
+  if (!responseSchema) {
+    return activation;
+  }
+  const { name, schema } = responseSchema;
+  return { ...activation, responseFormat: { type: "json_schema", name, strict: true, schema } };
+};
+
 /** One host answer: its completion, described by the stop reason the host recorded, and whether it came back blank. */
 interface HostAnswer {
   completion: ConversationModelCompletion;
@@ -209,6 +222,8 @@ export class RoutineChatModelGateway implements ConversationModelGateway {
     const baseUsageContext = routineActivation
       ? routineActivationUsageContext(this.turn.usageContext)
       : this.turn.usageContext;
+    const generation = generationFor(routineActivation, input.responseSchema);
+    const visitorTextField = input.responseSchema?.visitorTextField;
     return {
       query: lastUserContent(input.messages),
       history: [],
@@ -216,7 +231,8 @@ export class RoutineChatModelGateway implements ConversationModelGateway {
       systemPrompt: input.systemPrompt,
       workspaceContext: this.turn.workspaceContext,
       usageContext: withCallOrdinal(baseUsageContext, this.callCount),
-      ...(routineActivation ? { generation: CHAT_BEHAVIOR.intentRouting } : {}),
+      ...(generation ? { generation } : {}),
+      ...(visitorTextField ? { visitorTextField } : {}),
       ...(input.writesVisitorText === true ? { writesVisitorText: true } : {}),
       ...(this.turn.signal ? { signal: this.turn.signal } : {}),
     };

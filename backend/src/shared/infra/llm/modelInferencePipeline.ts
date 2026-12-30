@@ -1,4 +1,4 @@
-import type { ModelCallUsageContext } from "../../domain/modelCallUsageContext.js";
+import { usageAttemptIdentity, type ModelCallUsageContext } from "../../domain/modelCallUsageContext.js";
 import { LLM_DEFAULTS } from "../../domain/behaviorConfig.js";
 import { AppError, payloadTooLarge } from "../../domain/errors.js";
 import { setTraceAttributes, traceAsyncIterable, traceOperation } from "../../observability/tracing/operations.js";
@@ -117,7 +117,7 @@ const buildUsageIdempotencyKey = (
   context.operation,
   context.conversationId ?? `request:${context.requestId ?? "none"}`,
   context.messageId ?? "none",
-  context.attemptKey,
+  usageAttemptIdentity(context),
   provider,
   model,
   status,
@@ -428,7 +428,7 @@ export class ModelInferencePipelineService implements ModelInferencePipeline {
   ): void {
     recordModelCallTrace({
       operation: input.operation.operation,
-      attemptKey: input.operation.attemptKey,
+      attemptKey: usageAttemptIdentity(input.operation),
       provider: this.delegate.metadata.provider,
       model: this.delegate.metadata.model,
       startedAt: new Date(startedAtMs).toISOString(),

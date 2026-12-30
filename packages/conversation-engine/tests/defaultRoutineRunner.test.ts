@@ -9,6 +9,7 @@ import type {
   RoutineContextRenderer,
   RoutineInputBinding,
   RoutineState,
+  RoutineStepReplyInput,
   TurnContext,
 } from "@radioso/conversation-contract";
 
@@ -5234,6 +5235,38 @@ describe("DefaultRoutineRunner sensitive slots", () => {
       { key: "injury", type: "text", value: "[redacted]" },
       { key: "class_name", type: "text", value: "Yoga" },
     ]);
+  });
+
+  // A step reply may ask the host to search for a fact; the renderer keeps these out of the query.
+  describe("what a chat step's reply is told of sensitive slots", () => {
+    const stayRoutine: Routine = {
+      ...bookingRoutine,
+      steps: [
+        { id: "ask_injury", kind: "chat", action: "Ask about {{slot.injury}}.", metadata: { collectsSlots: ["injury"] } },
+        { id: "ask_class", kind: "chat", action: "Ask for {{slot.class_name}}.", metadata: { collectsSlots: ["class_name"] } },
+      ],
+      transitions: [{ from: "ask_injury", to: "ask_class", condition: "The user answered." }],
+    };
+    const told = async (at: string, variables: Record<string, unknown>, read: Record<string, unknown> = {}) => {
+      const rendered: RoutineStepReplyInput[] = [];
+      const runner = new DefaultRoutineRunner(
+        [stayRoutine],
+        { select: vi.fn(async () => ({ nextStepId: "ask_class", variables: read })) },
+        { render: vi.fn(async (input: RoutineStepReplyInput) => { rendered.push(input); return { answer: "ok" }; }) },
+      );
+      await runner.resume({ turn, state: { ...atInjury(), path: [at], variables } });
+      return rendered.at(-1)?.sensitive;
+    };
+
+    it.each([
+      ["held from an earlier message", "ask_class", { injury: "torn ligament" }, {}, { slotKeys: ["injury"], values: ["torn ligament"] }],
+      ["just stated", "ask_injury", {}, { injury: "torn ligament" }, { slotKeys: ["injury"], values: ["torn ligament"], stated: "kept" }],
+      ["asked for, and not taken from the answer", "ask_injury", {}, {}, { slotKeys: ["injury"], values: [], stated: "kept" }],
+      ["stated, and refused by the slot", "ask_injury", {}, { injury: { not: "text" } }, { slotKeys: ["injury"], values: [], stated: "refused" }],
+      ["neither held nor stated", "ask_class", { email: "a@b.c" }, {}, undefined],
+    ])("a value %s", async (_label, at, variables, read, expected) => {
+      expect(await told(at, variables, read)).toEqual(expected);
+    });
   });
 
   it("tells the skill dispatcher which slots are sensitive, and still hands it the raw state to resolve bindings", async () => {

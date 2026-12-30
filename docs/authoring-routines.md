@@ -1,7 +1,7 @@
 ---
 title: "Authoring Routines"
 description: "Create and edit dashboard routines in the Document view, read the Map, connect skills, and try a change in a test chat before it ships."
-last_updated: 2026-12-29
+last_updated: 2026-12-30
 ---
 
 # Authoring Routines
@@ -621,13 +621,25 @@ A chat step's reply takes its facts from its instruction, including any
 **Visitor context** chip placed in it, and from the sources it has on that
 turn: the page text, when the step places **Current page** and the embed sends
 page content, and the documents a `retrieve` step fetched earlier in the same
-turn. A chat step searches no documents itself. When a step says "tell them the
-edition dates from the page" and there is no page text, the reply is told it
-has no page text and no documents, so it asks the visitor for their dates
-instead of stating the course's. A visitor's own dates, such as "I'm free
-between the 17th and 27th", reach it as the visitor's words, not as a source.
-Write a fact every visitor needs into the instruction itself, or into a page or
-document the step reads.
+turn.
+
+When a reply needs a fact none of those give, the step searches your agent's
+documents for it before answering. That covers a fact the instruction asks for,
+such as "tell them the edition dates", and a question the visitor asks on the
+way, such as "is there parking?" in the same message as their name. The search
+uses the agent's own sources and retrieval settings, and the reply cites what it
+found. A step that only collects a name or an email searches nothing.
+
+If the documents don't answer it, the reply says it doesn't have the fact and
+asks for what the step needs. A visitor's own dates, such as "I'm free between the
+17th and 27th", reach it as the visitor's words, not as a source, so they are
+never repeated back as the course's. Documents say what you wrote in them: they
+give the dates of an edition, not whether a place is still free.
+
+A chat step doesn't search when the agent has retrieval turned off, when the
+step shows a skill's results as cards, or when a `retrieve` step already fetched
+documents that turn. Add a `retrieve` step when you want the search to happen on
+every run of the routine.
 
 ### Add steps and connect skills
 

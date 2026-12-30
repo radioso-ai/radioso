@@ -160,9 +160,11 @@ const harness = async (input: {
   const messageRepository = new InMemoryMessageRepository();
   const { searches, pipeline } = pipelineOver(input.documents);
   const assessments: AnswerCoverageAssessment[] = [];
+  const storedRequests: string[] = [];
   const coverage = {
-    saveAssessment: vi.fn(async (entry: { assessment: AnswerCoverageAssessment }) => {
+    saveAssessment: vi.fn(async (entry: { assessment: AnswerCoverageAssessment; contextualizedRequest: string }) => {
       assessments.push(entry.assessment);
+      storedRequests.push(entry.contextualizedRequest);
       return { ...entry.assessment, id: "assessment-1", assessedAt: new Date() } as never;
     }),
     findByRequestMessageId: vi.fn(async () => null),
@@ -241,7 +243,7 @@ const harness = async (input: {
       stored: turns.at(-1)!,
     };
   };
-  return { ask, searches, assessments, metrics, logger, conversation };
+  return { ask, searches, assessments, storedRequests, metrics, logger, conversation };
 };
 
 const awaitingName = (conversationId: string): RoutineState => ({
@@ -265,7 +267,7 @@ describe("ChatService: a routine step looks a fact up before saying it does not 
     const turn = await chat.ask(OPENING);
 
     expect(turn.shown).toBe("The retreat runs 29 December to 2 January.");
-    expect(chat.searches.map((search) => search.query)).toEqual(["winter retreat dates"]);
+    expect(chat.searches.map(({ query, latestMessage }) => ({ query, latestMessage }))).toEqual([{ query: "winter retreat dates", latestMessage: OPENING }]);
     expect(chat.searches[0]?.sourceScope).toEqual({ mode: "selected", sourceIds: SOURCES });
     expect(chat.assessments).toEqual([expect.objectContaining({ coverage: "answered" })]);
     expect(turn.stored.routineStepReplyMessageId).toBeUndefined();
@@ -304,6 +306,26 @@ describe("ChatService: a routine step looks a fact up before saying it does not 
     expect(turn.stored.routineStepReplyMessageId).toBeUndefined();
     expect(turn.stored.ownershipHandoff ?? null).toBeNull();
     expect(turn.stage?.outputs).toEqual({ outcome: "empty", askedBy: "visitor", excerptCount: 0 });
+  });
+
+  it("replies as the step would, with what was found, when that does not answer the question", async () => {
+    const model = modelFor({
+      structured: stepReply("visitor", "winter retreat parking"),
+      grounded: groundedAnswer("The retreat runs 29 December to 2 January.", "unanswered_insufficient_evidence"),
+      plain: "I don't have parking details. The retreat runs 29 December to 2 January. Which dates suit you?",
+    });
+    const chat = await harness({ documents: ["The winter retreat runs 29 December to 2 January."], chatGateway: model.gateway });
+
+    const turn = await chat.ask("Is there parking at the winter retreat, and how do I book?");
+
+    expect(turn.shown).toBe("I don't have parking details. The retreat runs 29 December to 2 January. Which dates suit you?");
+    const own = model.calls.at(-1)!;
+    expect(own.systemPrompt).toContain("were just searched for what the user's latest message asks");
+    expect(JSON.stringify(own)).toContain("The winter retreat runs 29 December to 2 January.");
+    expect(chat.assessments).toEqual([expect.objectContaining({ coverage: "unanswered" })]);
+    expect(turn.stored.ownershipHandoff ?? null).toBeNull();
+    expect(turn.stage?.outputs).toEqual({ outcome: "unsettled", askedBy: "visitor", excerptCount: 1 });
+    expect(lookupCounts(chat.metrics)).toEqual([{ outcome: "unsettled", asked_by: "visitor" }]);
   });
 
   it("gives the plain step reply when the search fails, logging ids and the error class only", async () => {
@@ -375,6 +397,24 @@ describe("ChatService: a routine step looks a fact up before saying it does not 
     expect(turn.shown).toBe("Which dates would you like?");
     expect(turn.stage).toMatchObject({ status: "skipped", outputs: { outcome: "withheld", askedBy: "visitor" } });
     expect(lookupCounts(chat.metrics)).toEqual([{ outcome: "withheld", asked_by: "visitor" }]);
+  });
+
+  it("stores a question asked while the run holds a sensitive value as withheld", async () => {
+    const model = modelFor({ structured: stepReply("visitor", "parking at the retreat") });
+    const state = { current: null as RoutineState | null };
+    const chat = await harness({
+      documents: ["Park behind the main house."],
+      chatGateway: model.gateway,
+      get activeRoutine() {
+        return state.current;
+      },
+    });
+    state.current = { ...awaitingName(chat.conversation.id), variables: { plate: "ZX-481" } };
+
+    await chat.ask("Where do I park my ZX-481?");
+
+    expect(chat.searches.map((search) => search.query)).toEqual(["parking at the retreat"]);
+    expect(chat.storedRequests).toEqual(["[redacted]"]);
   });
 
   it("removes a link nobody gave the model from the structured reply's message", async () => {

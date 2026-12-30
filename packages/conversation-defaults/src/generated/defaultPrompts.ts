@@ -115,11 +115,14 @@ export const DEFAULT_ROUTINE_STEP_SOURCES_TOOL_RESULTS_PROMPT = `Sources for thi
 export const DEFAULT_ROUTINE_STEP_LOOKUP_PROMPT = `The business's own documents can still be searched for this message; no search has run yet. So the rule above for a fact no listed source gives changes: never say you do not have, do not know, or cannot confirm a fact. Ask for it to be searched instead.
 
 Answer with one JSON object, its fields in this order:
-- "lookupFor": "visitor" when the user's latest message asks for a fact about the business or what it offers that no listed source gives, whatever else the message does, such as answering your question or asking to start something. Otherwise "step" when a step instruction asks you to give a fact that no listed source gives. Otherwise "none".
-- "lookupQuery": for "step" or "visitor", one search query that stands on its own, in the user's language, naming the concrete product, course, place, or edition it is about. Never put a name, email address, phone number, or other personal detail in it. Empty for "none".
+- "lookupFor": "visitor" when the user's latest message asks for a fact about the business or what it offers that no listed source gives, whatever else the message does. Otherwise "step" when a step instruction asks you to give a fact that no listed source gives. Otherwise "none".
+- "lookupQuery": for "step" or "visitor", one search query that stands on its own, in the user's language, naming the concrete thing it is about. Never put the user's name, contact details, health, or any other personal detail in it. Empty for "none".
 - "message": for "none", your message to the user, written as described above. Empty for "step" or "visitor".
 
 Choose "none" when the message needs no fact from the business: asking the user for a detail, repeating back what they gave, or declining something outside your scope. A fact the instructions, your scope, or a listed source already states needs no search.`;
+
+export const DEFAULT_ROUTINE_STEP_LOOKUP_UNSETTLED_PROMPT = `The business's documents were just searched for {{asked}}, and they do not settle it. Say so plainly and briefly in this message, then follow the step instruction(s).
+You may still state a fact the step instruction(s) ask you to give when a retrieved document excerpt states it for the very thing the user is asking about. What an excerpt says about something else is not an answer: never present it as one.`;
 
 export const DEFAULT_ROUTINE_STEP_ENDING_PROMPT = `This message ends the flow. What you were given to say above was written before this run, for the path the flow was meant to take, and this run may not have taken it. The system recorded what the run did, and where these facts contradict what you were given to say, follow the facts:
 - The request was passed on to people or systems outside this chat: {{request_passed_on}}

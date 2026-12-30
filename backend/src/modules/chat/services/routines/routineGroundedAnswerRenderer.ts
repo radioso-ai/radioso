@@ -3,6 +3,7 @@ import type {
   RenderableTurn,
   RoutineGroundedAnswerInput,
   RoutineGroundedAnswerRenderer,
+  RoutineStepLookupResult,
   StagedContext,
   TurnOutcome,
 } from "@radioso/conversation-contract";
@@ -10,7 +11,7 @@ import { z } from "zod";
 
 import { CHAT_TURN_ROUTE } from "../../../../shared/domain/chatTurnRoute.js";
 import { directiveAdherenceMetadataOf } from "../../../../shared/domain/directiveAdherence.js";
-import { readRetrievalResult, type RetrievalPipelineResult } from "../../../retrieval/public.js";
+import { readRetrievalResult, RETRIEVAL_CONTEXT_SKILL_NAME, type RetrievalPipelineResult } from "../../../retrieval/public.js";
 import type { AnswerSegment, ChatCitation } from "../../contracts/answerTypes.js";
 import type { AppLogger } from "../../../../shared/observability/logger.js";
 import { storedReplyBlockSchema, type StoredReplyBlock } from "../../contracts/replyBlocks.js";
@@ -34,7 +35,7 @@ import {
 } from "../turnOutcome.js";
 import type { ChatSuggestion } from "../../types/chatResponses.js";
 import { routinePresentingStepReply, type RoutinePresentingSteps } from "./routinePresentingStepRenderer.js";
-import { runRoutineStepLookup, type FoundRoutineFact, type RoutineStepLookupPorts } from "./routineStepLookup.js";
+import { runRoutineStepLookup, type SearchedRoutineFact, type RoutineStepLookupPorts } from "./routineStepLookup.js";
 
 interface RoutineGroundedAnswerRendererOptions {
   session: PreparedSession;
@@ -53,6 +54,18 @@ interface RoutineGroundedAnswerRendererOptions {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Only a looked-up fact's answer is given a verdict sink that yields. */
+const notYielded = (): never => {
+  throw new Error("routine_grounded_answer_yielded_without_lookup");
+};
+
+/** What a lookup found, as the text a step's own reply quotes. */
+const stagedExcerpts = (retrieval: RetrievalPipelineResult): StagedContext => ({
+  kind: "skill_result",
+  source: RETRIEVAL_CONTEXT_SKILL_NAME,
+  data: { contexts: retrieval.contexts.map(({ title, content }) => ({ title, content })) },
+});
 
 /** Marks a step reply as the ending of a turn whose retrieval found nothing (#1820). */
 const ROUTINE_RETRIEVAL_MISS_KEY = "routineRetrievalMiss";
@@ -264,7 +277,7 @@ export const createRoutineGroundedAnswerRenderer = (
   options: RoutineGroundedAnswerRendererOptions,
 ): RoutineGroundedAnswerRenderer => {
   /** The retrieval answer for the step: the grounded session, its outcome, and the renderer that writes it. */
-  const grounded = async (input: RoutineGroundedAnswerInput, retrieval: RetrievalPipelineResult, found?: FoundRoutineFact) => {
+  const grounded = async (input: RoutineGroundedAnswerInput, retrieval: RetrievalPipelineResult, found?: SearchedRoutineFact) => {
     const responseLanguage = await options.responseLanguage;
     const groundedSession = withRoutineGrounding({
       session: options.session,
@@ -310,20 +323,28 @@ export const createRoutineGroundedAnswerRenderer = (
     return presenter.applyActionSuggestions(session, withQuestions);
   };
 
-  /** A step's reply from a skill's own renderer, whole or streamed, settled as a whole answer is. */
-  const reply = (
+  /**
+   * A step's reply from a skill's own renderer, whole or streamed, settled as a whole answer is.
+   * `yielded` is what it settles to when its coverage verdict yielded it, before any of its text.
+   */
+  const reply = <TYielded>(
     build: () => Promise<{ session: PreparedSession; outcome: TurnOutcome; renderer: TurnOutcomeRenderer; context: TurnRenderContext }>,
     settle: (session: PreparedSession, presentation: ChatPresentedAnswer) => RenderableTurn,
-  ): PendingRenderableTurn => ({
+    yielded: () => TYielded,
+  ): { render(): Promise<RenderableTurn | TYielded>; stream(): AsyncGenerator<string, RenderableTurn | TYielded> } => ({
     async render() {
       const { session, outcome, renderer, context } = await build();
-      return settle(session, await renderer.render(outcome, context));
+      const presentation = await renderer.render(outcome, context);
+      return presentation.yielded ? yielded() : settle(session, presentation);
     },
     // The renderer's own stream, so a retrieval answer's coverage head reader and citation gate
     // decide what reaches the visitor, streamed as on the whole path.
     async *stream() {
       const { session, outcome, renderer, context } = await build();
       const result = yield* new TurnOutcomeRendererRegistry([renderer]).stream(outcome, context);
+      if (result.yielded) {
+        return yielded();
+      }
       // A bounded decline or a zero-evidence answer arrives only on the settled presentation.
       const remainder = getUnstreamedFinalAnswerRemainder(result);
       if (remainder) {
@@ -348,13 +369,13 @@ export const createRoutineGroundedAnswerRenderer = (
       }, (_session, presentation) => {
         presenting.settled(presentation);
         return toRenderableTurn(presentation);
-      });
+      }, notYielded);
     }
     const retrieval = retrievalResultFromStagedContext(input.turn.stagedContext);
     if (!retrieval || endsOnRetrievalMiss(input, retrieval)) {
       return null;
     }
-    return reply(() => grounded(input, retrieval), finish);
+    return reply(() => grounded(input, retrieval), finish, notYielded);
   };
   const { lookup: lookupPorts } = options;
   const lookUp: RoutineGroundedAnswerRenderer["lookUp"] = lookupPorts
@@ -363,9 +384,15 @@ export const createRoutineGroundedAnswerRenderer = (
         session: options.session,
         ports: lookupPorts,
         responseLanguage: await options.responseLanguage,
+        ...(input.sensitive ? { sensitive: input.sensitive } : {}),
         signal: options.signal,
       }, lookup);
-      return found ? reply(() => grounded(input, found.retrieval, found), finish) : null;
+      if (!found) {
+        return null;
+      }
+      return found.retrieval.contexts.length === 0
+        ? {}
+        : { excerpts: stagedExcerpts(found.retrieval), reply: reply(() => grounded(input, found.retrieval, found), finish, () => null) };
     }
     : undefined;
   return {

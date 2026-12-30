@@ -58,6 +58,7 @@ export {
   RETRIEVAL_ANSWER_ADAPTER,
   RetrievalAnswerSkillExecutor,
   readRetrievalResult,
+  RETRIEVAL_CONTEXT_SKILL_NAME,
 } from "./services/retrievalAnswerSkillExecutor.js";
 export { skillActsOutsideConversation } from "./services/skillActsOutsideConversation.js";
 export type { ChunkCandidateHydratorPort } from "./infra/chunkCandidateHydrator.js";
@@ -137,6 +138,11 @@ export interface RetrievalResponseBehavior {
 export interface RetrievalPipelineRequest {
   workspaceId: string;
   query: string;
+  /**
+   * The user's latest message, when `query` is a search written for it rather than the message
+   * itself: the answer prompt shows both. The same as `query` when absent.
+   */
+  latestMessage?: string;
   history: MessageRecord[];
   responseIdentity?: ResponseIdentity | null;
   responseBehaviorEnabled?: boolean;

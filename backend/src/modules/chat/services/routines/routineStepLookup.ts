@@ -1,9 +1,10 @@
-import type { ConversationTraceStage, RoutineStepLookup } from "@radioso/conversation-contract";
+import type { ConversationTrace, ConversationTraceStage, RoutineSensitiveContent, RoutineStepLookup } from "@radioso/conversation-contract";
 
 import { isAgentRetrievalEnabled } from "../../../agents/public.js";
 import { REQUEST_FOCUS_MAX_LENGTH } from "../../../answerCoverage/public.js";
 import type { RetrievalPipelineResult } from "../../../retrieval/public.js";
 import { CHAT_TURN_ROUTE } from "../../../../shared/domain/chatTurnRoute.js";
+import { sensitiveTurnMetadata } from "../../../../shared/domain/sensitiveTranscript.js";
 import type { AppLogger } from "../../../../shared/observability/logger.js";
 import type { MetricsRegistry } from "../../../../shared/observability/metrics/metricsRegistry.js";
 import type { RetrievalCoverageVerdictSink } from "../../contracts/answerCoverage.js";
@@ -61,15 +62,27 @@ export const routineStepLookupPorts = (
   };
 };
 
-/** A search that found something, and the verdict sink a visitor's question is counted through. */
-export interface FoundRoutineFact {
+/** A search that ran. */
+export interface SearchedRoutineFact {
   query: string;
   retrieval: RetrievalPipelineResult;
-  coverageVerdict(answering: () => PreparedSession): RetrievalCoverageVerdictSink | undefined;
+  /**
+   * What the grounded answer reports its verdict to, before any of its text: it records how the
+   * lookup ended and counts a visitor's question, and yields when the excerpts do not answer it.
+   */
+  coverageVerdict(answering: () => PreparedSession): RetrievalCoverageVerdictSink;
+}
+
+interface RoutineStepLookupRun {
+  session: PreparedSession;
+  ports: RoutineStepLookupPorts;
+  responseLanguage: string | undefined;
+  sensitive?: RoutineSensitiveContent;
+  signal?: AbortSignal;
 }
 
 const record = (
-  input: { session: PreparedSession; ports: RoutineStepLookupPorts },
+  input: Pick<RoutineStepLookupRun, "session" | "ports">,
   lookup: RoutineStepLookup,
   outcome: RoutineStepLookupOutcome,
   excerptCount: number,
@@ -83,21 +96,15 @@ const record = (
 };
 
 /**
- * Runs one routine step lookup and records what happened on the session. Resolves the found
- * evidence, or null when the step is to reply on its own: nothing found, a search that could
- * not run, or a withheld query. A visitor's question the search finds nothing for is counted
- * unanswered, as an ordinary turn with no excerpts is; a step's own question is not counted.
+ * Runs one routine step lookup and records what happened on the session. Null when nothing was
+ * searched: a withheld query, or a search that could not run. A visitor's question the documents
+ * do not answer is counted unanswered, as an ordinary turn's is; a step's own is not counted.
  * Only cancellation rejects.
  */
 export const runRoutineStepLookup = async (
-  input: {
-    session: PreparedSession;
-    ports: RoutineStepLookupPorts;
-    responseLanguage: string | undefined;
-    signal?: AbortSignal;
-  },
+  input: RoutineStepLookupRun,
   lookup: RoutineStepLookup,
-): Promise<FoundRoutineFact | null> => {
+): Promise<SearchedRoutineFact | null> => {
   const startedAt = new Date().toISOString();
   const { session, ports } = input;
   if (lookup.withheld) {
@@ -132,31 +139,58 @@ export const runRoutineStepLookup = async (
   // The turn searched, so its route and activity say so, whatever it found.
   session.retrieval = retrieval;
   session.turnRoute = CHAT_TURN_ROUTE.RETRIEVAL;
-  const coverageVerdict = (answering: () => PreparedSession): RetrievalCoverageVerdictSink | undefined =>
-    lookup.askedBy === "visitor" ? ports.coverageSink?.(answering) : undefined;
-  if (retrieval.contexts.length === 0) {
+  // Recorded as an ordinary answer's verdict is; the message is marked only when the turn commits,
+  // so a run that holds a sensitive value says here that the stored request reads as withheld.
+  const counted = (answering: () => PreparedSession): RetrievalCoverageVerdictSink | undefined =>
+    lookup.askedBy === "visitor" ? ports.coverageSink?.(() => withSensitiveMessage(answering(), input.sensitive)) : undefined;
+  const excerptCount = retrieval.contexts.length;
+  if (excerptCount === 0) {
     record(input, lookup, "empty", 0, startedAt);
-    await coverageVerdict(() => ({ ...session, effectiveQuery: lookup.query }))?.report({
+    await counted(() => ({ ...session, effectiveQuery: lookup.query }))?.report({
       assessment: buildDeterministicZeroEvidenceAssessment(lookup.query.slice(0, REQUEST_FOCUS_MAX_LENGTH)),
     });
-    return null;
   }
-  record(input, lookup, "found", retrieval.contexts.length, startedAt);
-  return { query: lookup.query, retrieval, coverageVerdict };
+  return {
+    query: lookup.query,
+    retrieval,
+    coverageVerdict: (answering) => ({
+      report: async ({ assessment }) => {
+        const unsettled = assessment.availability === "assessed" && assessment.coverage === "unanswered";
+        record(input, lookup, unsettled ? "unsettled" : "found", excerptCount, startedAt);
+        await counted(answering)?.report({ assessment });
+        return { decision: unsettled ? "yield_turn" : "proceed" };
+      },
+    }),
+  };
 };
+
+const withSensitiveMessage = (session: PreparedSession, sensitive: RoutineSensitiveContent | undefined): PreparedSession =>
+  sensitive
+    ? { ...session, userMessage: { ...session.userMessage, metadata: { ...session.userMessage.metadata, ...sensitiveTurnMetadata(sensitive.slotKeys) } } }
+    : session;
 
 const STAGE_STATUS: Record<RoutineStepLookupOutcome, ConversationTraceStage["status"]> = {
   found: "applied",
+  unsettled: "applied",
   empty: "applied",
   failed: "failed",
   withheld: "skipped",
 };
 
 /** The routine turn's one bounded trace entry for its lookup. */
-export const routineStepLookupStage = (lookup: RoutineStepLookupRecord): ConversationTraceStage => ({
+const routineStepLookupStage = (lookup: RoutineStepLookupRecord): ConversationTraceStage => ({
   id: ROUTINE_STEP_LOOKUP_STAGE_KIND,
   kind: ROUTINE_STEP_LOOKUP_STAGE_KIND,
   status: STAGE_STATUS[lookup.outcome],
   startedAt: lookup.startedAt,
   outputs: { outcome: lookup.outcome, askedBy: lookup.askedBy, excerptCount: lookup.excerptCount },
 });
+
+/** The turn's trace with its lookup, when its reply ran one. */
+export const withRoutineStepLookupStage = <TTrace extends ConversationTrace | undefined>(
+  trace: TTrace,
+  session: Pick<PreparedSession, "routineStepLookup">,
+): TTrace =>
+  trace && session.routineStepLookup
+    ? { ...trace, stages: [...trace.stages, routineStepLookupStage(session.routineStepLookup)] }
+    : trace;

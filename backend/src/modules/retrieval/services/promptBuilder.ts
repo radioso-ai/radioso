@@ -30,6 +30,8 @@ export class PromptBuilder {
 
   build(input: {
     query: string;
+    /** The user's message, when `query` is a search written for it; `query` when absent. */
+    latestMessage?: string;
     retrievalQuery?: string;
     history: MessageRecord[];
     contexts: FinalPromptContext[];
@@ -92,7 +94,7 @@ export class PromptBuilder {
       prompt: renderPromptTemplate("retrieval/answer-user.md", {
         history_section: historySection || "No prior history",
         contexts_section: contextsSection || "No retrieved context",
-        original_query: input.query,
+        original_query: input.latestMessage ?? input.query,
         query: input.query,
         retrieval_query: input.retrievalQuery ?? input.query,
         // Per-turn, so it renders in the request and leaves the standing instructions, and

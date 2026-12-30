@@ -12,6 +12,7 @@ export class PromptAssemblyStageService implements PromptAssemblyStageContract {
     const answerLayout = answerLayoutFor(input.shapeSelection?.resolvedRun, input.request);
     const prompt = this.promptBuilder.build({
       query: input.request.query,
+      latestMessage: input.request.latestMessage,
       retrievalQuery: input.activeQuery,
       history: input.promptHistory,
       settings: {

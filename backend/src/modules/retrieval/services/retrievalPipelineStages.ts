@@ -28,6 +28,11 @@ import type { AnswerLayout } from "../domain/answerLayout.js";
 export interface RetrievalPipelineRequest {
   workspaceId: string;
   query: string;
+  /**
+   * The user's latest message, when `query` is a search written for it rather than the message
+   * itself: the answer prompt shows both. The same as `query` when absent.
+   */
+  latestMessage?: string;
   history: MessageRecord[];
   responseIdentity?: ResponseIdentity | null;
   responseBehaviorEnabled?: boolean;

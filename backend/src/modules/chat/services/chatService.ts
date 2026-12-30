@@ -574,7 +574,7 @@ export class ChatService {
     });
     this.approvalResumeTurn = new ApprovalResumeTurn({
       conversationRepository, messageRepository, agentService, agentRevisionRuntimeResolver,
-      presentingSteps: turnRuntime.presentingSteps,
+      presentingSteps: turnRuntime.presentingSteps, chatSessionPreparer: this.chatSessionPreparer, metrics: turnRuntime.metrics,
       chatGateway,
       chatAnswerPresenter: this.chatAnswerPresenter,
       chatAnswerSupport: this.answerSupport,

@@ -84,6 +84,10 @@ const manifest = [
     exportName: "DEFAULT_ROUTINE_STEP_LOOKUP_PROMPT",
   },
   {
+    source: "routine-step-lookup-unsettled.md",
+    exportName: "DEFAULT_ROUTINE_STEP_LOOKUP_UNSETTLED_PROMPT",
+  },
+  {
     source: "routine-step-ending.md",
     exportName: "DEFAULT_ROUTINE_STEP_ENDING_PROMPT",
   },

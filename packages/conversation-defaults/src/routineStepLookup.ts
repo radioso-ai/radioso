@@ -4,8 +4,11 @@ import type {
   ConversationModelResponseSchema,
   PendingRenderableTurn,
   RenderableTurn,
+  RoutineSensitiveContent,
   RoutineStepLookup,
   RoutineStepLookupAskedBy,
+  RoutineStepLookupResult,
+  StagedContext,
 } from "@radioso/conversation-contract";
 
 import {
@@ -20,7 +23,7 @@ import { trimmedDeltas } from "./trimmedDeltas.js";
  * A step reply that may need a fact no source of the turn gives. The model writes the reply as
  * one object whose head says whether it needs one, before the message: a reply that needs none
  * is shown as it is written, at no extra cost, and one that does is replaced by the host's
- * grounded reply. This module knows the shape of that object and nothing about how a host finds
+ * grounded reply, or by the step's own when the search does not settle it. This module knows the shape of that object and nothing about how a host finds
  * evidence.
  */
 
@@ -79,46 +82,73 @@ const messageClosed = (raw: string): boolean => {
   return start !== null && findJsonStringEnd(raw, start - 1) !== -1;
 };
 
-/** Letters and digits only, case folded, so spacing and punctuation cannot hide a value. */
-const comparable = (value: string): string => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+/** The shortest word of a sensitive value a query is checked for; a shorter one, a "no" or a "2", is in text that never stated it. */
+const MIN_MATCHED_WORD_LENGTH = 4;
 
-const carriesValue = (query: string, values: readonly string[]): boolean => {
-  const searched = comparable(query);
-  return values.map(comparable).some((value) => value.length > 0 && searched.includes(value));
+const compact = (value: string): string => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+const words = (value: string): string[] => value.normalize("NFKC").toLowerCase().split(/[^\p{L}\p{N}]+/u);
+const isMatchable = (text: string): boolean => [...text].length >= MIN_MATCHED_WORD_LENGTH;
+
+/** Whether the query repeats a value, whatever its spacing and punctuation, or any longer word of one. */
+const repeatsValue = (query: string, values: readonly string[]): boolean => {
+  const searched = compact(query);
+  const searchedWords = new Set(words(query));
+  return values.some((value) =>
+    (isMatchable(compact(value)) && searched.includes(compact(value)))
+    || words(value).some((word) => isMatchable(word) && searchedWords.has(word)));
 };
+
+/**
+ * Whether a query is kept from the search. A visitor's question asked beside a sensitive value may
+ * carry it in other words, and a value refused for want of consent is not there to compare, so
+ * either is withheld whole. Otherwise only a query that repeats a held value is.
+ */
+const isWithheld = (
+  { askedBy, query }: { askedBy: RoutineStepLookupAskedBy; query: string },
+  sensitive: RoutineSensitiveContent | undefined,
+): boolean =>
+  sensitive !== undefined
+  && (sensitive.stated === "refused"
+    || (sensitive.stated === "kept" && askedBy === "visitor")
+    || repeatsValue(query, sensitive.values));
+
+/** A search that did not settle what was asked: who asked it, and what it found, if anything. */
+export interface UnsettledLookup {
+  askedBy: RoutineStepLookupAskedBy;
+  excerpts?: StagedContext;
+}
 
 export interface LookupStepReply {
   modelGateway: ConversationModelGateway;
   /** The structured request for the reply. */
   request: () => Promise<ConversationModelRequest>;
-  lookUp: (lookup: RoutineStepLookup) => Promise<PendingRenderableTurn | null>;
-  sensitiveValues: readonly string[];
-  /** The step's own reply, for when the structured one is unusable or nothing was found. */
-  plain: PendingRenderableTurn;
+  lookUp: (lookup: RoutineStepLookup) => Promise<RoutineStepLookupResult | null>;
+  sensitive?: RoutineSensitiveContent;
+  /** The step's own reply: told of a search that did not settle what was asked, or of none. */
+  plain: (unsettled?: UnsettledLookup) => PendingRenderableTurn;
   finish: (answer: string) => RenderableTurn;
 }
 
-const lookUpFor = async (
-  reply: LookupStepReply,
-  head: Extract<LookupHead, { status: "lookup" }>,
-): Promise<PendingRenderableTurn | null> => {
-  const { askedBy, query } = head;
-  if (carriesValue(query, reply.sensitiveValues)) {
-    await reply.lookUp({ askedBy, withheld: true });
-    return null;
-  }
-  return reply.lookUp({ askedBy, query });
-};
+type LookupRequest = Extract<LookupHead, { status: "lookup" }>;
+
+const lookUpFor = async (reply: LookupStepReply, { askedBy, query }: LookupRequest): Promise<RoutineStepLookupResult | null> =>
+  isWithheld({ askedBy, query }, reply.sensitive)
+    ? reply.lookUp({ askedBy, withheld: true })
+    : reply.lookUp({ askedBy, query });
+
+/** The step's own reply after a lookup whose grounded reply does not stand. */
+const plainAfter = (reply: LookupStepReply, { askedBy }: LookupRequest, result: RoutineStepLookupResult | null): PendingRenderableTurn =>
+  reply.plain(result ? { askedBy, ...(result.excerpts ? { excerpts: result.excerpts } : {}) } : undefined);
 
 const renderLookupStepReply = async (reply: LookupStepReply): Promise<RenderableTurn> => {
   const { text } = await reply.modelGateway.complete(await reply.request());
   const head = readLookupHead(text);
-  if (head.status === "reply") {
-    const message = messageSoFar(text).trim();
-    return message ? reply.finish(message) : reply.plain.render();
+  if (head.status === "lookup") {
+    const result = await lookUpFor(reply, head);
+    return (await result?.reply?.render()) ?? plainAfter(reply, head, result).render();
   }
-  const grounded = head.status === "lookup" ? await lookUpFor(reply, head) : null;
-  return (grounded ?? reply.plain).render();
+  const message = head.status === "reply" ? messageSoFar(text).trim() : "";
+  return message ? reply.finish(message) : reply.plain().render();
 };
 
 /** The message's deltas, from what has already arrived and then from the rest of the generation. */
@@ -142,12 +172,15 @@ async function* messageDeltas(arrived: string, rest: AsyncIterator<string>): Asy
   }
 }
 
-async function* streamTurn(turn: PendingRenderableTurn): AsyncGenerator<string, RenderableTurn> {
+async function* streamTurn<TTurn extends RenderableTurn | null>(turn: {
+  render(): Promise<TTurn>;
+  stream?(): AsyncGenerator<string, TTurn>;
+}): AsyncGenerator<string, TTurn> {
   if (turn.stream) {
     return yield* turn.stream();
   }
   const rendered = await turn.render();
-  if (rendered.answer) {
+  if (rendered?.answer) {
     yield rendered.answer;
   }
   return rendered;
@@ -179,8 +212,12 @@ async function* streamLookupStepReply(
     // Stops a generation whose text is not going to be shown.
     await source.return?.();
   }
-  const grounded = head.status === "lookup" ? await lookUpFor(reply, head) : null;
-  return yield* streamTurn(grounded ?? reply.plain);
+  if (head.status !== "lookup") {
+    return yield* streamTurn(reply.plain());
+  }
+  const result = await lookUpFor(reply, head);
+  const grounded = result?.reply ? yield* streamTurn(result.reply) : null;
+  return grounded ?? (yield* streamTurn(plainAfter(reply, head, result)));
 }
 
 export const lookupStepReply = (reply: LookupStepReply): PendingRenderableTurn => {

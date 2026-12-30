@@ -3,13 +3,14 @@ import { describe, expect, it, vi } from "vitest";
 import type {
   ConversationModelGateway,
   ConversationModelRequest,
-  PendingRenderableTurn,
   RenderableTurn,
-  RoutineGroundedAnswerInput,
   RoutineGroundedAnswerRenderer,
   RoutineStep,
   RoutineStepLookup,
+  RoutineStepLookupInput,
+  RoutineStepLookupResult,
   RoutineStepReplyInput,
+  StagedContext,
   TurnContext,
 } from "@radioso/conversation-contract";
 import { RoutineStepRenderer } from "../src/index.js";
@@ -55,17 +56,36 @@ const gatewayFor = (structured: string, plain = SENTINEL) => {
 };
 
 const found: RenderableTurn = { answer: "The retreat runs from 29 December to 2 January.", citations: [{ title: "Retreats" }] };
-const pendingFound: PendingRenderableTurn = {
-  render: async () => found,
-  async *stream() {
-    yield "The retreat runs ";
-    yield "from 29 December to 2 January.";
-    return found;
+const excerpts: StagedContext = {
+  kind: "skill_result",
+  source: "retrieval.context",
+  data: { contexts: [{ title: "Retreats", content: "The winter retreat runs from 29 December to 2 January." }] },
+};
+const foundReply: RoutineStepLookupResult = {
+  excerpts,
+  reply: {
+    render: async () => found,
+    async *stream() {
+      yield "The retreat runs ";
+      yield "from 29 December to 2 January.";
+      return found;
+    },
+  },
+};
+/** Something was found, and the grounded reply says it does not settle what was asked. */
+const unsettledReply: RoutineStepLookupResult = {
+  excerpts,
+  reply: {
+    render: async () => null,
+    // eslint-disable-next-line require-yield -- the reply ends before any of its text
+    async *stream() {
+      return null;
+    },
   },
 };
 
-const hostWith = (result: PendingRenderableTurn | null = pendingFound) => {
-  const lookups: Array<{ input: RoutineGroundedAnswerInput; lookup: RoutineStepLookup }> = [];
+const hostWith = (result: RoutineStepLookupResult | null = foundReply) => {
+  const lookups: Array<{ input: RoutineStepLookupInput; lookup: RoutineStepLookup }> = [];
   const host: RoutineGroundedAnswerRenderer = {
     render: async () => null,
     prepare: () => null,
@@ -145,7 +165,7 @@ describe("RoutineStepRenderer fact lookup", () => {
         });
       }
 
-      it("replies as the step alone would when the lookup finds nothing", async () => {
+      it("replies as the step alone would when nothing was searched", async () => {
         const { gateway, requests } = gatewayFor(envelope("visitor", "winter retreat dates", ""));
         const { host, lookups } = hostWith(null);
 
@@ -155,6 +175,44 @@ describe("RoutineStepRenderer fact lookup", () => {
         expect(result.text).toBe(SENTINEL);
         expect(requests.map((request) => Boolean(request.responseSchema))).toEqual([true, false]);
         expect(requests[1]?.writesVisitorText).toBe(true);
+        expect(requests[1]?.systemPrompt).not.toContain("were just searched");
+      });
+
+      for (const [askedBy, asked] of [["visitor", "what the user's latest message asks"], ["step", "the fact the step instruction(s) ask you to give"]]) {
+        it(`tells the step's own reply that a search for the ${askedBy} found nothing`, async () => {
+          const { gateway, requests } = gatewayFor(envelope(askedBy!, "winter retreat dates", ""));
+          const { host } = hostWith({});
+
+          const result = await reply(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }), input);
+
+          expect(result.text).toBe(SENTINEL);
+          expect(requests[1]?.systemPrompt).toContain(`were just searched for ${asked}, and they do not settle it`);
+          expect(JSON.stringify(requests[1]?.messages)).not.toContain("winter retreat runs");
+        });
+      }
+
+      it("gives the step's own reply what was found when it does not settle what was asked", async () => {
+        const { gateway, requests } = gatewayFor(envelope("visitor", "room at the winter retreat", ""));
+        const { host } = hostWith(unsettledReply);
+
+        const result = await reply(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }), input);
+
+        expect(result.text).toBe(SENTINEL);
+        expect(result.turn.citations).toBeUndefined();
+        expect(requests[1]?.systemPrompt).toContain("were just searched for what the user's latest message asks");
+        expect(JSON.stringify(requests[1]?.messages)).toContain("The winter retreat runs from 29 December to 2 January.");
+      });
+
+      it("tells the looked-up answer that the step is being asked again", async () => {
+        const { gateway } = gatewayFor(envelope("visitor", "parking", ""));
+        const { host, lookups } = hostWith();
+
+        await reply(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }), {
+          ...input,
+          reask: { missingSlots: [{ key: "edition", description: "The edition." }] } as RoutineStepReplyInput["reask"],
+        });
+
+        expect(lookups[0]?.input.steering.map((rule) => rule.description)).toContain("routine re-ask");
       });
 
       for (const [label, structured] of [
@@ -177,18 +235,26 @@ describe("RoutineStepRenderer fact lookup", () => {
         });
       }
 
-      it("withholds a query that carries a sensitive slot's value", async () => {
-        const { gateway } = gatewayFor(envelope("visitor", "parking for Plate ZX-481 93", ""));
-        const { host, lookups } = hostWith();
+      for (const [label, askedBy, query, sensitive, withheld] of [
+        ["repeats a held value in other punctuation", "visitor", "parking for Plate ZX-481 93", { values: ["zx48193"] }, true],
+        ["repeats part of a held value", "visitor", "retreats for type 2 diabetes", { values: ["type 2 diabetes, on insulin"] }, true],
+        ["only shares a short word with a held value", "visitor", "November retreat dates 2026", { values: ["No", "2"] }, false],
+        ["is the visitor's, beside a value just stated", "visitor", "is the retreat suitable for diabetics", { values: ["type 2 diabetes"], stated: "kept" }, true],
+        ["is the step's, beside a value just stated", "step", "winter retreat dates", { values: ["type 2 diabetes"], stated: "kept" }, false],
+        ["follows a value the run refused", "step", "winter retreat dates", { values: [], stated: "refused" }, true],
+      ] as Array<[string, "step" | "visitor", string, { values: string[]; stated?: "kept" | "refused" }, boolean]>) {
+        it(`${withheld ? "withholds" : "searches"} a query that ${label}`, async () => {
+          const { gateway } = gatewayFor(envelope(askedBy, query, ""));
+          const { host, lookups } = hostWith();
 
-        const result = await reply(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }), {
-          ...input,
-          sensitiveValues: ["zx48193"],
+          await reply(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }), {
+            ...input,
+            sensitive: { slotKeys: ["private"], ...sensitive },
+          });
+
+          expect(lookups.map(({ lookup }) => lookup)).toEqual([withheld ? { askedBy, withheld: true } : { askedBy, query }]);
         });
-
-        expect(lookups.map(({ lookup }) => lookup)).toEqual([{ askedBy: "visitor", withheld: true }]);
-        expect(result.text).toBe(SENTINEL);
-      });
+      }
 
       for (const [label, changed] of [
         ["an ending", { step: { id: "done", kind: "terminal", action: "Say goodbye." } }],
@@ -243,7 +309,7 @@ describe("RoutineStepRenderer fact lookup", () => {
 
   it("answers with a whole grounded reply when the host cannot stream it", async () => {
     const { gateway } = gatewayFor(envelope("step", "dates", ""));
-    const { host } = hostWith({ render: async () => found });
+    const { host } = hostWith({ reply: { render: async () => found } });
 
     const result = await drain(new RoutineStepRenderer(gateway, { groundedAnswerRenderer: host }).prepare(input).stream!());
 

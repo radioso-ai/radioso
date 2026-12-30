@@ -37,6 +37,7 @@ const setup = async (input: {
   /** Another conversation of the workspace, whose visitor message is newer than this one's. */
   otherConversationMetadata?: Record<string, unknown>;
   presentingSteps?: RoutinePresentingSteps;
+  lookUpRetrieval?: ConstructorParameters<typeof ApprovalResumeTurn>[0]["chatSessionPreparer"]["lookUpRetrieval"];
   /** The release the conversation is pinned to. */
   agentRevisionId?: string;
   sourceChannel?: string;
@@ -123,6 +124,7 @@ const setup = async (input: {
         skillStatus: "completed",
       }),
     } as unknown as ChatAnswerPresenter,
+    chatSessionPreparer: { lookUpRetrieval: input.lookUpRetrieval ?? (async () => { throw new Error("no search expected"); }) },
     turnSkills: [],
     conversationEngine: { resumeAwaitingDecision } as unknown as ConversationEngine,
     chatTurnLifecycle: { completeAssistantTurn } as never,
@@ -208,6 +210,24 @@ describe("an approval resume's routine steps that show a skill step's results", 
 
     expect(render).toHaveBeenCalledOnce();
     expect(reply.answer).toBe("Two homes match.");
+  });
+});
+
+// The step after the decision can need a fact as any step can. The decision, not a message, is the
+// turn's trigger, so the search counts no visitor question.
+describe("an approval resume's routine steps that need a fact", () => {
+  it("search the agent's documents for it", async () => {
+    const lookUpRetrieval = vi.fn(async () => ({ contexts: [], diagnostics: {} }) as never);
+    const { resume, forTurn } = await setup({ workspaceTimeZone: null, lookUpRetrieval });
+    const { engineTurn } = await resume();
+
+    const result = await forTurn.mock.calls[0][0].groundedAnswerRenderer!.lookUp!(
+      { step: { id: "directions", kind: "chat", action: "Give the opening hours." }, steering: [], turn: engineTurn },
+      { askedBy: "step", query: "opening hours" },
+    );
+
+    expect(lookUpRetrieval).toHaveBeenCalledWith(expect.anything(), "opening hours", undefined);
+    expect(result).toEqual({});
   });
 });
 

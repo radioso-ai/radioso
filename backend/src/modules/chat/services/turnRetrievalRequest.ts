@@ -73,7 +73,8 @@ export const turnRetrievalRequest = (
 /**
  * The search for a fact a routine step's reply asked for. The query already stands alone, so it
  * is not rewritten against the conversation: a rewrite costs a model call, and could put
- * something the visitor said earlier back into the query.
+ * something the visitor said earlier back into the query. The answer still reads the visitor's
+ * message, which can say more than the query asks.
  */
 export const routineStepLookupRequest = (
   input: TurnRetrievalInput,
@@ -86,6 +87,7 @@ export const routineStepLookupRequest = (
   const request = turnRetrievalRequest(input, agent, history, conversation, userMessage, turn);
   return {
     ...request,
+    latestMessage: userMessage.content,
     retrievalSettingsOverride: { ...request.retrievalSettingsOverride, queryRewriteEnabled: false },
     usageContext: request.usageContext && { ...request.usageContext, attemptKey: `${userMessage.id}:routine_step_lookup` },
   };

@@ -1,7 +1,7 @@
 // What a routine step's reply is written from: the step and its steering, the turn, and what the
 // runner reports beside them — a re-ask, a stuck hand-off, or what the run did before its ending —
 // and the host's port for the replies it grounds on retrieved evidence.
-import type { RoutineContextRenderer, SteeringRule, TurnContext } from "./index.js";
+import type { RoutineContextRenderer, StagedContext, SteeringRule, TurnContext } from "./index.js";
 import type { PendingRenderableTurn, RenderableTurn } from "./renderableTurn.js";
 import type { RoutineStep, RoutineStepReask } from "./routineGraph.js";
 import type { RoutineSkillOutcomeStatus, SkillOutputContract } from "./skillOutcome.js";
@@ -34,11 +34,8 @@ export interface RoutineStepReplyInput {
    * values reach a later step through the variables it assigned.
    */
   skillResults?: readonly RoutineStepSkillResult[];
-  /**
-   * The values the run holds for its slots marked sensitive, as text; absent when it holds none.
-   * A reply renderer keeps them out of anything it asks a host to search for.
-   */
-  sensitiveValues?: readonly string[];
+  /** What the run and this message hold for slots marked sensitive; absent when neither holds any. */
+  sensitive?: RoutineSensitiveContent;
 }
 
 /**
@@ -98,13 +95,43 @@ export interface RoutineGroundedAnswerRenderer {
   stepReplyMetadata?(input: RoutineGroundedAnswerInput): Record<string, unknown> | undefined;
   /**
    * Searches the host's knowledge for a fact a chat step's reply needs and no source of the turn
-   * gives, and returns the reply grounded on what it found. Null when there is nothing to ground
-   * on (nothing found, the search failed, or the lookup was withheld): the step then gets its
-   * own reply. A search that fails resolves null; a rejection fails the turn, so it is for
-   * cancellation. Optional: without it, a step reply is never asked whether it needs a fact.
-   * Called at most once per reply.
+   * gives. Null when nothing was searched (the search failed, or the lookup was withheld): the
+   * step then gets its own reply. A search that fails resolves null; a rejection fails the turn,
+   * so it is for cancellation. Optional: without it, a step reply is never asked whether it needs
+   * a fact. Called at most once per reply.
    */
-  lookUp?(input: RoutineGroundedAnswerInput, lookup: RoutineStepLookup): Promise<PendingRenderableTurn | null>;
+  lookUp?(input: RoutineStepLookupInput, lookup: RoutineStepLookup): Promise<RoutineStepLookupResult | null>;
+}
+
+/** The step as a lookup gets it: as a grounded answer does, with what the run holds for sensitive slots. */
+export type RoutineStepLookupInput = RoutineGroundedAnswerInput & Pick<RoutineStepReplyInput, "sensitive">;
+
+/** What a search for a step's fact came to; empty when it found nothing. */
+export interface RoutineStepLookupResult {
+  /** What was found, for the step's own reply to read when the grounded reply does not stand. */
+  excerpts?: StagedContext;
+  /**
+   * The reply grounded on what was found. It resolves null, before any of its text, when that
+   * turns out not to settle what was asked: something was found, about something else.
+   */
+  reply?: {
+    render(): Promise<RenderableTurn | null>;
+    stream?(): AsyncGenerator<string, RenderableTurn | null>;
+  };
+}
+
+/** What a chat step's reply is told of sensitive slots, to keep their values out of a search. */
+export interface RoutineSensitiveContent {
+  /** The keys of the slots concerned. */
+  slotKeys: readonly string[];
+  /** The values the run holds for them, as text. */
+  values: readonly string[];
+  /**
+   * Set when the visitor's latest message stated one or was asked for one: `kept`, the run holds
+   * whatever it stated; `refused`, a value was kept out, for want of consent or because
+   * it does not fit its slot, so `values` lacks it.
+   */
+  stated?: "kept" | "refused";
 }
 
 /**
@@ -115,7 +142,7 @@ export type RoutineStepLookupAskedBy = "step" | "visitor";
 
 /**
  * A fact a step reply needs: the standalone search query for it, in the visitor's language. A
- * query that contained a sensitive slot's value is not passed on: the lookup arrives `withheld`,
+ * query that may carry a sensitive slot's value is not passed on: the lookup arrives `withheld`,
  * for the host to record, and it searches nothing.
  */
 export type RoutineStepLookup =

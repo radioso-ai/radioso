@@ -41,6 +41,22 @@ describe("coverage routine assembly effects", () => {
     expect(attemptKeys).toEqual(["routine_coverage_turn"]);
   });
 
+  // The turn has already searched for the message; its verdict is what starts the routine.
+  it("gives the coverage pass's routine no second search", async () => {
+    const forTurn = vi.fn(async (_input: { groundedAnswerRenderer: { lookUp?: unknown } }) => null);
+    const session = { conversation: { id: "c", workspaceId: "w" }, agent: { id: "a", workspaceId: "w" }, userMessage: { id: "m" } };
+    const assembly = new ChatTurnAssembly({
+      coverageHeadRecorder: { createReactionRecorder: () => ({ record: async () => {} }) },
+      chatSessionPreparer: { lookUpRetrieval: vi.fn() },
+      routineStore: { loadActive: vi.fn(async () => null), save: vi.fn(async () => {}), clear: vi.fn(async () => {}) },
+      routineProvider: { forTurn },
+    } as never);
+
+    await (assembly as never as { coverageTurnRuntime: (s: unknown, i: unknown) => Promise<unknown> }).coverageTurnRuntime(session, { responseLanguage: Promise.resolve(undefined) });
+
+    expect(forTurn.mock.calls[0]?.[0].groundedAnswerRenderer).not.toHaveProperty("lookUp");
+  });
+
   it("captures state and reactions against the final session until the host commits", async () => {
     const durableStore = { loadActive: vi.fn(async () => null), save: vi.fn(async () => {}), clear: vi.fn(async () => {}) };
     const persistedReaction = vi.fn(async () => {});

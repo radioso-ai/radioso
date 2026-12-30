@@ -55,7 +55,7 @@ import {
   declaredSlotVariables,
   hasVariable,
   outboundVariables,
-  sensitiveSlotKeys, sensitiveSlotValuesField,
+  sensitiveContentField, sensitiveSlotKeys,
 } from "./routineSlotValues.js";
 import { stepForReply } from "./stepReferences.js";
 import { projectStep, stagedContextForSkillResult } from "./routineStepContext.js";
@@ -1063,7 +1063,7 @@ export class DefaultRoutineRunner implements ConversationRoutineRunner {
       ...rendered,
       steering,
       turn: replyTurn,
-      ...(reask ? { reask } : {}), ...sensitiveSlotValuesField(routine, step, variables),
+      ...(reask ? { reask } : {}), ...sensitiveContentField(routine, step, { before: state.variables, variables, answered: input.activationTurn ? undefined : currentStep, traceSteps }),
       // An ending's reply is told what the run did before it, since its text was written for the intended path (#1820).
       ...endingReplyField(routine, step, state.path, { traceSteps, ...walkEffects() }, (name) => this.skillDispatcher?.actsOutsideConversation?.(name) === true),
     });

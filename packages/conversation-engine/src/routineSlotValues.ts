@@ -1,9 +1,10 @@
 // The values a routine run holds: which of them may enter its state, and how they read in a copy
 // that leaves the conversation.
 import { readableSlotValue } from "@radioso/conversation-contract";
-import type { Routine, RoutineStep, RoutineTraceRejectedSlot } from "@radioso/conversation-contract";
+import type { Routine, RoutineSensitiveContent, RoutineStep, RoutineTraceRejectedSlot, RoutineTraceStepEntry } from "@radioso/conversation-contract";
 import { redactSensitiveValues } from "@radioso/conversation-contract";
 
+import { collectedSlotsForStep } from "./slotCollectionStep.js";
 import { checkSlotValue } from "./slotValue.js";
 
 export const hasVariable = (variables: Record<string, unknown>, key: string): boolean =>
@@ -85,21 +86,46 @@ const valueTexts = (value: unknown): string[] => {
 };
 
 /**
- * What the run holds for its sensitive slots, for a chat step's reply to keep out of a search.
- * Only a chat step's reply asks for one, so no other is handed them.
+ * What a chat step's reply is told of the routine's sensitive slots, to keep their values out of a
+ * search. Only a chat step's reply asks for one, so no other is told. `before` is what the run
+ * held when the message arrived, and `answered` the step the message replies to, absent on the
+ * message that starts the routine.
  */
-export const sensitiveSlotValuesField = (
+export const sensitiveContentField = (
   routine: Routine,
   step: RoutineStep,
-  variables: Record<string, unknown>,
-): { sensitiveValues?: readonly string[] } => {
+  walk: {
+    before: Record<string, unknown>;
+    variables: Record<string, unknown>;
+    answered: RoutineStep | undefined;
+    traceSteps: readonly RoutineTraceStepEntry[];
+  },
+): { sensitive?: RoutineSensitiveContent } => {
   if (step.kind !== "chat") {
     return {};
   }
-  const values = sensitiveSlotKeys(routine)
-    .filter((key) => hasVariable(variables, key))
-    .flatMap((key) => valueTexts(variables[key]));
-  return values.length > 0 ? { sensitiveValues: values } : {};
+  const { variables, answered, traceSteps } = walk;
+  const before = answered ? walk.before : {};
+  const keys = sensitiveSlotKeys(routine);
+  // A value the run did not take is not there to compare with, whichever reason kept it out.
+  const refused = traceSteps
+    .flatMap((entry) => entry.rejectedSlots ?? [])
+    .filter(({ key, reason }) => reason === "consent" || keys.includes(key))
+    .map(({ key }) => key);
+  const held = keys.filter((key) => hasVariable(variables, key));
+  const asked = answered ? collectedSlotsForStep(answered) : [];
+  const stated = keys.filter((key) => asked.includes(key) || (hasVariable(variables, key) && variables[key] !== before[key]));
+  const slotKeys = [...new Set([...held, ...stated, ...refused])];
+  if (slotKeys.length === 0) {
+    return {};
+  }
+  return {
+    sensitive: {
+      slotKeys,
+      values: held.flatMap((key) => valueTexts(variables[key])),
+      ...(refused.length > 0 ? { stated: "refused" as const } : stated.length > 0 ? { stated: "kept" as const } : {}),
+    },
+  };
 };
 
 /**

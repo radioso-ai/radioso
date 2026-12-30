@@ -59,7 +59,7 @@ import {
 } from "./conversationTurnInterpreter.js";
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import { RoutineChatModelGateway, type RoutineChatGateway } from "./routines/routineChatModelGateway.js";
-import { routineStepLookupPorts, routineStepLookupStage } from "./routines/routineStepLookup.js";
+import { routineStepLookupPorts, withRoutineStepLookupStage, type RoutineStepLookupPorts } from "./routines/routineStepLookup.js";
 import { applyCoverageAssessment, applyCoverageInteractionTrace } from "./coverageSessionProjection.js";
 import { pageReadAwareRoutineRunner, type CommittedPageRead } from "./routines/pageReadAwareRoutineRunner.js";
 import { routineAwaitingDecisionEffects } from "./routines/routinePendingDecision.js";
@@ -387,7 +387,7 @@ export class ChatTurnAssembly {
       accountId: input.accountId,
       pinnedRoutineIds: await this.routineCatalogPinIds(session, input.activeRoutine),
       responseLanguage: input.responseLanguage,
-      groundedAnswerRenderer: this.routineAnswerRenderer(session, input, input.coordination?.signal),
+      groundedAnswerRenderer: this.routineAnswerRenderer(session, input, input.coordination?.signal, routineStepLookupPorts(session, this.options)),
       throwIfCancelled: input.coordination
         ? () => input.coordination?.checkpoint("routing")
         : undefined,
@@ -463,9 +463,7 @@ export class ChatTurnAssembly {
       });
       return {
         presentation: outcome.presentation,
-        engineTrace: session.routineStepLookup && outcome.result.trace
-          ? this.conversationTraceWithStage(outcome.result.trace, routineStepLookupStage(session.routineStepLookup))
-          : outcome.result.trace,
+        engineTrace: withRoutineStepLookupStage(outcome.result.trace, session),
         actions,
         handoff: outcome.result.handoff,
         operatorNotice: outcome.result.operatorNotice,
@@ -597,6 +595,7 @@ export class ChatTurnAssembly {
       accountId: input.accountId,
       pinnedRoutineIds: await this.routineCatalogPinIds(session, null),
       responseLanguage: input.responseLanguage,
+      // The turn already searched for this message, and its verdict started the routine, so no step looks up again.
       groundedAnswerRenderer: this.routineAnswerRenderer(session, input),
       throwIfCancelled: input.coordination
         ? () => input.coordination?.checkpoint("routing")
@@ -1331,9 +1330,8 @@ export class ChatTurnAssembly {
    * The host's replies for a routine step: grounded on a staged retrieval or on a fact looked up
    * for the reply, or written from a skill step's results.
    */
-  private routineAnswerRenderer(session: PreparedSession, input: Pick<ChatTurnAssemblyRoutineTurnInput, "accountId" | "responseLanguage">, signal?: AbortSignal) {
+  private routineAnswerRenderer(session: PreparedSession, input: Pick<ChatTurnAssemblyRoutineTurnInput, "accountId" | "responseLanguage">, signal?: AbortSignal, lookup?: RoutineStepLookupPorts) {
     const { turnSkills, presentingSteps, chatAnswerPresenter } = this.options;
-    const lookup = routineStepLookupPorts(session, this.options);
     return createRoutineGroundedAnswerRenderer({ session, accountId: input.accountId, responseLanguage: input.responseLanguage, turnSkills, presentingSteps, chatAnswerPresenter, signal, lookup });
   }
 

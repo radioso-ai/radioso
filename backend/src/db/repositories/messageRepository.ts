@@ -23,6 +23,7 @@ import { clockTimestamp, clockTimestampMinusSeconds, jsonbConcat, toJsonb, visib
 import type { Db } from "../../shared/infra/kysely/types.js";
 import { CursorPaginationError, decodeCursorWithKeys, encodeCursor } from "../../shared/domain/cursorPagination.js";
 import type { GroundingDiagnosticSnapshot } from "../../shared/domain/groundingDiagnostic.js";
+import type { RecordedActionResult } from "../../shared/domain/recordedActionResult.js";
 import { parseStoredInputMetadata, type UserMessageInputMetadata } from "../../shared/domain/chatInputMetadata.js";
 import { carriesSensitiveValue, SENSITIVE_SLOT_KEYS_METADATA_KEY } from "../../shared/domain/sensitiveTranscript.js";
 import { isRoutineStepReply } from "../../shared/domain/routineStepReply.js";
@@ -693,6 +694,7 @@ export class MessageRepository
     skillStatus?: string;
     totalLatencyMs?: number;
     grounding?: GroundingDiagnosticSnapshot;
+    actionResults?: readonly RecordedActionResult[];
   }): Promise<MessageRecord> {
     const metadata = {
       ...(input.metadata ?? input.inputMetadata ?? {}),
@@ -727,6 +729,7 @@ export class MessageRepository
         grounding_sourced_claim_count: input.grounding?.sourcedClaimCount ?? null,
         grounding_unsourced_claim_count: input.grounding?.unsourcedClaimCount ?? null,
         grounding_invalid_source_count: input.grounding?.invalidSourceCount ?? null,
+        action_results: input.actionResults?.length ? toJsonb(input.actionResults) : null,
         created_at: clockTimestamp(),
       })
       .returning(messageColumns)

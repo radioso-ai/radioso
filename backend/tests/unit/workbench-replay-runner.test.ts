@@ -1626,6 +1626,7 @@ describe("WorkbenchReplayRunner", () => {
     const reporter: ChatRoutineTurnReporter = {
       sensitiveSlotKeysHeld: () => [],
       sensitiveSlotKeysAwaited: () => [],
+      actionResults: () => [],
       describe: () => null,
       describeDeclined: () => null,
       describeInvocation: () => null,
@@ -1678,6 +1679,52 @@ describe("WorkbenchReplayRunner", () => {
     expect(JSON.stringify(result.turnTrace?.handoffPreview)).toContain("A stay at Valmora");
   });
 
+  // #2045: a caller that keeps a transcript hands these back with the reply, so a later turn can repeat them.
+  it("returns the results its reply told the visitor, and none it did not tell", async () => {
+    const told = { skillName: "request_room", output: "reference", value: "VLM-4821" };
+    const reporter: ChatRoutineTurnReporter = {
+      sensitiveSlotKeysHeld: () => [],
+      sensitiveSlotKeysAwaited: () => [],
+      actionResults: () => [told, { ...told, output: "ledger", value: "INT-7777" }],
+      describe: () => null,
+      describeDeclined: () => null,
+      describeInvocation: () => null,
+      describeRoutineName: () => null,
+    };
+    const runner = new WorkbenchReplayRunner({
+      retrievalTurn: retrievalTurn([]),
+      auditService: createAuditService(),
+      turnSkills: [answerSkill()],
+      conversationEngine: {
+        attemptRoutine: async (): Promise<ProcessTurnResult> => ({
+          response: { answer: "Sent to our reception. Your reference is VLM-4821." },
+          trace: emptyTrace(),
+          decision: { reason: "routine_completed" },
+        }) as unknown as ProcessTurnResult,
+        processTurn: async () => { throw new Error("grounding must not run when a routine claims the turn"); },
+      } as unknown as ConversationEngine,
+      turnRouter: stubTurnRouter("retrieval"),
+      routineProvider: {
+        describeStartable: async () => [],
+        forTurn: async () => ({ activator: {} as never, runner: {} as never, reporter }),
+      },
+      chatGateway: chatGatewayStub(),
+      chatAnswerPresenter: presenterStub(),
+    });
+
+    const result = await runner.run({
+      workspaceId: "ws-1",
+      executionMode: "safe_test" as const,
+      sourceAgentId: "agent-1",
+      baselineAgentConfig: projectInternalAgentConfig(agent()),
+      query: "A single room, please",
+      history: [],
+    });
+
+    expect(result.answer).toContain("VLM-4821");
+    expect(result.actionResults).toEqual([told]);
+  });
+
   const completionNoticeReplay = (notice: { collected?: Record<string, unknown>; replyToSlot?: string } = {}) => {
     const fakeEngine = {
       async attemptRoutine(input: AttemptRoutineInput): Promise<ProcessTurnResult | null> {
@@ -1710,6 +1757,7 @@ describe("WorkbenchReplayRunner", () => {
     const reporter: ChatRoutineTurnReporter = {
       sensitiveSlotKeysHeld: () => [],
       sensitiveSlotKeysAwaited: () => [],
+      actionResults: () => [],
       describe: () => null,
       describeDeclined: () => null,
       describeInvocation: () => null,
@@ -3175,6 +3223,7 @@ describe("WorkbenchReplayRunner coverage routine takeover", () => {
     const reporter: ChatRoutineTurnReporter = {
       sensitiveSlotKeysHeld: () => [],
       sensitiveSlotKeysAwaited: () => [],
+      actionResults: () => [],
       describe: () => null,
       describeDeclined: () => null,
       describeInvocation: () => null,

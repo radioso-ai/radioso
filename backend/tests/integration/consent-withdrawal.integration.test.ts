@@ -38,6 +38,8 @@ interface Seeded {
   recordId: string;
   carryingUserMessageId: string;
   carryingReplyId: string;
+  /** A reply that told the visitor a booking reference, which states no covered value. */
+  ticketReplyId: string;
   otherSlotMessageId: string;
   plainMessageId: string;
   carryingImageId: string;
@@ -94,11 +96,13 @@ describeIntegration("consent withdrawal (Postgres, #1544)", () => {
     role: "user" | "assistant";
     content: string;
     metadata: Record<string, unknown>;
+    /** What the turn's skills returned that the reply told the visitor (#2045). */
+    actionResults?: Array<{ skillName: string; output: string; value: string }>;
   }): Promise<string> => {
     const id = randomUUID();
     await database.query(
-      "INSERT INTO messages (id, conversation_id, workspace_id, role, content, metadata_json, created_at) VALUES ($1, $2, $3, $4, $5, $6::jsonb, clock_timestamp())",
-      [id, seed.conversationId, seed.workspaceId, input.role, input.content, JSON.stringify(input.metadata)],
+      "INSERT INTO messages (id, conversation_id, workspace_id, role, content, metadata_json, action_results, created_at) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, clock_timestamp())",
+      [id, seed.conversationId, seed.workspaceId, input.role, input.content, JSON.stringify(input.metadata), input.actionResults ? JSON.stringify(input.actionResults) : null],
     );
     return id;
   };
@@ -171,6 +175,13 @@ describeIntegration("consent withdrawal (Postgres, #1544)", () => {
         answerSegments: [{ text: "Thanks, I noted the sore knee." }],
         composedInstructions: "The visitor said: sore knee",
       },
+      actionResults: [{ skillName: "note_injury", output: "note", value: "sore knee" }],
+    });
+    const ticketReplyId = await insertMessage(base, {
+      role: "assistant",
+      content: "Your booking request is in, reference CLS-2208.",
+      metadata: {},
+      actionResults: [{ skillName: "book_class", output: "reference", value: "CLS-2208" }],
     });
     const otherSlotMessageId = await insertMessage(base, {
       role: "user",
@@ -282,6 +293,7 @@ describeIntegration("consent withdrawal (Postgres, #1544)", () => {
       recordId: record.id,
       carryingUserMessageId,
       carryingReplyId,
+      ticketReplyId,
       otherSlotMessageId,
       plainMessageId,
       carryingImageId,
@@ -340,6 +352,16 @@ describeIntegration("consent withdrawal (Postgres, #1544)", () => {
       expect((await message(seeded.otherSlotMessageId)).content).toBe("My date of birth is 1 May 1990");
       expect((await message(seeded.plainMessageId)).content).toBe("I want to book a class");
       expect((await message(seeded.afterRoutineQuestionId)).content).toBe("What did I tell you?");
+    });
+
+    it("drops what a withheld reply recorded of its skills' results, and keeps the other replies' (#2045)", async () => {
+      const recorded = await database.query<{ id: string; action_results: unknown }>(
+        "SELECT id, action_results FROM messages WHERE conversation_id = $1 AND action_results IS NOT NULL",
+        [seeded.conversationId],
+      );
+      expect(recorded).toEqual([
+        { id: seeded.ticketReplyId, action_results: [{ skillName: "book_class", output: "reference", value: "CLS-2208" }] },
+      ]);
     });
 
     it("withholds the messages that state an erased value though no turn marked them, before the routine and after it, picture cards included", async () => {

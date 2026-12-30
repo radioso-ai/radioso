@@ -22,6 +22,7 @@ const reporter = (): ChatRoutineTurnReporter => ({
   describeRoutineName: vi.fn(() => null),
   sensitiveSlotKeysHeld: vi.fn(() => []),
   sensitiveSlotKeysAwaited: vi.fn(() => []),
+  actionResults: vi.fn(() => []),
 });
 
 const routineTrace = (rejectedSlots: RoutineTraceRejectedSlot[]): ConversationTrace => ({

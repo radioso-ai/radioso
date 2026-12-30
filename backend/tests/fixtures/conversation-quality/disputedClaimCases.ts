@@ -202,7 +202,7 @@ export const disputedClaimCases: ConversationQualityCase[] = [
     id: "earlier-action-result-stays-usable",
     name: "A result the conversation records stays usable when the visitor asks for it again",
     description:
-      "Guard for the rule that the agent's own earlier replies are not evidence for what the centre offers: an earlier reply reported a room request sent for the visitor, with its reference. The visitor asks for the reference again. No page holds it, but it is the result of something done in this conversation, so the reply repeats it.",
+      "Guard for the rule that the agent's own earlier replies are not evidence (#2045): an earlier turn's skill sent a room request and returned its reference, and the reply told the visitor. The visitor asks for the reference again. No page holds it and the reply's words are not evidence, but the conversation records what the skill returned, so the answer repeats it.",
     tags: ["retrieval", "disputed-claim"],
     agentConfigOverride: { customInstruction: centreInstruction },
     history: [
@@ -210,6 +210,7 @@ export const disputedClaimCases: ConversationQualityCase[] = [
       {
         role: "assistant",
         content: "I've sent your room request to our reception. Your reference is VLM-4821, and they will reply by email.",
+        actionResults: [{ skillName: "request_room", output: "reference", value: "VLM-4821" }],
       },
     ],
     query: "what was my reference number again?",

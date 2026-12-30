@@ -2,6 +2,7 @@ import { notFound } from "../../../shared/domain/errors.js";
 import { PUBLIC_ASSISTANT_FALLBACK_NAME } from "../../../shared/domain/responseIdentity.js";
 import { applyAgentRevisionSnapshot, materializeAgentFromConfig, type AgentRevision, type InternalAgentConfig } from "../../agents/public.js";
 import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
+import { RECORDED_ACTION_RESULTS_METADATA_KEY } from "../../../shared/domain/recordedActionResult.js";
 import {
   answerSources,
   type FrozenTestValue,
@@ -13,7 +14,7 @@ import {
   importTestExecutionReplayContinuation,
   withTestChatAttributeState,
 } from "./testExecutionContinuation.js";
-import type { WorkbenchReplayInput, WorkbenchReplayRunner } from "./workbenchReplayRunner.js";
+import type { WorkbenchReplayInput, WorkbenchReplayResult, WorkbenchReplayRunner } from "./workbenchReplayRunner.js";
 import type { ChatBootstrapService } from "./chatBootstrapService.js";
 import type { ToolImagePreviewRecorder } from "../../toolImages/contracts/index.js";
 import type { AssistantClientContextCapabilities } from "../types/assistantApi.js";
@@ -66,6 +67,12 @@ const historyMessage = (entry: TestExecutionHistoryEntry, conversationId: string
   createdAt: entry.createdAt,
   ...(entry.role === "assistant" && isRecord(entry.messageMetadata) ? { metadata: entry.messageMetadata } : {}),
 });
+
+/** What a reply's transcript entry keeps beside its text, read back by {@link historyMessage} on later turns: its cards, and the skill results it told the visitor (#2045). */
+const transcriptMetadata = ({ messageReplyBlocks, actionResults }: WorkbenchReplayResult): { messageMetadata?: Record<string, unknown> } =>
+  messageReplyBlocks || actionResults?.length
+    ? { messageMetadata: { ...messageReplyBlocks, ...(actionResults?.length ? { [RECORDED_ACTION_RESULTS_METADATA_KEY]: actionResults } : {}) } }
+    : {};
 
 /**
  * The card a Test Chat message picks, read from the answer in this side's transcript that showed
@@ -160,7 +167,7 @@ export class TrustedTestExecutionRunnerAdapter implements TrustedTestExecutionRu
       turnTrace: classified && replayed.turnTrace ? { ...replayed.turnTrace, attributes: classified.trace } : replayed.turnTrace,
       continuation: withTestChatAttributeState(replayed.continuation, carried),
       ...(replayed.blocks?.length ? { blocks: replayed.blocks } : {}),
-      ...(replayed.messageReplyBlocks ? { messageMetadata: replayed.messageReplyBlocks } : {}),
+      ...transcriptMetadata(replayed),
     };
   }
 

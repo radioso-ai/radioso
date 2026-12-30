@@ -1,3 +1,4 @@
+import { RECORDED_ACTION_RESULTS_METADATA_KEY } from "../../src/shared/domain/recordedActionResult.js";
 import { describe, expect, it, vi } from "vitest";
 
 import type { AgentRevision } from "../../src/modules/agents/agentRevision.js";
@@ -313,6 +314,29 @@ describe("TrustedTestExecutionRunnerAdapter", () => {
     }));
     const history = replay.stream.mock.calls.at(-1)?.[0].history ?? [];
     expect(history.map((message) => message.metadata)).toEqual([undefined, stored]);
+  });
+
+  // #2045: a Test Chat has no message row, so its transcript keeps what live chat stores beside the reply.
+  it("keeps the results a reply told with that reply, beside its cards, and adds nothing for a reply that told none", async () => {
+    const told = [{ skillName: "request_room", output: "reference", value: "VLM-4821" }];
+    const metadataOf = async (replayed: Record<string, unknown>) => {
+      const adapter = new TrustedTestExecutionRunnerAdapter({
+        replay: {
+          stream: async function* () { return { answer: "Your reference is VLM-4821.", messageId: "ephemeral-message", continuation, ...replayed }; },
+        } as unknown as Pick<WorkbenchReplayRunner, "stream">,
+        liveAgentConfig: { find: async () => ({}) as InternalAgentConfig },
+        revisions: { findRevision: async () => revision },
+      });
+      const { result } = await collect(adapter.stream({
+        workspaceId: "ws-1", agentId: "agent-1", accountId: null, candidateRevision: revision, conversationId: "private-side-1", attemptId: "attempt-1",
+        message: "A single room, please", history: [], continuation, testValues: [], executionMode: "safe_test", skillEffects: "suppressed",
+      }));
+      return result.messageMetadata;
+    };
+
+    expect(await metadataOf({ actionResults: told })).toEqual({ [RECORDED_ACTION_RESULTS_METADATA_KEY]: told });
+    expect(await metadataOf({ actionResults: told, messageReplyBlocks: { blocks: [] } })).toEqual({ blocks: [], [RECORDED_ACTION_RESULTS_METADATA_KEY]: told });
+    expect(await metadataOf({ actionResults: [] })).toBeUndefined();
   });
 
   const classifiedRevision: AgentRevision = {

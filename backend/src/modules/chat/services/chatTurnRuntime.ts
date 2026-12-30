@@ -15,6 +15,8 @@ import { SKILL_RESULT_REPLY_CONFIG, createSkillResultTurnRenderer } from "./skil
 import type { MetricsRegistry } from "../../../shared/observability/metrics/metricsRegistry.js";
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import { CONTEXT_VARIABLES_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
+import type { EarlierActionResultStore } from "../contracts/earlierActionResults.js";
+import { EarlierActionResults } from "./actionResults/earlierActionResults.js";
 import type { ReplyBlockTurnFactory } from "./replyBlocks/replyBlockTurn.js";
 import type { SkillResultReplyBlocks } from "./replyBlocks/skillResultReplyBlocks.js";
 import type { RoutinePresentingSteps } from "./routines/routinePresentingStepRenderer.js";
@@ -47,6 +49,11 @@ export interface ChatTurnRuntimeDependencies {
    * directives before it ships (#1959); without it, every answer ships as written.
    */
   withholdCheck?: DirectiveWithholdChecking;
+  /**
+   * Where a stored conversation keeps the action results its replies told the visitor (#2045);
+   * without it, only a conversation that carries them in its messages can repeat one.
+   */
+  earlierActionResults?: EarlierActionResultStore;
 }
 
 /**
@@ -187,6 +194,7 @@ export const buildChatTurnRuntime = (
           }),
         },
         deps.replyBlocks,
+        new EarlierActionResults(deps.earlierActionResults, deps.logger),
       ),
     ),
     createDirectTurnSkill(

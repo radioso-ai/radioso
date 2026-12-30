@@ -133,6 +133,19 @@ describe("skill result turn renderer", () => {
     expect(presentation.answerOutcome).toBeUndefined();
   });
 
+  it("offers what the skill returned to be recorded, without an echo of what the turn gave it", async () => {
+    const { renderer, ctx } = harness();
+    ctx.session.userMessage.content = "Please reserve Diario di un Viandante for me";
+    ctx.session.resolvedContext.snapshot = { membership: "Friends of Valmora" };
+    const outcome = agentSkillOutcome({
+      outputs: { reservation: "RSV-9002", title: "Diario di un Viandante", membership: "friends of valmora" },
+    });
+
+    const kept = [{ skillName: "valmora_books", output: "reservation", value: "RSV-9002" }];
+    expect((await renderer.render(outcome, ctx)).actionResults).toEqual(kept);
+    expect((await drain(renderer.stream!(outcome, ctx))).result.finalPresentation.actionResults).toEqual(kept);
+  });
+
   it("streams the reply as the agent's model writes it", async () => {
     const { calls, renderer, ctx } = harness();
 

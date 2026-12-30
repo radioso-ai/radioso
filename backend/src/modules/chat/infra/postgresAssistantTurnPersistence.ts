@@ -384,7 +384,7 @@ export class PostgresAssistantTurnPersistence implements AssistantTurnPersistenc
           id, conversation_id, workspace_id, role, content, metadata_json,
           skill_name, skill_outcome, skill_status, total_latency_ms,
           grounding_verdict, grounding_claim_count, grounding_sourced_claim_count,
-          grounding_unsourced_claim_count, grounding_invalid_source_count, created_at
+          grounding_unsourced_claim_count, grounding_invalid_source_count, action_results, created_at
         )
         VALUES (
           ${messageId},
@@ -402,6 +402,7 @@ export class PostgresAssistantTurnPersistence implements AssistantTurnPersistenc
           ${input.assistantMessage.grounding?.sourcedClaimCount ?? null},
           ${input.assistantMessage.grounding?.unsourcedClaimCount ?? null},
           ${input.assistantMessage.grounding?.invalidSourceCount ?? null},
+          ${input.assistantMessage.actionResults?.length ? toSanitizedJsonb(input.assistantMessage.actionResults) : null},
           clock_timestamp()
         )
         RETURNING id, conversation_id, workspace_id, role, content, metadata_json,

@@ -2,6 +2,7 @@ import type { Routine, RoutineState, RoutineStep } from "@radioso/conversation-c
 
 import { collectedSlotsForStep, isSlotCollectionStepSatisfied, sensitiveSlotKeys } from "./domain.js";
 import { compiledRoutineToolName, type DirectInvocationOutcome } from "./exposure/directInvocationActivator.js";
+import type { RoutineActionResults } from "./routineActionResults.js";
 import type {
   RoutineInvocationReport,
   RoutinePendingInput,
@@ -100,11 +101,12 @@ const identityOf = (routine: Routine): Pick<RoutineTurnState, "toolName" | "name
  * registered) reports nothing rather than guessing. `invocation` is the tool
  * call this turn carried, when it carried one: its outcome is what the reply
  * reports, and a declined outcome names the completed routine the call asked
- * for so the reply can still describe it (Decision 9).
+ * for so the reply can still describe it (Decision 9). `actionResults` is what the turn's
+ * tool steps are collected into; absent when the turn runs none.
  */
 export const createRoutineTurnReporter = (
   routines: readonly Routine[],
-  options: { invocation?: RoutineTurnInvocationSource } = {},
+  options: { invocation?: RoutineTurnInvocationSource; actionResults?: Pick<RoutineActionResults, "collected"> } = {},
 ): RoutineTurnReporter => {
   const routinesById = new Map(routines.map((routine) => [routine.id, routine]));
   return {
@@ -154,5 +156,6 @@ export const createRoutineTurnReporter = (
         : collectedSlotsForStep(currentStep));
       return sensitiveSlotKeys(routine).filter((key) => collected.has(key));
     },
+    actionResults: () => options.actionResults?.collected() ?? [],
   };
 };

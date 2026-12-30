@@ -19,6 +19,9 @@ import { runAllTestMigrations } from "../support/databaseMigrations.js";
 import { resolveIntegrationDatabase } from "./support/integrationDatabase.js";
 
 
+/** A result a skill returned and the reply told the subject. */
+const CLINIC_TICKET = { skillName: "open_ticket", output: "reference", value: "CLN-3310" };
+
 /** A reply block an assistant message stored: the export carries what it showed. */
 const CLINIC_CARDS = {
   type: "item_list",
@@ -140,10 +143,10 @@ describeIntegration("data subject lookup, export and erasure (Postgres)", () => 
       await database.query("UPDATE visitors SET conversation_count = conversation_count + 1 WHERE id = $1", [input.visitorId]);
     }
     await database.query(
-      `INSERT INTO messages (id, conversation_id, workspace_id, role, content, metadata_json, created_at) VALUES
-         ($1, $3, $4, 'user', $5, '{}'::jsonb, now() - interval '1 minute'),
-         ($2, $3, $4, 'assistant', 'Let me check that for you.', $6::jsonb, now())`,
-      [randomUUID(), randomUUID(), conversationId, t.workspaceId, input.text, JSON.stringify({ blocks: [CLINIC_CARDS] })],
+      `INSERT INTO messages (id, conversation_id, workspace_id, role, content, metadata_json, action_results, created_at) VALUES
+         ($1, $3, $4, 'user', $5, '{}'::jsonb, NULL, now() - interval '1 minute'),
+         ($2, $3, $4, 'assistant', 'Let me check that for you.', $6::jsonb, $7::jsonb, now())`,
+      [randomUUID(), randomUUID(), conversationId, t.workspaceId, input.text, JSON.stringify({ blocks: [CLINIC_CARDS] }), JSON.stringify([CLINIC_TICKET])],
     );
     return conversationId;
   };
@@ -407,6 +410,8 @@ describeIntegration("data subject lookup, export and erasure (Postgres)", () => 
           expect.objectContaining({
             role: "assistant",
             content: "Let me check that for you.",
+            // The ticket number kept from the skill's result for the subject's later questions (#2045).
+            actionResults: [CLINIC_TICKET],
             // The cards the reply showed, as the subject saw them, without the server's origin.
             blocks: [{
               id: "b1",

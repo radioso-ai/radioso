@@ -90,6 +90,22 @@ const contextValuesFromStagedContext = (
 };
 
 /**
+ * The arguments a skill step's skill is called with, and where each came from. Typed steps resolve
+ * authored input bindings first. During the FR-019 compatibility window, untyped/legacy steps still
+ * pass captured variables through so external-skill slotBinding routing keeps working — a sensitive
+ * slot's masked, since no binding named it. This is the one place a skill's arguments are built, so
+ * every executor (webhook, Slack, email, MCP, notify) gets the same rule.
+ */
+export const skillStepArguments = (
+  { inputBindings, state, turn, sensitiveSlotKeys }: Parameters<ConversationRoutineSkillDispatcher["dispatch"]>[0],
+): ReturnType<typeof resolveSkillArguments> => {
+  const context = contextValuesFromStagedContext(turn.stagedContext);
+  return inputBindings && Object.keys(inputBindings).length > 0
+    ? resolveSkillArguments(inputBindings, state.variables ?? {}, context.values, context.verified)
+    : resolveUntypedSkillArguments(state.variables ?? {}, sensitiveSlotKeys);
+};
+
+/**
  * Resolves an authored routine skill reference (its `@name`) to the runtime skill
  * definition that carries the execution descriptor. The built-in resolver is
  * backed by the static skill list; per-agent external (MCP) skills extend this
@@ -244,15 +260,7 @@ export class RoutineSkillExecutorDispatcher implements ConversationRoutineSkillD
 
     // From here the executor runs, so the skill may act before the turn is saved: the result
     // reports whether that can reach outside the conversation, even when the executor fails.
-    // Typed steps resolve authored input bindings first. During the FR-019
-    // compatibility window, untyped/legacy steps still pass captured variables
-    // through so external-skill slotBinding routing keeps working — a sensitive slot's
-    // masked, since no binding named it. This is the one place a skill's arguments are
-    // built, so every executor (webhook, Slack, email, MCP, notify) gets the same rule.
-    const context = contextValuesFromStagedContext(turn.stagedContext);
-    const { values: collected, origins: collectedOrigins } = inputBindings && Object.keys(inputBindings).length > 0
-      ? resolveSkillArguments(inputBindings, state.variables ?? {}, context.values, context.verified)
-      : resolveUntypedSkillArguments(state.variables ?? {}, input.sensitiveSlotKeys);
+    const { values: collected, origins: collectedOrigins } = skillStepArguments(input);
     // A binding that names a sensitive slot hands the skill the value itself; the executor masks it
     // in every copy it keeps beyond the delivery (the workspace event log's contact request).
     const sensitiveInputKeys = Object.entries(inputBindings ?? {})

@@ -1475,6 +1475,7 @@ export interface MessageFacets {
 }
 
 export interface Messages {
+  action_results: Json | null;
   content: string;
   conversation_id: string;
   created_at: Generated<Timestamp>;

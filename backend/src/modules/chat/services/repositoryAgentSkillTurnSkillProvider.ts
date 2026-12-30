@@ -8,7 +8,6 @@ import {
   type AgentSkillSpine,
   type AgentSkillTurnPolicyPort,
 } from "../../agentSkills/public.js";
-import { skillContextSnapshot } from "../../context-variables/public.js";
 import {
   buildSnippet,
   readRetrievalResult,
@@ -35,6 +34,7 @@ import type { MetricsRegistry } from "../../../shared/observability/metrics/metr
 import type { AppLogger } from "../../../shared/observability/logger.js";
 import {
   AGENT_SKILL_OUTCOME_KIND,
+  collectedTurnInput,
   hasRenderableResult,
   type AgentSkillTurnRuntime,
   type AgentSkillTurnSkillProvider,
@@ -158,13 +158,6 @@ const dispatchFailureReporter = (logger: Pick<AppLogger, "warn"> | undefined): R
       ...(error === undefined ? {} : { err: error }),
     }, "Agent skill turn dispatch failed");
   };
-
-const collectedTurnInput = (session: PreparedSession): Record<string, unknown> => ({
-  query: session.effectiveQuery,
-  message: session.userMessage.content,
-  pageContext: session.pageContext ?? null,
-  context: skillContextSnapshot(session.resolvedContext),
-});
 
 const registeredChunkFromContext = (
   context: FinalPromptContext,

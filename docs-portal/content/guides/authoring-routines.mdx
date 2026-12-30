@@ -1,7 +1,7 @@
 ---
 title: "Author a routine"
 description: "Build a multi-step flow your agent runs across turns in the dashboard routine editor, then test it and ship it with the agent."
-last_updated: 2026-12-12
+last_updated: 2026-12-29
 ---
 
 # Author a routine
@@ -288,6 +288,35 @@ Over the API, the binding is the step's `metadata.present`:
 `{ "from": "search", "selection": "single", "slot": "chosen_search" }`.
 Ray's `prepare_routine_structure` carries it the same way.
 
+### A result the visitor can ask for again
+
+Take a routine that asks which room a visitor wants, sends the request through a
+skill, and ends with "Give them their reference." The skill returns
+`VLM-4821`, so the agent replies "Sent to our reception. Your reference is
+VLM-4821." Later in the conversation the visitor asks "what was my reference
+number again?" No document holds that number, and the agent still answers with
+it, because Radioso keeps what the skill returned with the reply that gave it.
+
+The reply decides what is kept, so write the step or ending to say the value:
+
+- **Said word for word.** A value the reply leaves out, such as an internal id
+  the skill also returned, isn't kept, and the agent never brings it up. A value
+  the reply rewrites, "9 January" for `2028-01-09`, isn't kept either.
+- **A text or number of 4 to 200 characters.** A yes or no, a shorter value, a
+  single status word such as `sent`, and the rows of a list a search returned
+  aren't kept.
+- **Something the skill added.** When the visitor asks for the garden room and the
+  skill returns "Garden room" beside the reference, only the reference is kept.
+- **Never a sensitive value.** A result that repeats a
+  [sensitive field](#sensitive-values) stays out, whether the reply says it or
+  not.
+
+A reply keeps up to five values, and a later answer sees the ten newest in the
+conversation. The same goes for a skill the agent runs outside a routine to
+answer a message. Kept values belong to their message: deleting the conversation
+removes them, withdrawing a consent removes them with the message it withholds,
+and a [data subject export](/operators/data-subject-requests) carries them.
+
 ### Sensitive values
 
 Say a class-booking routine asks "Any injuries we should know about?" and keeps
@@ -533,7 +562,8 @@ and **Wording** shows the exact text the visitor saw. Owners and admins see
   and for the visitor. Radioso's copies of that message are withheld with it:
   the body and raw copy of the email it came in as, the turn's debug record, the
   coverage assessment's restatement of the question, the picture cards a reply
-  showed, and any photo the visitor attached. The conversation's summary and
+  showed, the [skill results](#a-result-the-visitor-can-ask-for-again) kept with
+  it, and any photo the visitor attached. The conversation's summary and
   title are cleared and written again from what the transcript now reads. In
   the [workspace event log](/api/workspace-event-log), the conversation's
   `routine.completed` events for that routine, its contact requests that name a

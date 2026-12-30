@@ -1246,18 +1246,23 @@ describe("candidate preparation stage", () => {
         },
       })],
     ])("cost the weakest two passages, not a document's second and third, %s", async (_case, shape, reranker) => {
-      // The three best passages share a page, and nine other pages follow.
-      const ranked = roomHits.slice(0, reach).map((hit, index) => index < 3 ? { ...hit, documentId: "room-doc-1", title: "room 1" } : hit);
+      // The three best passages share a page, and other pages follow.
+      const ranked = roomHits.map((hit, index) => index < 3 ? { ...hit, documentId: "room-doc-1", title: "room 1" } : hit);
+      const strongest = idsOf(ranked.slice(0, reach - reserved));
 
-      const answer = await answerOf(shape(followUp(hits("unrelated", 5, 0.8), ranked)), reranker);
+      const foundOnlyByThem = await answerOf(shape(followUp(hits("unrelated", 5, 0.8), ranked.slice(0, reach))), reranker);
+      const rankedPastThePool = await answerOf(shape(followUp(ranked.slice(reach, reach + reserved), ranked)), reranker);
 
-      expect(answer).toEqual(expect.arrayContaining([...idsOf(ranked.slice(0, reach - reserved)), "unrelated-1", "unrelated-2"]));
+      expect(foundOnlyByThem).toEqual(expect.arrayContaining([...strongest, "unrelated-1", "unrelated-2"]));
+      expect(rankedPastThePool).toEqual(expect.arrayContaining([...strongest, "room-13", "room-14"]));
     });
 
     it("cost nothing when they are copies of passages the answer already holds", async () => {
-      const copies = roomHits.slice(0, 2).map((hit, index) => ({ ...hit, chunkId: `copy-${index + 1}`, documentId: `copy-doc-${index + 1}` }));
+      // Longer than the prompt shows, so the answer holds them shortened.
+      const long = roomHits.map((hit) => ({ ...hit, content: `${hit.content} `.repeat(20) }));
+      const copies = long.slice(0, 2).map((hit, index) => ({ ...hit, chunkId: `copy-${index + 1}`, documentId: `copy-doc-${index + 1}` }));
 
-      expect(await answerOf(followUp(copies))).toEqual(await answerOf(followUp([])));
+      expect(await answerOf(followUp(copies, long))).toEqual(await answerOf(followUp([], long)));
     });
 
     it("come after the passages of one long document, which other documents' first passages otherwise precede", async () => {

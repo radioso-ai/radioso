@@ -53,18 +53,20 @@ export class ContextSelectionStageService implements ContextSelectionStageContra
   private async selectAnswer(input: CandidatePreparationStageResult): Promise<SelectedContexts> {
     const contextTopK = RETRIEVAL_BEHAVIOR.finalContextTopK;
     const poolSize = answerCandidatePoolSize(input.settings.rerankTopK, contextTopK);
+    const pool = input.scoredCandidates
+      .filter((candidate) => !isFoundOnlyByVisitorQuestion(candidate))
+      .slice(0, poolSize);
     // The closest hits of the visitor's own words come beside the pool, not out of it.
-    const pool = [
-      ...input.scoredCandidates.slice(0, poolSize),
-      ...input.scoredCandidates.slice(poolSize).filter(isVisitorQuestionBest),
-    ];
-    const reranked = await this.rank(input, pool, { keepPoolOrder: false });
+    const pooledChunkIds = new Set(pool.map((candidate) => candidate.chunkId));
+    const besidePool = input.scoredCandidates.filter((candidate) =>
+      isVisitorQuestionBest(candidate) && !pooledChunkIds.has(candidate.chunkId));
+    const reranked = await this.rank(input, [...pool, ...besidePool], { keepPoolOrder: false });
     const temporalOrdering = this.orderForPrompt(input, reranked.contexts);
     return {
       rerankedContexts: reranked.contexts,
       rerankStatus: reranked.status,
       temporalOrdering,
-      contexts: this.selectForPrompt(input, temporalOrdering.orderedContexts, contextTopK),
+      contexts: this.selectForPrompt(input, temporalOrdering.orderedContexts, { pooledChunkIds, topK: contextTopK }),
     };
   }
 
@@ -75,9 +77,9 @@ export class ContextSelectionStageService implements ContextSelectionStageContra
   private selectForPrompt(
     input: CandidatePreparationStageResult,
     ordered: RerankedCandidate[],
-    topK: number,
+    { pooledChunkIds, topK }: { pooledChunkIds: ReadonlySet<string>; topK: number },
   ): FinalPromptContext[] {
-    const ranked = ordered.filter((context) => !isFoundOnlyByVisitorQuestion(context));
+    const ranked = ordered.filter((context) => pooledChunkIds.has(context.chunkId));
     if (!prefersLexicalMatches(input.shapeSelection?.resolvedRun)) {
       const selected = this.promptContextSelectorService.select({ contexts: ranked, topK });
       return this.addVisitorQuestionBest(selected, { ordered, reserved: [], topK });
@@ -113,11 +115,16 @@ export class ContextSelectionStageService implements ContextSelectionStageContra
       .filter((context) => !reservedChunkIds.has(context.chunkId) && !isVisitorQuestionBest(context))
       .sort((left, right) => place(right) - place(left))
       .slice(0, Math.max(0, selected.length + missing.length - options.topK)));
-    const kept = selected.filter((context) => !givenUp.has(context));
+    // Selected again from the untrimmed passages, each kept one in a stage of its own: it keeps
+    // its place, and a copy of a passage the prompt shortens is still recognised.
+    const untrimmed = new Map(options.ordered.map((context) => [context.chunkId, context]));
+    const untrimmedOf = (contexts: FinalPromptContext[]): RerankedCandidate[] =>
+      contexts.map((context) => untrimmed.get(context.chunkId) ?? context);
+    const kept = untrimmedOf(selected.filter((context) => !givenUp.has(context)));
     return this.promptContextSelectorService.selectInStages([
-      { contexts: kept, until: kept.length, fillPastDocumentCap: true },
+      ...kept.map((context, index) => ({ contexts: [context], until: index + 1, fillPastDocumentCap: true })),
       { contexts: missing, until: options.topK, fillPastDocumentCap: true },
-      { contexts: selected, until: options.topK, fillPastDocumentCap: true },
+      { contexts: untrimmedOf(selected), until: options.topK, fillPastDocumentCap: true },
     ]);
   }
 

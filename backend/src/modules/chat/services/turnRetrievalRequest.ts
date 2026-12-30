@@ -1,0 +1,92 @@
+import type { AgentRecord } from "../../agents/public.js";
+import type { RetrievalPipelineRequest } from "../../retrieval/public.js";
+import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
+import type { ModelCallUsageAttribution } from "../../../shared/domain/modelCallUsageContext.js";
+import type { ResponseIdentity } from "../../../shared/domain/responseIdentity.js";
+import { repliesAreSpoken } from "../contracts/operatorReplySpeech.js";
+import type { ConversationRecord } from "../../../db/repositories/conversationRepository.js";
+import type { AssistantClientContextCapabilities } from "../types/assistantApi.js";
+
+/** A request's own limits on what a search of its turn reads and how the answer is laid out. */
+export type RetrievalBounds = Pick<
+  RetrievalPipelineRequest,
+  "metadataFilter" | "documentScope" | "agenticToolFactories" | "retrievalSettingsOverride"
+> & { clientContextCapabilities?: AssistantClientContextCapabilities };
+
+type TurnRetrievalInput = RetrievalBounds &
+  Pick<RetrievalPipelineRequest, "workspaceId" | "query" | "precomputedRewriteProposal"> & {
+    usageAttribution?: ModelCallUsageAttribution;
+  };
+
+export const retrievalBoundsOf = (input: RetrievalBounds): RetrievalBounds => ({
+  clientContextCapabilities: input.clientContextCapabilities,
+  metadataFilter: input.metadataFilter,
+  documentScope: input.documentScope,
+  agenticToolFactories: input.agenticToolFactories,
+  retrievalSettingsOverride: input.retrievalSettingsOverride,
+});
+
+const resolveResponseIdentity = (agent: AgentRecord): ResponseIdentity | null => {
+  const name = agent.name.trim();
+  return name ? { name } : null;
+};
+
+/** What the chat's retrieval path is asked for one turn: the agent's scope and settings, and the request's limits. */
+export const turnRetrievalRequest = (
+  input: TurnRetrievalInput,
+  agent: AgentRecord,
+  history: MessageRecord[],
+  conversation?: ConversationRecord,
+  userMessage?: MessageRecord,
+  turn: Pick<RetrievalPipelineRequest, "responseLanguage" | "referenceTimeZone"> = {},
+): RetrievalPipelineRequest => ({
+  workspaceId: input.workspaceId,
+  query: input.query,
+  history,
+  responseIdentity: resolveResponseIdentity(agent),
+  responseBehavior: {
+    customInstruction: agent.customInstruction,
+    citationDisplayEnabled: agent.citationDisplayEnabled,
+  },
+  responseLanguage: turn.responseLanguage,
+  referenceTimeZone: turn.referenceTimeZone,
+  spokenReply: conversation ? repliesAreSpoken(conversation) : false,
+  markdownTables: input.clientContextCapabilities?.["reply.markdown"]?.tables ?? true,
+  responseBehaviorEnabled: true,
+  agentSkillSettings: agent.skillSettings,
+  agenticToolFactories: input.agenticToolFactories,
+  metadataFilter: input.metadataFilter,
+  documentScope: input.documentScope,
+  precomputedRewriteProposal: input.precomputedRewriteProposal,
+  sourceScope: agent.sourceScope,
+  retrievalSettingsOverride: input.retrievalSettingsOverride,
+  usageContext: {
+    workspaceId: input.workspaceId,
+    conversationId: conversation?.id ?? null,
+    messageId: userMessage?.id ?? null,
+    surface: "assistant",
+    attemptKey: userMessage?.id ?? conversation?.id ?? "chat_turn",
+    ...input.usageAttribution,
+  },
+});
+
+/**
+ * The search for a fact a routine step's reply asked for. The query already stands alone, so it
+ * is not rewritten against the conversation: a rewrite costs a model call, and could put
+ * something the visitor said earlier back into the query.
+ */
+export const routineStepLookupRequest = (
+  input: TurnRetrievalInput,
+  agent: AgentRecord,
+  history: MessageRecord[],
+  conversation: ConversationRecord,
+  userMessage: MessageRecord,
+  turn: Pick<RetrievalPipelineRequest, "responseLanguage" | "referenceTimeZone">,
+): RetrievalPipelineRequest => {
+  const request = turnRetrievalRequest(input, agent, history, conversation, userMessage, turn);
+  return {
+    ...request,
+    retrievalSettingsOverride: { ...request.retrievalSettingsOverride, queryRewriteEnabled: false },
+    usageContext: request.usageContext && { ...request.usageContext, attemptKey: `${userMessage.id}:routine_step_lookup` },
+  };
+};

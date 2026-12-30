@@ -34,6 +34,7 @@ import {
 } from "../turnOutcome.js";
 import type { ChatSuggestion } from "../../types/chatResponses.js";
 import { routinePresentingStepReply, type RoutinePresentingSteps } from "./routinePresentingStepRenderer.js";
+import { runRoutineStepLookup, type FoundRoutineFact, type RoutineStepLookupPorts } from "./routineStepLookup.js";
 
 interface RoutineGroundedAnswerRendererOptions {
   session: PreparedSession;
@@ -46,6 +47,8 @@ interface RoutineGroundedAnswerRendererOptions {
   responseLanguage?: string | Promise<string | undefined>;
   /** The turn's cancellation signal; the grounded answer generates under it. */
   signal?: AbortSignal;
+  /** How a chat step's reply searches for a fact; absent, as when the agent has retrieval off, it never asks. */
+  lookup?: RoutineStepLookupPorts;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -261,14 +264,20 @@ export const createRoutineGroundedAnswerRenderer = (
   options: RoutineGroundedAnswerRendererOptions,
 ): RoutineGroundedAnswerRenderer => {
   /** The retrieval answer for the step: the grounded session, its outcome, and the renderer that writes it. */
-  const grounded = async (input: RoutineGroundedAnswerInput, retrieval: RetrievalPipelineResult) => {
+  const grounded = async (input: RoutineGroundedAnswerInput, retrieval: RetrievalPipelineResult, found?: FoundRoutineFact) => {
     const responseLanguage = await options.responseLanguage;
-    const session = withRoutineGrounding({
+    const groundedSession = withRoutineGrounding({
       session: options.session,
       retrieval,
       responseLanguage,
       steering: input.steering,
     });
+    // A looked-up fact is answered as the question the lookup asked. The routine still owns the
+    // turn, so the answer is not told a miss hands the conversation off.
+    const session = found
+      ? { ...groundedSession, effectiveQuery: found.query, agent: { ...groundedSession.agent, handoffOnRetrievalMiss: false } }
+      : groundedSession;
+    const coverageVerdict = found?.coverageVerdict(() => session);
     const outcome = buildRetrievalTurnOutcome(session);
     const renderer = options.turnSkills
       .map((skill) => skill.renderer)
@@ -281,6 +290,7 @@ export const createRoutineGroundedAnswerRenderer = (
       query: session.effectiveQuery ?? session.userMessage.content,
       accountId: options.accountId,
       ...(options.signal ? { signal: options.signal } : {}),
+      ...(coverageVerdict ? { coverageVerdict } : {}),
     };
     return { session, outcome, renderer, context };
   };
@@ -310,7 +320,7 @@ export const createRoutineGroundedAnswerRenderer = (
       return settle(session, await renderer.render(outcome, context));
     },
     // The renderer's own stream, so a retrieval answer's coverage head reader and citation gate
-    // decide what reaches the visitor; no coverage sink rides along, as on the whole path.
+    // decide what reaches the visitor, streamed as on the whole path.
     async *stream() {
       const { session, outcome, renderer, context } = await build();
       const result = yield* new TurnOutcomeRendererRegistry([renderer]).stream(outcome, context);
@@ -346,8 +356,21 @@ export const createRoutineGroundedAnswerRenderer = (
     }
     return reply(() => grounded(input, retrieval), finish);
   };
+  const { lookup: lookupPorts } = options;
+  const lookUp: RoutineGroundedAnswerRenderer["lookUp"] = lookupPorts
+    ? async (input, lookup) => {
+      const found = await runRoutineStepLookup({
+        session: options.session,
+        ports: lookupPorts,
+        responseLanguage: await options.responseLanguage,
+        signal: options.signal,
+      }, lookup);
+      return found ? reply(() => grounded(input, found.retrieval, found), finish) : null;
+    }
+    : undefined;
   return {
     prepare,
+    ...(lookUp ? { lookUp } : {}),
     async render(input) {
       return (await prepare(input)?.render()) ?? null;
     },

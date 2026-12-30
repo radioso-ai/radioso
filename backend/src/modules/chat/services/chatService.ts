@@ -570,7 +570,7 @@ export class ChatService {
       agentSkillTurnSkillProvider,
       logger,
       coverageHeadRecorder,
-      coverageShadowAssessor,
+      coverageShadowAssessor, metrics: turnRuntime.metrics,
     });
     this.approvalResumeTurn = new ApprovalResumeTurn({
       conversationRepository, messageRepository, agentService, agentRevisionRuntimeResolver,

@@ -61,6 +61,7 @@ import {
   pinExistingConversationsToPublishedRevisions,
   publishedRevisionResolverFixture,
 } from "../support/fakes.js";
+import { asStepReplyDeltas } from "../support/routineStepReplyEnvelope.js";
 
 const fallbackReplyComposer: FallbackReplyComposer = {
   async composeNoContext() {
@@ -374,7 +375,7 @@ const contactModel = (input: {
       const kind = promptKind(gatewayInput.systemPrompt ?? "");
       calls.push(`${kind} stream ${gatewayInput.usageContext.attemptKey}`);
       streamAttempts += 1;
-      yield* input.streamReply({ kind, input: gatewayInput, attempt: streamAttempts });
+      yield* asStepReplyDeltas(gatewayInput, input.streamReply({ kind, input: gatewayInput, attempt: streamAttempts }));
     },
   };
   return { chatGateway, calls };

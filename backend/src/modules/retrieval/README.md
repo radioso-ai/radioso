@@ -281,10 +281,11 @@ in every answer shape.
 `visitorQuestionHits.ts` joins those hits at the end of candidate preparation, within the
 turn's document scope and metadata rules, and leaves the message's further hits out. They
 take no part in fusion, boosts, rule backoff, or the check for primary evidence. Context
-selection ranks them beside the answer pool, fills the prompt from the ranked order up to
-the last two places, and then takes them. So a message that says nothing by itself
-("tell me more") gives up at most its two weakest passages. An answer about a requested
-range fills its places by date and leaves out a hit only this search found.
+selection ranks them beside the answer pool and selects the prompt's passages without
+them; when the prompt is full, the lowest-ranked passages outside the three places above
+make room. So a message that says nothing by itself ("tell me more") gives up at most its
+two weakest passages. An answer about a requested range fills its places by date and
+leaves out a hit only this search found.
 
 ### Two lexical gates
 

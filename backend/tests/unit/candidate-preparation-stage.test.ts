@@ -1237,6 +1237,29 @@ describe("candidate preparation stage", () => {
       expect(answer.slice(-reserved)).toEqual(["unrelated-1", "unrelated-2"]);
     });
 
+    it.each<[string, (input: CandidateRetrievalStageResult) => CandidateRetrievalStageResult, RerankService]>([
+      ["by default", (input) => input, new RerankService()],
+      ["in a definition lookup", (input) => definitionLookup(input), new RerankService()],
+      ["with reranking on", (input) => ({ ...input, settings: { ...input.settings, rerankEnabled: true } }), new RerankService({
+        async rerank({ contexts }) {
+          return contexts.map(({ chunkId }) => ({ chunkId, relevanceScore: 1 - Number(chunkId.split("-")[1]) / 100 }));
+        },
+      })],
+    ])("cost the weakest two passages, not a document's second and third, %s", async (_case, shape, reranker) => {
+      // The three best passages share a page, and nine other pages follow.
+      const ranked = roomHits.slice(0, reach).map((hit, index) => index < 3 ? { ...hit, documentId: "room-doc-1", title: "room 1" } : hit);
+
+      const answer = await answerOf(shape(followUp(hits("unrelated", 5, 0.8), ranked)), reranker);
+
+      expect(answer).toEqual(expect.arrayContaining([...idsOf(ranked.slice(0, reach - reserved)), "unrelated-1", "unrelated-2"]));
+    });
+
+    it("cost nothing when they are copies of passages the answer already holds", async () => {
+      const copies = roomHits.slice(0, 2).map((hit, index) => ({ ...hit, chunkId: `copy-${index + 1}`, documentId: `copy-doc-${index + 1}` }));
+
+      expect(await answerOf(followUp(copies))).toEqual(await answerOf(followUp([])));
+    });
+
     it("come after the passages of one long document, which other documents' first passages otherwise precede", async () => {
       const manualHits = hits("manual", 15, 0.7, manual);
 

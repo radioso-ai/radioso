@@ -71,36 +71,54 @@ export class ContextSelectionStageService implements ContextSelectionStageContra
   // A lexical-preferred shape's term hits lead its order, and other documents' first passages
   // are taken before any second one, so the question's closest semantic matches could lose
   // their room. Their room is reserved first, out of the same token budget and document counts,
-  // and the selected passages then keep the shape's order in the prompt. In every shape, the
-  // closest hits of the visitor's own words take the last places, which cost the order no more
-  // than that many passages.
+  // and the selected passages then keep the shape's order in the prompt.
   private selectForPrompt(
     input: CandidatePreparationStageResult,
     ordered: RerankedCandidate[],
     topK: number,
   ): FinalPromptContext[] {
-    const lexicalPreferred = prefersLexicalMatches(input.shapeSelection?.resolvedRun);
-    const semanticBest = lexicalPreferred
-      ? semanticBestOf(ordered, RETRIEVAL_BEHAVIOR.hybrid.semanticBestKeptInAnswer)
-      : [];
-    const visitorQuestionBest = ordered.filter(isVisitorQuestionBest);
     const ranked = ordered.filter((context) => !isFoundOnlyByVisitorQuestion(context));
-    if (!lexicalPreferred && visitorQuestionBest.length === 0) {
-      return this.promptContextSelectorService.select({ contexts: ordered, topK });
+    if (!prefersLexicalMatches(input.shapeSelection?.resolvedRun)) {
+      const selected = this.promptContextSelectorService.select({ contexts: ranked, topK });
+      return this.addVisitorQuestionBest(selected, { ordered, reserved: [], topK });
     }
+    const reserved = semanticBestOf(ranked, RETRIEVAL_BEHAVIOR.hybrid.semanticBestKeptInAnswer);
     const selected = this.promptContextSelectorService.selectInStages([
-      { contexts: semanticBest, until: Math.min(semanticBest.length, topK), fillPastDocumentCap: true },
-      { contexts: ranked, until: topK - visitorQuestionBest.length, fillPastDocumentCap: true },
-      { contexts: visitorQuestionBest, until: topK, fillPastDocumentCap: true },
+      { contexts: reserved, until: Math.min(reserved.length, topK), fillPastDocumentCap: true },
       { contexts: ranked, until: topK, fillPastDocumentCap: true },
     ]);
-    if (!lexicalPreferred) {
+    const place = placesOf(ordered);
+    return this.addVisitorQuestionBest(selected, { ordered, reserved, topK })
+      .sort((left, right) => place(left) - place(right))
+      .map((context, promptPosition) => ({ ...context, promptPosition }));
+  }
+
+  // The closest hits of the visitor's own words go after the passages the turn's ranking
+  // selected. When the prompt is full, the lowest-ranked of those that are not reserved make
+  // room, so the ranking gives up its weakest passages and nothing else changes. They come back
+  // when a hit is not taken after all, such as a copy of a passage already selected.
+  private addVisitorQuestionBest(
+    selected: FinalPromptContext[],
+    options: { ordered: RerankedCandidate[]; reserved: RerankedCandidate[]; topK: number },
+  ): FinalPromptContext[] {
+    const selectedChunkIds = new Set(selected.map((context) => context.chunkId));
+    const missing = options.ordered.filter((context) =>
+      isVisitorQuestionBest(context) && !selectedChunkIds.has(context.chunkId));
+    if (missing.length === 0) {
       return selected;
     }
-    const place = new Map(ordered.map((context, index) => [context.chunkId, index]));
-    return selected
-      .sort((left, right) => (place.get(left.chunkId) ?? 0) - (place.get(right.chunkId) ?? 0))
-      .map((context, promptPosition) => ({ ...context, promptPosition }));
+    const place = placesOf(options.ordered);
+    const reservedChunkIds = new Set(options.reserved.map((context) => context.chunkId));
+    const givenUp = new Set(selected
+      .filter((context) => !reservedChunkIds.has(context.chunkId) && !isVisitorQuestionBest(context))
+      .sort((left, right) => place(right) - place(left))
+      .slice(0, Math.max(0, selected.length + missing.length - options.topK)));
+    const kept = selected.filter((context) => !givenUp.has(context));
+    return this.promptContextSelectorService.selectInStages([
+      { contexts: kept, until: kept.length, fillPastDocumentCap: true },
+      { contexts: missing, until: options.topK, fillPastDocumentCap: true },
+      { contexts: selected, until: options.topK, fillPastDocumentCap: true },
+    ]);
   }
 
   // Select, then order: the range's most relevant passages, and the best candidates outside it,
@@ -182,6 +200,12 @@ export class ContextSelectionStageService implements ContextSelectionStageContra
     }));
   }
 }
+
+/** Each context's place in a ranked order. */
+const placesOf = (ordered: RerankedCandidate[]): ((context: RerankedCandidate) => number) => {
+  const places = new Map(ordered.map((context, index) => [context.chunkId, index]));
+  return (context) => places.get(context.chunkId) ?? 0;
+};
 
 const temporalQueryModeOf = (input: CandidatePreparationStageResult): TemporalQueryMode | undefined =>
   input.temporalQueryMode ?? input.rewrittenQuery?.structuredResult?.temporalQueryMode;

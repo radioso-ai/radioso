@@ -18,7 +18,17 @@ export interface ModelCallUsageContext {
   surface: string;
   operation: string;
   attemptKey: string;
+  /**
+   * Which piece of the turn's work a call belongs to, when one turn runs the same work more than
+   * once. The usage ledger keeps one row per call identity, and the work's own calls fix their
+   * `attemptKey`, so without it the second run's calls go unmetered.
+   */
+  attemptScope?: string;
 }
+
+/** The part of a call's ledger identity that tells the calls of one turn and operation apart. */
+export const usageAttemptIdentity = ({ attemptScope, attemptKey }: Pick<ModelCallUsageContext, "attemptScope" | "attemptKey">): string =>
+  attemptScope ? `${attemptScope}:${attemptKey}` : attemptKey;
 
 /**
  * What a caller that replays a turn stamps on every model call the turn makes. A `null`

@@ -13,6 +13,7 @@ import { directiveAdherenceMetadataOf } from "../../../../shared/domain/directiv
 import { readRetrievalResult, type RetrievalPipelineResult } from "../../../retrieval/public.js";
 import type { AnswerSegment, ChatCitation } from "../../contracts/answerTypes.js";
 import type { AppLogger } from "../../../../shared/observability/logger.js";
+import { routineStepLookupUsageScope } from "../../contracts/routineStepLookup.js";
 import { storedReplyBlockSchema, type StoredReplyBlock } from "../../contracts/replyBlocks.js";
 import type {
   ChatAnswerPresenter,
@@ -280,7 +281,12 @@ export const createRoutineGroundedAnswerRenderer = (
     // A looked-up fact is answered as the question the lookup asked. The routine still owns the
     // turn, so the answer is not told a miss hands the conversation off.
     const session = found
-      ? { ...groundedSession, effectiveQuery: found.query, agent: { ...groundedSession.agent, handoffOnRetrievalMiss: false } }
+      ? {
+          ...groundedSession,
+          effectiveQuery: found.query,
+          usageAttemptScope: routineStepLookupUsageScope(found.askedBy),
+          agent: { ...groundedSession.agent, handoffOnRetrievalMiss: false },
+        }
       : groundedSession;
     const coverageVerdict = found?.coverageVerdict(() => session);
     const outcome = buildRetrievalTurnOutcome(session);

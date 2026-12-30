@@ -66,6 +66,7 @@ export const routineStepLookupPorts = (
 /** A search that ran. */
 export interface SearchedRoutineFact {
   query: string;
+  askedBy: RoutineStepLookup["askedBy"];
   retrieval: RetrievalPipelineResult;
   /**
    * What the grounded answer reports its verdict to, before any of its text: it records how the
@@ -154,6 +155,7 @@ export const runRoutineStepLookup = async (
   }
   return {
     query: lookup.query,
+    askedBy: lookup.askedBy,
     retrieval,
     coverageVerdict: (answering) => ({
       report: async ({ assessment }) => {

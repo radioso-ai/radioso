@@ -874,7 +874,8 @@ It searches `lookupQuery` as written, without query rewriting. The model is told
 to leave personal details out of the query. The renderer withholds a query that
 repeats a sensitive slot's value or a longer word of one, any query on a turn
 that refused a sensitive value, and the visitor's question on a turn whose
-message stated one.
+message stated one. A withheld or failed search is recorded and ends the
+lookups, and the step gets its plain reply.
 
 Who asked decides how the turn counts. A `visitor` lookup is a question: its
 coverage verdict is recorded, and a search that finds nothing records
@@ -885,9 +886,11 @@ turn.
 
 The turn trace records one `routine_step_lookup` entry per search, with the
 outcome (`found`, `unsettled`, `empty`, `failed`, or `withheld`), who asked, and
-the excerpt count. The counter `routine_step_lookup_total` carries the outcome and `asked_by`. A
-failed search logs `routine_step_lookup_failed` with the workspace and
-conversation ids and the error class.
+the excerpt count. The counter `routine_step_lookup_total` carries the outcome
+and `asked_by`. Each search and the answer written from it are metered under
+their own usage scope, so a reply that searches twice is counted twice. A failed
+search logs `routine_step_lookup_failed` with the workspace and conversation ids
+and the error class.
 
 ### How an ending notifies operators
 

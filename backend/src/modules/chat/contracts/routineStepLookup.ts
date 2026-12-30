@@ -14,6 +14,9 @@ export type RoutineStepLookupOutcome = "found" | "unsettled" | "empty" | "failed
 /** A lookup that is not withheld, so it searches. */
 export type SearchingLookup = Extract<RoutineStepLookup, { query: string }>;
 
+/** The usage scope of a lookup's search and answer: a reply can run one for each who asks. */
+export const routineStepLookupUsageScope = (askedBy: RoutineStepLookupAskedBy): string => `${ROUTINE_STEP_LOOKUP_STAGE_KIND}:${askedBy}`;
+
 /** What a turn keeps of a lookup: never the query, the excerpts, or any value. */
 export interface RoutineStepLookupRecord {
   outcome: RoutineStepLookupOutcome;

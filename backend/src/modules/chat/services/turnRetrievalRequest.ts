@@ -4,7 +4,7 @@ import type { MessageRecord } from "../../../shared/domain/messageRecord.js";
 import type { ModelCallUsageAttribution } from "../../../shared/domain/modelCallUsageContext.js";
 import type { ResponseIdentity } from "../../../shared/domain/responseIdentity.js";
 import { repliesAreSpoken } from "../contracts/operatorReplySpeech.js";
-import type { SearchingLookup } from "../contracts/routineStepLookup.js";
+import { routineStepLookupUsageScope, type SearchingLookup } from "../contracts/routineStepLookup.js";
 import type { ConversationRecord } from "../../../db/repositories/conversationRepository.js";
 import type { AssistantClientContextCapabilities } from "../types/assistantApi.js";
 
@@ -98,7 +98,6 @@ export const routineStepLookupRequest = (
     ...request,
     latestMessage: userMessage.content,
     retrievalSettingsOverride: { ...request.retrievalSettingsOverride, queryRewriteEnabled: false },
-    // A reply can search once for each who asks, and each search is metered.
-    usageContext: request.usageContext && { ...request.usageContext, attemptKey: `${userMessage.id}:routine_step_lookup:${askedBy}` },
+    usageContext: request.usageContext && { ...request.usageContext, attemptScope: routineStepLookupUsageScope(askedBy) },
   };
 };

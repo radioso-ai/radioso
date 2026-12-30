@@ -331,7 +331,11 @@ describe("ChatService: a routine step looks a fact up before saying it does not 
 
     expect(turn.shown).toBe("I don't have parking details. The retreat runs 29 December to 2 January.");
     expect(chat.searches.map(({ query }) => query)).toEqual(["winter retreat parking", "winter retreat dates"]);
-    expect(new Set(chat.searches.map(({ usageContext }) => usageContext?.attemptKey)).size).toBe(2);
+    // Both searches and both grounded answers are metered: the ledger drops a call whose identity repeats.
+    const meteredAnswers = model.calls.filter((call) => call.generation?.responseFormat?.name === "grounded_answer_envelope");
+    for (const calls of [chat.searches, meteredAnswers]) {
+      expect(calls.map(({ usageContext }) => usageContext?.attemptScope)).toEqual(["routine_step_lookup:visitor", "routine_step_lookup:step"]);
+    }
     expect(JSON.stringify(model.calls.at(-1))).toContain("searched for what the user's latest message asks");
     // Only the visitor's own question is counted, as not answered, and the message stays a question.
     expect(chat.assessments).toEqual([expect.objectContaining({ coverage: "unanswered" })]);

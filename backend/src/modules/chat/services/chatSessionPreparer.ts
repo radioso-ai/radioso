@@ -222,8 +222,9 @@ export interface PreparedSession {
    * outcome. Distinct from the lifecycle's post-answer `ActivityTrace`.
    */
   turnTrace: ConversationTrace;
-  /** Optional caller-owned usage attribution shared by every model call in this turn. */
+  /** Optional caller-owned usage attribution shared by every model call in this turn; `usageAttemptScope` names an answer the turn may write more than once. */
   usageAttribution?: ModelCallUsageAttribution;
+  usageAttemptScope?: string;
   executionMode?: TurnExecutionMode;
   /** Resolved once here from `executionMode` (+ any requested override); rides on the session for every downstream skill dispatch site. */
   skillEffects?: SkillEffectPolicy;
@@ -263,9 +264,8 @@ export interface PrepareChatSessionInput {
   channelPersonKey?: ChannelPersonKey | null;
   verifiedIdentity?: Record<string, unknown> | null;
   /**
-   * Edge-observed request facts for this turn's first message (spec 1277). Slice 3
-   * populates this from the HTTP edge; today every caller leaves it unset and it is
-   * simply persisted verbatim on conversation creation, never overwritten.
+   * Edge-observed request facts for this turn's first message (spec 1277); persisted
+   * verbatim on conversation creation, never overwritten.
    */
   requestContext?: ConversationRequestContext | null;
   /** Client-claimed referrer of the host page (FR-013); persisted once alongside `pageContext.pageUrl`. */

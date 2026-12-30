@@ -40,7 +40,7 @@ const setup = (options: { cardTypes?: ReadonlyArray<CopilotCardType<{ chip: numb
     contributedProposals: noContributedCopilotProposals,
     repository,
     threads: repository,
-    ...(options.registry === false ? {} : { mode: { cards: createCopilotCardRegistry(options.cardTypes ?? [questionCard()]), modes: { modeFor: async () => ({ mode: "default" as const }) }, context: { id: "none", contribute: async () => null } } }),
+    ...(options.registry === false ? {} : { mode: { cards: createCopilotCardRegistry(options.cardTypes ?? [questionCard()]), modes: { modeFor: async () => ({ mode: "default" as const }), onboardingTurnsUsed: async () => 0 }, context: { id: "none", contribute: async () => null } } }),
     capabilityRunner: { runStreaming },
     usageLimitPolicy: { reserveAnswer: vi.fn(async () => ({ commit: vi.fn(async () => {}), release })), reserveDocument: vi.fn(), reserveIndexedStorage: vi.fn(), reserveMonthlyIndexedContent: vi.fn(), recordVoiceTime: vi.fn() },
     auditService: { record: vi.fn(async () => {}) },

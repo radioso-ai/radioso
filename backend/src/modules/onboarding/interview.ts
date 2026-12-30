@@ -158,11 +158,11 @@ interface OnboardingInterviewDependencies {
 export class OnboardingInterview {
   constructor(private readonly deps: OnboardingInterviewDependencies) {}
 
-  /** Onboarding while an open brief is bound to this thread and this operator, with every onboarding thread the workspace has. */
-  async modeFor(scope: OnboardingThreadScope): Promise<{ briefId: string; threadIds: string[] } | null> {
+  /** Onboarding while an open brief is bound to this thread and this operator. */
+  async modeFor(scope: OnboardingThreadScope): Promise<{ briefId: string } | null> {
     const brief = await this.threadBrief(scope);
     if (!brief) return null;
-    return { briefId: brief.id, threadIds: await this.deps.briefs.listConversationIds(scope.workspaceId) };
+    return { briefId: brief.id };
   }
 
   async context(input: { workspaceId: string; briefId: string }): Promise<OnboardingRayContext | null> {

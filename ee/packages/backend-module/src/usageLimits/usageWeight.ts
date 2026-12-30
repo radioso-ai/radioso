@@ -52,7 +52,8 @@ export const usageWeight = (usage: AnswerUsageKind): SurfaceWeight | null => {
     case "voice_call_turn":
       return null;
     // A Ray turn in an onboarding thread, or the brief's first-answer test turn: free on every
-    // plan (`countsAs.onboarding` is 0). `onboardingTurnsPerWorkspace` bounds the Ray turns.
+    // plan (`countsAs.onboarding` is 0). `onboardingTurnsPerWorkspace` bounds Ray's turns and the
+    // probe turns together.
     case "onboarding":
       return null;
     case "copilot_turn":

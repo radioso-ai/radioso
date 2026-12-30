@@ -21,6 +21,7 @@ import type {
 } from "../../src/modules/onboarding/contracts/reading.js";
 import { OnboardingService, type OnboardingServiceDependencies } from "../../src/modules/onboarding/briefService.js";
 import type { AgentLiveSurface } from "../../src/modules/onboarding/contracts/setupOutcomes.js";
+import type { OnboardingTurnRoom } from "../../src/modules/onboarding/contracts/turnRoom.js";
 import { LaunchCards } from "../../src/modules/onboarding/launchCards.js";
 import { FakeFirstConversations } from "./inMemoryFirstConversation.js";
 import { JobDescriptionService } from "../../src/modules/onboarding/jobDescription.js";
@@ -28,6 +29,9 @@ import { RANKED_SOURCES_MAX, slotValueToStore } from "../../src/modules/onboardi
 import { questionDigest as digestOf } from "../../src/modules/onboarding/jobs.js";
 import type { BackgroundJobEnqueueReceipt, BackgroundJobRequest } from "../../src/shared/background-jobs/index.js";
 import { fixedSetupOutcomes } from "./setupSignals.js";
+
+/** A turn room with room to spare: every claim is a new turn. */
+export const openTurnRoom: OnboardingTurnRoom = { claim: async () => "claimed" };
 
 /** The four onboarding tables in memory, with the same write rules the repository enforces. */
 export class InMemoryBriefStore implements BriefStore {
@@ -66,10 +70,6 @@ export class InMemoryBriefStore implements BriefStore {
 
   async findByConversation({ workspaceId, conversationId }: { workspaceId: string; conversationId: string }) {
     return [...this.briefs.values()].find((brief) => brief.workspaceId === workspaceId && brief.copilotConversationId === conversationId) ?? null;
-  }
-
-  async listConversationIds(workspaceId: string) {
-    return [...this.briefs.values()].flatMap((brief) => brief.workspaceId === workspaceId && brief.copilotConversationId ? [brief.copilotConversationId] : []);
   }
 
   async bindConversation({ briefId, conversationId }: { briefId: string; conversationId: string }) {

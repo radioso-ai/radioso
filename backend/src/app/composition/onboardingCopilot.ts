@@ -124,6 +124,8 @@ export const buildOnboardingCopilot = (input: {
   readonly interview: OnboardingInterview;
   readonly launch: LaunchCards;
   readonly threads: CopilotModeContribution["tools"]["onboardingCards"];
+  /** The onboarding turns a workspace has used: the one count Ray's cap and the probes share. */
+  readonly onboardingTurnsUsed: (workspaceId: string) => Promise<number>;
   readonly queue: Pick<BackgroundJobQueue, "enqueue">;
   readonly messages: { bind(poster: ProactiveMessages): void };
 }): CopilotModeContribution => {
@@ -135,8 +137,9 @@ export const buildOnboardingCopilot = (input: {
     modes: {
       modeFor: async (scope) => {
         const onboarding = await interview.modeFor(scope);
-        return onboarding ? { mode: "onboarding", briefId: onboarding.briefId, threadIds: onboarding.threadIds } : { mode: "default" };
+        return onboarding ? { mode: "onboarding", briefId: onboarding.briefId } : { mode: "default" };
       },
+      onboardingTurnsUsed: ({ workspaceId }) => input.onboardingTurnsUsed(workspaceId),
     },
     context: new OnboardingContext({
       onboarding: {

@@ -264,7 +264,7 @@ export class CopilotTurnRunner {
         ? await this.deps.mode.modes.modeFor({ workspaceId: input.workspaceId, operatorUserId: input.operatorUserId, conversationId })
         : DEFAULT_MODE;
       setTraceAttributes({ "copilot.mode": mode.mode, "radioso.copilot_conversation_id": conversationId });
-      if (mode.mode === "onboarding") await this.assertOnboardingRoom(input, conversationId, mode.threadIds);
+      if (mode.mode === "onboarding") await this.assertOnboardingRoom(input);
       reservation = await this.deps.usageLimitPolicy.reserveAnswer({
         accountId: input.accountId,
         workspaceId: input.workspaceId,
@@ -303,11 +303,11 @@ export class CopilotTurnRunner {
     }
   }
 
-  /** Onboarding turns are free, so the plan bounds them by count: the operator turns across the workspace's onboarding threads. */
-  private async assertOnboardingRoom(input: CopilotTurnInput, conversationId: string, threadIds: readonly string[]): Promise<void> {
+  /** Onboarding turns are free, so the plan bounds them by count: Ray's operator turns and the probe turns onboarding ran, as the onboarding module counts them. */
+  private async assertOnboardingRoom(input: CopilotTurnInput): Promise<void> {
     const limit = await this.deps.usageLimitPolicy.getOnboardingTurnLimit?.({ accountId: input.accountId, workspaceId: input.workspaceId });
-    if (limit === null || limit === undefined || !this.deps.threads) return;
-    const used = await this.deps.threads.countOperatorMessages({ workspaceId: input.workspaceId, conversationIds: [...new Set([conversationId, ...threadIds])] });
+    if (limit === null || limit === undefined || !this.deps.mode) return;
+    const used = await this.deps.mode.modes.onboardingTurnsUsed({ workspaceId: input.workspaceId });
     if (used >= limit) throw usageLimitExceeded("This workspace has used its onboarding turns.", { resource: "onboarding_turns", limit, used });
   }
 

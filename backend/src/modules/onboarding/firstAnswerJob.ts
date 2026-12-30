@@ -2,6 +2,7 @@ import { backgroundJobHandler, type BackgroundJobHandlerRegistration, type Backg
 import { readBriefFacts, slotOf, type BriefFacts } from "./briefFacts.js";
 import type { BriefRecord, BriefStore, OnboardingMessages } from "./contracts/briefs.js";
 import type { DocumentExcerpts, DraftAnswerCitation, DraftAnswerProbe, SourceProgress } from "./contracts/reading.js";
+import type { OnboardingTurnRoom } from "./contracts/turnRoom.js";
 import { SLOT_URL_MAX_LENGTH, type SlotValue } from "./contracts/slots.js";
 import { firstAnswerJob, onboardingJobRequests, questionDigest } from "./jobs.js";
 import { postFirstAnswerReady } from "./threadPosts.js";
@@ -13,6 +14,8 @@ interface FirstAnswerJobDependencies extends OnboardingObservability {
   readonly briefs: BriefStore;
   readonly progress: SourceProgress;
   readonly probe: Pick<DraftAnswerProbe, "ask">;
+  /** The onboarding turn cap's room: the answer is a model turn, so it takes one. */
+  readonly room: OnboardingTurnRoom;
   readonly excerpts: DocumentExcerpts;
   readonly jobs: Pick<BackgroundJobQueue, "enqueue">;
   /** The brief's Ray thread, where the answer's card is posted. */
@@ -89,11 +92,24 @@ const firstAnswer = async (
   if (facts.gate.state !== "open") return skipped("not_ready");
 
   const question = facts.question.text;
+  const idempotencyKey = `${firstAnswerJob.kind}:${brief.id}:${payload.questionDigest}`;
+  // The claim is keyed like the turn, so a retry of this answer takes no second turn.
+  const claim = await deps.room.claim({ workspaceId: brief.workspaceId, briefId: brief.id, key: idempotencyKey });
+  deps.metrics?.incrementCounter("onboarding_probe_turns_total", {
+    help: "Model turns onboarding ran on the draft against the onboarding turn cap, by kind and outcome.",
+    labels: { kind: "first_answer", outcome: claim },
+  });
+  if (claim === "turn_cap") {
+    deps.logger?.warn({ workspaceId: brief.workspaceId, briefId: brief.id, job: firstAnswerJob.kind, outcome: claim }, "Onboarding probe turn refused");
+    // The same end a plan's refusal of the turn records: the gate reads closed with `usage_limit`.
+    await deps.briefs.recordFirstAnswerEnded({ briefId: brief.id, questionDigest: payload.questionDigest, reason: "usage_limit" });
+    return skipped("turn_cap");
+  }
   const answer = await deps.probe.ask({
     workspaceId: brief.workspaceId,
     agentId: brief.agentId,
     question,
-    idempotencyKey: `${firstAnswerJob.kind}:${brief.id}:${payload.questionDigest}`,
+    idempotencyKey,
     signal,
   });
   if (answer.outcome === "in_progress") throw new FirstAnswerTurnRunningError();

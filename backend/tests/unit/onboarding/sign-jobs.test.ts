@@ -9,7 +9,7 @@ import { createIdentityOptionsJobHandler } from "../../../src/modules/onboarding
 import { questionDigest } from "../../../src/modules/onboarding/jobs.js";
 import { createNotesIngestJobHandler } from "../../../src/modules/onboarding/notesIngestJob.js";
 import { createFirstAnswerJobHandler } from "../../../src/modules/onboarding/public.js";
-import { FakeSourceProgress, InMemoryBriefStore, RecordingJobQueue, inMemoryOnboardingService } from "../../support/inMemoryOnboarding.js";
+import { FakeSourceProgress, InMemoryBriefStore, RecordingJobQueue, inMemoryOnboardingService, openTurnRoom } from "../../support/inMemoryOnboarding.js";
 
 const WORKSPACE = "6f1c2a8e-0b7d-4c55-9a3e-1d2f3a4b5c6d";
 const AGENT = "0c9b8a7d-6e5f-4a3b-8c2d-1e0f9a8b7c6d";
@@ -224,7 +224,7 @@ describe("what asks for the identity options", () => {
     await w.write("first_question", { text: QUESTION, language: null }, "operator", "settled");
     const probe = { ask: vi.fn(async () => ({ outcome: "answered" as const, testSessionId: SESSION, turnId: TURN, attemptId: ATTEMPT, citations: [] })) };
     const excerpts = { firstExcerpts: vi.fn(), chunkPages: vi.fn(async () => new Map<string, number | null>()) };
-    const handler = createFirstAnswerJobHandler({ ...w.observability, briefs: w.briefs, progress, probe, excerpts, jobs: w.jobs });
+    const handler = createFirstAnswerJobHandler({ ...w.observability, briefs: w.briefs, progress, probe, room: openTurnRoom, excerpts, jobs: w.jobs });
 
     await handler.run({ workspaceId: WORKSPACE, briefId: w.brief.id, questionDigest: questionDigest(QUESTION) }, context());
 

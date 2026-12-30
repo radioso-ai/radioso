@@ -40,7 +40,7 @@ export interface CopilotPostedMessage {
 
 /**
  * Reads and writes on Ray's threads beyond a turn's own messages: the cards its messages carry,
- * the head an open view polls, and what the onboarding turn cap counts. Kept apart from
+ * the head an open view polls, and the operator turns the onboarding turn cap counts. Kept apart from
  * `CopilotRepositoryPort` so the turn loop's own store stays the narrow port its many test doubles
  * implement.
  */

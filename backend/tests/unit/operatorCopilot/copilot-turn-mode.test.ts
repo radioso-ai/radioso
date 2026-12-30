@@ -41,6 +41,8 @@ const usagePolicy = (overrides: Partial<UsageLimitPolicy> = {}): UsageLimitPolic
 const setup = (options: {
   mode?: CopilotTurnMode | ((conversationId: string) => CopilotTurnMode) | Error;
   usage?: UsageLimitPolicy;
+  /** What the onboarding module counts as used: Ray's turns and the probe turns together. */
+  turnsUsed?: number;
   tools?: ReadonlyArray<CopilotToolDescriptor>;
   contextContributors?: ReadonlyArray<CopilotContextContributor>;
 } = {}) => {
@@ -56,6 +58,7 @@ const setup = (options: {
     if (typeof mode === "function") return mode(conversationId);
     return mode ?? { mode: "default" };
   });
+  const onboardingTurnsUsed = vi.fn(async (_input: { workspaceId: string }) => options.turnsUsed ?? 0);
   const usage = options.usage ?? usagePolicy();
   const service = new OperatorCopilotService({
     contributedProposals: noContributedCopilotProposals,
@@ -66,7 +69,7 @@ const setup = (options: {
     auditService: { record: audit },
     prompt: "SYSTEM PROMPT",
     modePrompts: { onboarding: "ONBOARDING SECTION" },
-    ...(mode === undefined ? {} : { mode: { modes: { modeFor }, cards: new Map(), context: { id: "brief", contribute: async () => null } } }),
+    ...(mode === undefined ? {} : { mode: { modes: { modeFor, onboardingTurnsUsed }, cards: new Map(), context: { id: "brief", contribute: async () => null } } }),
     workspaceRouteKeyResolver: { resolveWorkspaceKey: async () => "acme" },
     currentAuthorization: { hasAllPermissions: async () => true },
     tools: options.tools ?? [],
@@ -88,10 +91,10 @@ const setup = (options: {
     return events;
   };
   const thread = async () => (await repository.createConversation({ workspaceId, operatorUserId, title: null })).id;
-  return { service, repository, runStreaming, modeFor, usage, audit, stream, turn, thread };
+  return { service, repository, runStreaming, modeFor, onboardingTurnsUsed, usage, audit, stream, turn, thread };
 };
 
-const onboarding = (threadIds: readonly string[] = []) => (conversationId: string): CopilotTurnMode => ({ mode: "onboarding", briefId: "brief-1", threadIds: [conversationId, ...threadIds] });
+const onboarding = () => (): CopilotTurnMode => ({ mode: "onboarding", briefId: "brief-1" });
 
 describe("Ray's turn mode", () => {
   it("asks the mode port about this conversation and this operator", async () => {
@@ -146,7 +149,7 @@ describe("Ray's turn mode", () => {
     const { turn, thread } = setup({ mode: onboarding(), contextContributors: [{ id: "probe", contribute }] });
     const conversationId = await thread();
     await turn(conversationId);
-    expect(contribute).toHaveBeenCalledWith(expect.objectContaining({ conversationId, mode: { mode: "onboarding", briefId: "brief-1", threadIds: [conversationId] } }));
+    expect(contribute).toHaveBeenCalledWith(expect.objectContaining({ conversationId, mode: { mode: "onboarding", briefId: "brief-1" } }));
   });
 
   it("records the mode on the turn's audits", async () => {
@@ -165,29 +168,21 @@ describe("Ray's turn mode", () => {
 });
 
 describe("the onboarding turn cap", () => {
-  it("counts the operator's turns across every onboarding thread and refuses the one past the cap", async () => {
-    const usage = usagePolicy({ getOnboardingTurnLimit: vi.fn(async () => 2) });
-    let earlier = "";
-    const harness = setup({ usage, mode: (conversationId) => ({ mode: "onboarding", briefId: "brief-1", threadIds: [earlier, conversationId] }) });
-    earlier = await harness.thread();
+  it("refuses the turn once the onboarding module counts the cap's turns used, and frees the conversation", async () => {
+    const usage = usagePolicy({ getOnboardingTurnLimit: vi.fn(async () => 80) });
+    const harness = setup({ usage, mode: onboarding(), turnsUsed: 80 });
     const current = await harness.thread();
-    await harness.repository.createConversation({ workspaceId, operatorUserId, title: "not an onboarding thread" }).then(({ id }) =>
-      harness.repository.createMessage({ conversationId: id, role: "operator", content: "outside the brief" }));
-    await harness.repository.createMessage({ conversationId: earlier, role: "operator", content: "first" });
-    await harness.repository.createMessage({ conversationId: earlier, role: "copilot", content: "a reply is not a turn", outcome: "completed" });
-    await harness.repository.createMessage({ conversationId: current, role: "operator", content: "second" });
 
-    await expect(harness.turn(current)).rejects.toMatchObject({ statusCode: 429, code: "usage_limit_exceeded", details: { resource: "onboarding_turns", limit: 2, used: 2 } });
+    await expect(harness.turn(current)).rejects.toMatchObject({ statusCode: 429, code: "usage_limit_exceeded", details: { resource: "onboarding_turns", limit: 80, used: 80 } });
+    expect(harness.onboardingTurnsUsed).toHaveBeenCalledWith({ workspaceId });
     expect(usage.reserveAnswer).not.toHaveBeenCalled();
     expect(harness.repository.conversations.find((conversation) => conversation.id === current)?.status).toBe("idle");
   });
 
-  it("runs the turn while the cap has room", async () => {
-    const usage = usagePolicy({ getOnboardingTurnLimit: vi.fn(async () => 2) });
-    const { turn, thread, repository } = setup({ mode: onboarding(), usage });
-    const conversationId = await thread();
-    await repository.createMessage({ conversationId, role: "operator", content: "first" });
-    const events = await turn(conversationId);
+  it("runs the turn while the count leaves room", async () => {
+    const usage = usagePolicy({ getOnboardingTurnLimit: vi.fn(async () => 80) });
+    const { turn, thread } = setup({ mode: onboarding(), usage, turnsUsed: 79 });
+    const events = await turn(await thread());
     expect(events).toContainEqual({ event: "outcome", data: { status: "completed" } });
   });
 

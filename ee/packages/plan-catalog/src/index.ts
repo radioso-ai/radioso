@@ -135,7 +135,8 @@ export interface PlanCatalog {
   readonly conversationGraceShare: number;
   readonly countsAs: PlanUsageWeights;
   /**
-   * The Ray turns a workspace's onboarding threads may take together. Onboarding counts as 0
+   * The onboarding turns a workspace may take together: Ray's turns in its onboarding threads and the
+   * test turns onboarding runs on the new agent (the first answer). Onboarding counts as 0
    * conversations on every plan, so this cap is what bounds it, beside the per-operator turn rate.
    */
   readonly onboardingTurnsPerWorkspace: number;

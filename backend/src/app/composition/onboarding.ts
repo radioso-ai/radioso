@@ -30,6 +30,7 @@ import {
   type OnboardingMessages,
   type OnboardingModelCalls,
   type OnboardingObservability,
+  type OnboardingTurnRoom,
   type PackDrafter,
   type SetupOutcomesReader,
   type SiteUrlDiscovery,
@@ -217,6 +218,8 @@ export interface OnboardingCompositionInput extends OnboardingObservability {
   readonly jobDescriptionProposals: JobDescriptionProposals;
   /** Whether an agent is published with a public door: what the go-live card checks its click against. */
   readonly liveSurface: AgentLiveSurface;
+  /** The onboarding turn cap's room, which the first answer claims a turn from. */
+  readonly turnRoom: OnboardingTurnRoom;
   /** The audit log, for the operator's answer about the first conversation. */
   readonly audit: Pick<AuditPort, "recordForLiveConversation">;
 }
@@ -285,7 +288,7 @@ export const buildOnboardingComposition = (input: OnboardingCompositionInput): {
       createFirstReadJobHandler({ ...observability, briefs, progress: material, keyPages: keyPageReader(input.keyPages), excerpts: material, languages, models }),
       createRankPagesJobHandler({ ...observability, briefs, progress: material, discovery, languages, models, jobs: input.queue }),
       createStartCrawlJobHandler({ ...observability, briefs, progress: material, websites, discovery, jobs: input.queue }),
-      createFirstAnswerJobHandler({ ...observability, briefs, progress: material, probe: answers, excerpts: material, jobs: input.queue, messages: input.messages ?? null }),
+      createFirstAnswerJobHandler({ ...observability, briefs, progress: material, probe: answers, room: input.turnRoom, excerpts: material, jobs: input.queue, messages: input.messages ?? null }),
       createIdentityOptionsJobHandler({ ...observability, briefs, answers, models, offer }),
       createNotesIngestJobHandler({ ...observability, briefs, documents }),
       ...(input.messages ? [createGoLiveJobHandler({ ...observability, briefs, live: input.liveSurface, messages: input.messages })] : []),

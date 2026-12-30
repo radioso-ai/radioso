@@ -157,7 +157,7 @@ const openEvalBrief = async (
   const service = new OnboardingService({ briefs, progress, websites, documents: { createText: async () => ({ documentId: randomUUID() }) }, jobs, outcomes, messages: thread.messages });
   const launch = publishedLaunchCards(briefs);
   const interview = new OnboardingInterview({ briefs, progress, outcomes, service, answers: { readAnswer: async () => null }, websites, jobDescription, live: publishedSurface, proposals: onboardingBundleProposals(scope.conversations) });
-  const mode = buildOnboardingCopilot({ interview, launch, threads: new InMemoryCopilotRepository(), queue: jobs, messages: thread });
+  const mode = buildOnboardingCopilot({ interview, launch, threads: new InMemoryCopilotRepository(), onboardingTurnsUsed: async () => 0, queue: jobs, messages: thread });
 
   const german = state === "awaiting_procedure" || state === "procedure_skipped" || state === "choosing_voice";
   const { brief } = await service.startBrief({ workspaceId: scope.workspaceId, operatorUserId: scope.operatorUserId, agentId: null, operatorLanguage: german ? "de" : null });

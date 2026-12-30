@@ -3,8 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   answerCandidatePoolSize,
   dateRangeLookupDepth,
-  keepWithinReach,
-  semanticBestOf,
+  keepSemanticBest,
 } from "../../../src/modules/retrieval/domain/answerCandidatePool.js";
 import { RETRIEVAL_BEHAVIOR } from "../../../src/shared/domain/behaviorConfig.js";
 
@@ -44,7 +43,7 @@ describe("dateRangeLookupDepth", () => {
   });
 });
 
-describe("keepWithinReach", () => {
+describe("keepSemanticBest", () => {
   const candidate = (chunkId: string, semanticScore: number) => ({ chunkId, semanticScore });
   const ids = (candidates: Array<{ chunkId: string }>) => candidates.map((entry) => entry.chunkId);
 
@@ -57,7 +56,7 @@ describe("keepWithinReach", () => {
       candidate("term-3", 0),
     ];
 
-    const result = keepWithinReach(ordered, { kept: semanticBestOf(ordered, 2), within: 4 });
+    const result = keepSemanticBest(ordered, { count: 2, within: 4 });
 
     expect(ids(result.candidates)).toEqual(ids(ordered));
     expect(result.liftedCount).toBe(0);
@@ -74,7 +73,7 @@ describe("keepWithinReach", () => {
       candidate("semantic-3", 0.2),
     ];
 
-    const result = keepWithinReach(ordered, { kept: semanticBestOf(ordered, 2), within: 4 });
+    const result = keepSemanticBest(ordered, { count: 2, within: 4 });
 
     expect(ids(result.candidates)).toEqual([
       "term-1",
@@ -95,7 +94,7 @@ describe("keepWithinReach", () => {
       candidate("semantic-1", 0.7),
     ];
 
-    const result = keepWithinReach(ordered, { kept: semanticBestOf(ordered, 3), within: 4 });
+    const result = keepSemanticBest(ordered, { count: 3, within: 4 });
 
     expect(ids(result.candidates)).toEqual([
       "term-1",

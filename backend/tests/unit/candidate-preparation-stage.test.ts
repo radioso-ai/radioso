@@ -1076,9 +1076,9 @@ describe("candidate preparation stage", () => {
       new CandidatePreparationService(),
       new MetadataRuleScoringService(),
     );
-    const answerOf = async (input: CandidateRetrievalStageResult) => {
+    const answerOf = async (input: CandidateRetrievalStageResult, reranker = new RerankService()) => {
       const prepared = await stage().execute(input);
-      const answer = await new ContextSelectionStageService(new RerankService(), new PromptContextSelectorService(10_000))
+      const answer = await new ContextSelectionStageService(reranker, new PromptContextSelectorService(10_000))
         .execute(prepared);
       return answer.contexts.map((context) => context.chunkId);
     };
@@ -1218,6 +1218,57 @@ describe("candidate preparation stage", () => {
         ...idsOf(contents.slice(0, reach - 3 - reserved)),
         "room-1", "room-2", "room-3", "breakfast-1", "breakfast-2",
       ]);
+    });
+
+    it("leave the reranker every passage it would have ranked without them", async () => {
+      const best = ["room-11", "room-12"];
+      const reranker = new RerankService({
+        async rerank({ contexts }) {
+          return contexts.map(({ chunkId }) => ({ chunkId, relevanceScore: best.includes(chunkId) ? 0.9 : 0.5 }));
+        },
+      });
+
+      const answer = await answerOf(
+        { ...followUp(hits("unrelated", 5, 0.8)), settings: { ...settings, rerankEnabled: true } },
+        reranker,
+      );
+
+      expect(answer.slice(0, 2)).toEqual(best);
+      expect(answer.slice(-reserved)).toEqual(["unrelated-1", "unrelated-2"]);
+    });
+
+    it("come after the passages of one long document, which other documents' first passages otherwise precede", async () => {
+      const manualHits = hits("manual", 15, 0.7, manual);
+
+      const answer = await answerOf(followUp(hits("unrelated", 5, 0.8), manualHits));
+
+      expect(answer).toEqual([...idsOf(manualHits.slice(0, reach - reserved)), "unrelated-1", "unrelated-2"]);
+    });
+
+    it("bring back no keyword hit that holds only part of the subject", async () => {
+      const partial = keywordHits.map((hit) => ({ ...hit, lexicalRankScore: 0.1, lexicalTermCoverage: "some_terms" as const }));
+
+      const answer = await answerOf({ ...followUp(hits("breakfast", 3, 0.4), []), lexicalContexts: partial });
+
+      expect(answer).toEqual(["breakfast-1", "breakfast-2"]);
+    });
+
+    it("stay out of an answer about a named period, which fills its places by date", async () => {
+      const events = Array.from({ length: 20 }, (_, index) => ({
+        ...hits("event", 20, 0.6)[index],
+        metadata: { dateFrom: `2027-03-${String(index + 1).padStart(2, "0")}` },
+      }));
+      const march = (visitorHits: RetrievedChunk[]): CandidateRetrievalStageResult => ({
+        ...followUp(visitorHits, events),
+        temporalContexts: events,
+        temporalDateRange: { dateFrom: "2027-03-01", dateTo: "2027-03-31" },
+        temporalLookupRanking: "similarity",
+      });
+
+      const answer = await answerOf(march(hits("unrelated", 5, 0.8)));
+
+      expect(answer.length).toBeGreaterThan(reach);
+      expect(answer).toEqual(await answerOf(march([])));
     });
 
     it("are the answer when the earlier subject's search finds nothing", async () => {

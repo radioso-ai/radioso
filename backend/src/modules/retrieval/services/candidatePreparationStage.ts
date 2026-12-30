@@ -23,8 +23,8 @@ import {
   hasUsefulCandidateEvidence,
   holdsPrimaryEvidence,
 } from "./candidateScoring.js";
-import { keepWithinReach, semanticBestOf } from "../domain/answerCandidatePool.js";
-import { isVisitorQuestionBest, joinVisitorQuestionBest } from "./visitorQuestionHits.js";
+import { keepSemanticBest } from "../domain/answerCandidatePool.js";
+import { joinVisitorQuestionBest } from "./visitorQuestionHits.js";
 
 export class CandidatePreparationStageService implements CandidatePreparationStageContract {
   constructor(
@@ -165,33 +165,29 @@ export class CandidatePreparationStageService implements CandidatePreparationSta
       temporalCandidates,
       rankedCandidates: orderedCandidates,
     });
-    // The visitor's own words were searched beside a rewrite about an earlier subject. Their
-    // closest hits meet the same scope and rules, and join the final order without having
-    // taken part in ranking, boosting, or rule backoff.
-    const candidatesWithVisitorQuestion = joinVisitorQuestionBest(
-      temporallyMergedCandidates,
-      this.scopeLookupHits(input.visitorQuestionContexts ?? [], lookupScope),
-      RETRIEVAL_BEHAVIOR.hybrid.visitorQuestionBestKeptInAnswer,
-    );
-    // Those hits, and, in a lexical-preferred shape that ranks its term hits first, the
-    // question's closest semantic matches, are kept within the answer pool on the final order.
+    // A lexical-preferred shape ranks its term hits first, so the question's closest semantic
+    // matches are kept within the answer pool on the final order, after temporal placement.
     // Context selection then reserves their room in the prompt.
-    const semanticBest = keepWithinReach(candidatesWithVisitorQuestion, {
-      kept: [
-        ...(prefersLexicalMatches(input.shapeSelection?.resolvedRun)
-          ? semanticBestOf(candidatesWithVisitorQuestion, RETRIEVAL_BEHAVIOR.hybrid.semanticBestKeptInAnswer)
-          : []),
-        ...candidatesWithVisitorQuestion.filter(isVisitorQuestionBest),
-      ],
-      within: RETRIEVAL_BEHAVIOR.finalContextTopK,
-    });
+    const semanticBest = prefersLexicalMatches(input.shapeSelection?.resolvedRun)
+      ? keepSemanticBest(temporallyMergedCandidates, {
+        count: RETRIEVAL_BEHAVIOR.hybrid.semanticBestKeptInAnswer,
+        within: RETRIEVAL_BEHAVIOR.finalContextTopK,
+      })
+      : { candidates: temporallyMergedCandidates, liftedCount: 0 };
     // Some-terms lexical hits corroborate other evidence. A turn that found nothing else
     // keeps none of them, so it reaches the answer as a turn with no evidence.
     const supportedCandidates = semanticBest.candidates.some(holdsPrimaryEvidence)
       || (requestedRangeLookup && temporalCandidates.length > 0)
       ? semanticBest.candidates
       : [];
-    const mergedCandidates = supportedCandidates.slice(0, RETRIEVAL_BEHAVIOR.hybrid.mergedCandidateCap);
+    // The visitor's own words were searched beside a rewrite about an earlier subject. Their
+    // closest hits meet the same scope and rules, and join last: they take no part in ranking,
+    // boosts, rule backoff, or the evidence check above.
+    const mergedCandidates = joinVisitorQuestionBest(
+      supportedCandidates.slice(0, RETRIEVAL_BEHAVIOR.hybrid.mergedCandidateCap),
+      this.scopeLookupHits(input.visitorQuestionContexts ?? [], lookupScope),
+      RETRIEVAL_BEHAVIOR.hybrid.visitorQuestionBestKeptInAnswer,
+    );
     const triggerBackoffApplied = relaxedRuleIds.length > 0;
 
     return {

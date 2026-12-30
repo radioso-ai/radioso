@@ -1,7 +1,7 @@
 import { RerankService } from "./rerankService.js";
 import { PromptContextSelectorService } from "./promptContextSelectorService.js";
 import { answerCandidatePoolSize, semanticBestOf } from "../domain/answerCandidatePool.js";
-import { isVisitorQuestionBest } from "./visitorQuestionHits.js";
+import { isFoundOnlyByVisitorQuestion, isVisitorQuestionBest } from "./visitorQuestionHits.js";
 import { RETRIEVAL_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
 import { type Clock, formatIsoDate, systemClock } from "../../../shared/domain/clock.js";
 import { runTimeZone, type CandidatePreparationStageResult, type ContextSelectionStage as ContextSelectionStageContract } from "./retrievalPipelineStages.js";
@@ -53,7 +53,12 @@ export class ContextSelectionStageService implements ContextSelectionStageContra
   private async selectAnswer(input: CandidatePreparationStageResult): Promise<SelectedContexts> {
     const contextTopK = RETRIEVAL_BEHAVIOR.finalContextTopK;
     const poolSize = answerCandidatePoolSize(input.settings.rerankTopK, contextTopK);
-    const reranked = await this.rank(input, input.scoredCandidates.slice(0, poolSize), { keepPoolOrder: false });
+    // The closest hits of the visitor's own words come beside the pool, not out of it.
+    const pool = [
+      ...input.scoredCandidates.slice(0, poolSize),
+      ...input.scoredCandidates.slice(poolSize).filter(isVisitorQuestionBest),
+    ];
+    const reranked = await this.rank(input, pool, { keepPoolOrder: false });
     const temporalOrdering = this.orderForPrompt(input, reranked.contexts);
     return {
       rerankedContexts: reranked.contexts,
@@ -79,14 +84,15 @@ export class ContextSelectionStageService implements ContextSelectionStageContra
       ? semanticBestOf(ordered, RETRIEVAL_BEHAVIOR.hybrid.semanticBestKeptInAnswer)
       : [];
     const visitorQuestionBest = ordered.filter(isVisitorQuestionBest);
+    const ranked = ordered.filter((context) => !isFoundOnlyByVisitorQuestion(context));
     if (!lexicalPreferred && visitorQuestionBest.length === 0) {
       return this.promptContextSelectorService.select({ contexts: ordered, topK });
     }
     const selected = this.promptContextSelectorService.selectInStages([
       { contexts: semanticBest, until: Math.min(semanticBest.length, topK), fillPastDocumentCap: true },
-      { contexts: ordered, until: topK - visitorQuestionBest.length, fillPastDocumentCap: true },
+      { contexts: ranked, until: topK - visitorQuestionBest.length, fillPastDocumentCap: true },
       { contexts: visitorQuestionBest, until: topK, fillPastDocumentCap: true },
-      { contexts: ordered, until: topK, fillPastDocumentCap: true },
+      { contexts: ranked, until: topK, fillPastDocumentCap: true },
     ]);
     if (!lexicalPreferred) {
       return selected;
@@ -108,7 +114,7 @@ export class ContextSelectionStageService implements ContextSelectionStageContra
     const { dateRangeListingContextTopK, dateRangeReservedOutsidePassages } = RETRIEVAL_BEHAVIOR.temporal;
     const plan = composeRangeAnswerPool({
       rangeCandidates,
-      generalCandidates: input.scoredCandidates,
+      generalCandidates: input.scoredCandidates.filter((candidate) => !isFoundOnlyByVisitorQuestion(candidate)),
       range,
       temporalQueryMode: temporalQueryModeOf(input) ?? "none",
       poolSize: answerCandidatePoolSize(input.settings.rerankTopK, dateRangeListingContextTopK),

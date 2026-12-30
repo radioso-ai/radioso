@@ -159,7 +159,7 @@ imports from `services/` or `infra/`.
   floored by the answer's passage target, `finalContextTopK` or
   `temporal.dateRangeListingContextTopK` for a range answer, and capped by
   `RETRIEVAL_BEHAVIOR.rerank.candidateLimit`), `semanticBestOf` and
-  `keepWithinReach` (see The closest semantic matches keep their place below), and
+  `keepSemanticBest` (see The closest semantic matches keep their place below), and
   `answerDocumentKey`, the
   document a passage counts against; `promptContextSelectorService.ts`
   then caps the final prompt at `finalContextTopK` passages (a range answer's
@@ -249,37 +249,42 @@ A `lexicalBias: "preferred"` shape (`definition_lookup`) sorts every all-terms l
 hit ahead of every candidate without one, by `lexicalScore`. A short subject term that
 holds on many chunks of one long document (a manual's contents pages) would then fill
 the answer with hits semantic search never found, ahead of the section that answers.
-Such a shape keeps the `RETRIEVAL_BEHAVIOR.hybrid.semanticBestKeptInAnswer` (3)
-candidates semantic search ranks closest.
-
-A turn read as a follow-up searches for the earlier subject, so the page that answers a
-question of its own ranks last or is missing from that order. Every shape keeps the
-`visitorQuestionBestKeptInAnswer` (2) closest hits of the visitor's message as written
-(`visitorQuestionContexts`). They take no part in fusion, boosts, or rule backoff:
-`visitorQuestionHits.ts` joins them after the ranked order, within the turn's document
-scope and metadata rules, and leaves the message's further hits out. So a message that
-says nothing by itself ("tell me more") gives up at most the last two places.
-
-Two steps keep both groups in the answer:
+Two steps keep the `RETRIEVAL_BEHAVIOR.hybrid.semanticBestKeptInAnswer` (3) candidates
+with the highest `semanticScore` (`semanticBestOf`, `domain/answerCandidatePool.ts`) in
+the answer of such a shape:
 
 - **Answer pool.** `candidatePreparationStage.ts` passes the final ranked order, after
-  temporal placement and before `mergedCandidateCap`, through `keepWithinReach`: those
+  temporal placement and before `mergedCandidateCap`, through `keepSemanticBest`: those
   candidates stay within the first `finalContextTopK` places, which every answer pool
   holds (`answerCandidatePoolSize` never goes below `finalContextTopK`). One ranked past
   them moves up to the end of that span; the candidates it displaces follow right after
   it, and every other candidate keeps its order. A rare name's lexical hit still leads.
-- **Prompt.** `contextSelectionStage.ts` selects through
-  `PromptContextSelectorService.selectInStages`, out of one token budget and one set of
-  per-document counts: the closest semantic matches first, then the pool up to the last
-  two places, then the visitor's own hits. Without that room, other documents' first
-  passages, taken before any document's second, or a token budget spent on earlier
-  passages could leave them out. In a lexical-preferred shape the selected passages then
+- **Prompt.** `contextSelectionStage.ts` selects them first through
+  `PromptContextSelectorService.selectInStages`, out of the same token budget and
+  per-document counts, then fills the rest of the prompt from the pool. Without that
+  room, other documents' first passages, taken before any document's second, or a token
+  budget spent on earlier passages could leave them out. The selected passages then
   keep the pool's order in the prompt.
 
-Every other shape keeps its own order, operator boost rules included. A requested-range
-answer has its own quotas (`temporal/rangeAnswerComposer.ts`) and reserves no such room.
-The candidate preparation trace stage reports `semanticBestLiftedCount`, the candidates
-moved up in the final order, and its span `retrieval.candidates.semantic_best_lifted.count`.
+Every other shape keeps its own order, operator boost rules included. The candidate
+preparation trace stage reports `semanticBestLiftedCount`, the candidates moved up in
+the final order, and its span `retrieval.candidates.semantic_best_lifted.count`.
+
+### The visitor's own words keep two places
+
+A turn read as a follow-up searches for the earlier subject, so the page that answers a
+question of its own ranks last or is missing from that order. The visitor's message as
+written is searched beside it, by meaning only (`visitorQuestionContexts`), and its
+`RETRIEVAL_BEHAVIOR.hybrid.visitorQuestionBestKeptInAnswer` (2) closest hits keep a place
+in every answer shape.
+
+`visitorQuestionHits.ts` joins those hits at the end of candidate preparation, within the
+turn's document scope and metadata rules, and leaves the message's further hits out. They
+take no part in fusion, boosts, rule backoff, or the check for primary evidence. Context
+selection ranks them beside the answer pool, fills the prompt from the ranked order up to
+the last two places, and then takes them. So a message that says nothing by itself
+("tell me more") gives up at most its two weakest passages. An answer about a requested
+range fills its places by date and leaves out a hit only this search found.
 
 ### Two lexical gates
 

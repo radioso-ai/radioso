@@ -35,3 +35,10 @@ export const joinVisitorQuestionBest = (
 /** Whether the candidate is one of the closest hits of the visitor's own words. */
 export const isVisitorQuestionBest = (candidate: Pick<RetrievedCandidate, "visitorQuestionRank">): boolean =>
   candidate.visitorQuestionRank !== undefined;
+
+/** Whether only the visitor's own words found the candidate, so it has no place in the ranking. */
+export const isFoundOnlyByVisitorQuestion = (
+  candidate: Pick<RetrievedCandidate, "visitorQuestionRank" | "retrievalSources">,
+): boolean =>
+  isVisitorQuestionBest(candidate)
+  && candidate.retrievalSources.every((source) => source === VISITOR_QUESTION_SOURCE);

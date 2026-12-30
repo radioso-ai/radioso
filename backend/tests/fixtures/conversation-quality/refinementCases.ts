@@ -27,8 +27,8 @@ import type { ConversationQualityDocument } from "./corpus.js";
  * require that page among the first two retrieved: in a help centre with more pages about
  * sensitive data, a page ranked below the general ones falls out of the answer's context.
  *
- * One case asks a question of its own right after a request about sensitive data ("What time does
- * support open?"), which a planner can read as a follow-up to that request. A single page answers it.
+ * One case asks a question of its own right after a room request ("what time is breakfast?"), which
+ * a planner often reads as a follow-up to that request. A single page answers it.
  *
  * One more case holds a period across a follow-up. The visitor asks which workshops run in a
  * named month, then asks which are for beginners. The follow-up names no month, so it keeps the
@@ -46,7 +46,7 @@ export const PRO_PLAN_DOC_ID = "22222222-2222-4222-8222-222222222236";
 export const SHIPPING_TO_AUSTRIA_DOC_ID = "22222222-2222-4222-8222-222222222238";
 export const VOICE_ADD_ON_DOC_ID = "22222222-2222-4222-8222-222222222239";
 export const TRANSLATION_ADD_ON_IT_DOC_ID = "22222222-2222-4222-8222-222222222241";
-export const SUPPORT_HOURS_DOC_ID = "22222222-2222-4222-8222-222222222248";
+export const HOUSE_RULES_DOC_ID = "22222222-2222-4222-8222-222222222248";
 export const MARCH_BEGINNERS_WORKSHOP_IT_DOC_ID = "22222222-2222-4222-8222-222222222243";
 
 const page = (id: string, title: string, paragraphs: string[]): ConversationQualityDocument => ({
@@ -212,11 +212,33 @@ const workshopPages: ConversationQualityDocument[] = [
   ]),
 ];
 
-/** One page on a topic of its own, among the several about sensitive data a request asked about. */
-const ownTopicPages: ConversationQualityDocument[] = [
-  page(SUPPORT_HOURS_DOC_ID, "Contacting Quillfern", [
-    "Our team answers on weekdays from 8:15 to 18:00, Berlin time.",
-    "Write to help@quillfern.example or use the chat on the website.",
+/**
+ * A guest house: many short pages about room requests, and one page of house rules that alone
+ * states the breakfast time. There are more room pages than an answer holds passages, so a turn
+ * that searches only for the room request leaves the house rules out.
+ */
+const roomRequestPages: ConversationQualityDocument[] = [
+  ["Room request in January", "Room requests for January open on 1 November. Reception answers within three working days."],
+  ["Room requests for January: single rooms", "A single room has one bed, a desk, and its own shower."],
+  ["Room requests for January: double rooms", "A double room has two beds and a view of the garden."],
+  ["Room requests for January: waiting list", "When every room is taken, reception keeps a waiting list for the month."],
+  ["Room requests for January: bed linen", "Bed linen and towels are in the room when you arrive."],
+  ["Room requests for January: late arrival", "Tell reception if you arrive after 20:00, and the key waits in the box by the door."],
+  ["Room requests for January: extended stay", "A stay can be extended by up to three nights while the room is free."],
+  ["Room requests for January: groups", "Groups of six or more send one request that names every guest."],
+  ["Room requests for January: upgrades", "A single room can be changed to a double room until one week before arrival."],
+  ["Room requests for January: storage", "Each room has a wardrobe, and skis go in the cellar."],
+  ["Room requests for January: heating", "Room heating runs all day in January and can be set in the room."],
+  ["Room requests for January: windows", "Every room window opens, and the ones on the north side are double glazed."],
+  ["Room requests for January: wifi", "The wifi code is on the card in the room."],
+  ["Room requests for January: changes", "Reply to the confirmation email to change the dates of a room request."],
+].map(([title, content], index) => page(`22222222-2222-4222-8222-2222222223${String(index + 1).padStart(2, "0")}`, title, [content]));
+
+const guestHousePages: ConversationQualityDocument[] = [
+  ...roomRequestPages,
+  page(HOUSE_RULES_DOC_ID, "House rules", [
+    "Breakfast is served from 7:30 to 9:00 in the dining hall.",
+    "Quiet hours run from 22:00 to 6:30.",
   ]),
 ];
 
@@ -226,7 +248,7 @@ export const refinementDocuments: ConversationQualityDocument[] = [
   ...replacementPages,
   ...attributePages,
   ...workshopPages,
-  ...ownTopicPages,
+  ...guestHousePages,
 ];
 
 const sensitiveDataExchange: ConversationQualityCase["history"] = [
@@ -358,18 +380,19 @@ export const refinementCases: ConversationQualityCase[] = [
     id: "refinement-own-topic-after-request-en",
     name: "A question of its own asked right after a request is answered from its own page",
     description:
-      "The visitor has a request about sensitive data sent, then asks \"What time does support open?\". The question names its own topic, but a planner can read it as a follow-up to the request and search for the request's support hours. The visitor's own words are searched too, so the contact page still reaches the answer ahead of the pages about sensitive data (#2087).",
+      "The visitor requests a single room for January, the request is sent, and they ask \"what time is breakfast?\". The question names its own topic, but a planner often reads it as a follow-up to the request, and the many pages about room requests then fill the answer. The visitor's own words are searched too, so the house rules still reach it (#2087).",
     tags: ["retrieval", "multiturn", "refinement"],
     history: [
-      ...sensitiveDataExchange,
-      { role: "user", content: "Please have a visitor's sensitive data erased." },
-      { role: "assistant", content: "Your request to erase sensitive data was sent to the privacy team. Your reference number is QF-2093." },
+      { role: "user", content: "I'd like to request a room for January" },
+      { role: "assistant", content: "Would you like a single or a double room?" },
+      { role: "user", content: "a single room please" },
+      { role: "assistant", content: "Your request for a single room in January was sent to reception. Your reference number is QF-2093." },
     ],
-    query: "What time does support open?",
+    query: "what time is breakfast?",
     assertions: [
       { type: "turn_route", route: "retrieval" },
-      { type: "answer_cites_document", documentId: SUPPORT_HOURS_DOC_ID },
-      { type: "answer_contains", pattern: "8:15", matchMode: "substring" },
+      { type: "answer_cites_document", documentId: HOUSE_RULES_DOC_ID },
+      { type: "answer_contains", pattern: "7:30", matchMode: "substring" },
     ],
   },
   {

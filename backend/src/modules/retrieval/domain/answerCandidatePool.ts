@@ -52,23 +52,23 @@ export const semanticBestOf = <T extends { semanticScore: number }>(
     .slice(0, count);
 
 /**
- * Keeps the `kept` candidates within the first `within` places of a ranked order. One ranked
- * further down moves up to the end of that span, after the candidates already there; the
- * candidates it displaces move down just past it, and every other candidate keeps its relative
- * order. A lexical-preferred shape's term hits still lead the answer pool, but they cannot push
- * the question's closest semantic matches out of it.
+ * Keeps the `count` candidates semantic search ranks closest to the question within the first
+ * `within` places of a ranked order. One ranked further down moves up to the end of that span,
+ * after the candidates already there; the candidates it displaces move down just past it, and
+ * every other candidate keeps its relative order. A lexical-preferred shape's term hits still
+ * lead the answer pool, but they cannot push the question's closest semantic matches out of it.
  */
-export const keepWithinReach = <T>(
+export const keepSemanticBest = <T extends { semanticScore: number }>(
   candidates: readonly T[],
-  options: { kept: readonly T[]; within: number },
+  options: { count: number; within: number },
 ): { candidates: T[]; liftedCount: number } => {
-  const kept = new Set(options.kept);
-  const others = candidates.filter((candidate) => !kept.has(candidate));
-  const othersWithin = new Set(others.slice(0, Math.max(0, options.within - kept.size)));
-  const liftedCount = candidates.slice(options.within).filter((candidate) => kept.has(candidate)).length;
+  const best = new Set(semanticBestOf(candidates, options.count));
+  const others = candidates.filter((candidate) => !best.has(candidate));
+  const othersWithin = new Set(others.slice(0, Math.max(0, options.within - best.size)));
+  const liftedCount = candidates.slice(options.within).filter((candidate) => best.has(candidate)).length;
   return {
     candidates: [
-      ...candidates.filter((candidate) => kept.has(candidate) || othersWithin.has(candidate)),
+      ...candidates.filter((candidate) => best.has(candidate) || othersWithin.has(candidate)),
       ...others.filter((candidate) => !othersWithin.has(candidate)),
     ],
     liftedCount,

@@ -118,8 +118,8 @@ imports from `services/` or `infra/`.
   deciding whether the question names an item and which word is its name),
   `domain/referentialSubjectAnchor.ts` (adds a
   referential turn's resolved subject to the retrieval queries and searches the
-  visitor's message as written beside them, so a question of its own read as a
-  follow-up still finds its answer, and joins a
+  visitor's message as written beside them, by meaning only, so a question of its
+  own read as a follow-up still finds its answer, and joins a
   narrowing follow-up's earlier subject to each query, or each `OR`
   alternative, that names none of its words; a relaxation keeps its own words
   and follows its joined sibling's terms). Turn routing is supplied to the conversation
@@ -243,9 +243,9 @@ secondary-source boost. Metadata and temporal boosts remain bounded in the same
 range. The semantic similarity threshold still applies inside vector search before
 semantic and lexical candidates are merged.
 
-A turn that runs several semantic searches ranks each search's hits on their own, and
-a chunk takes its best rank. Similarities to different queries do not compare: a dozen
-chunks that resemble one query can all score above the best match of another.
+Hits of the visitor's message as written, searched beside a rewrite
+(`originalContexts`), rank after every hit of the rewrite's searches, so they never
+reorder them. `visitorQuestionRank` holds their own order.
 
 ### The closest semantic matches keep their place
 
@@ -253,13 +253,19 @@ A `lexicalBias: "preferred"` shape (`definition_lookup`) sorts every all-terms l
 hit ahead of every candidate without one, by `lexicalScore`. A short subject term that
 holds on many chunks of one long document (a manual's contents pages) would then fill
 the answer with hits semantic search never found, ahead of the section that answers.
-Two steps keep the `RETRIEVAL_BEHAVIOR.hybrid.semanticBestKeptInAnswer` (3) candidates
-semantic search ranks closest (`semanticBestOf`, `domain/answerCandidatePool.ts`), by
-`semanticRank` and then `semanticScore`, in the answer of such a shape. When the turn
-ran several searches, the closest match of each comes before the next closest of any:
+Such a shape keeps the `RETRIEVAL_BEHAVIOR.hybrid.semanticBestKeptInAnswer` (3)
+candidates semantic search ranks closest.
+
+A turn read as a follow-up searches for the earlier subject, so the page that answers a
+question of its own ranks last or is missing from that order. Every shape keeps the
+`visitorQuestionBestKeptInAnswer` (2) closest hits of the visitor's message as written. A
+message that says nothing by itself ("tell me more") gives up at most those two places.
+
+`candidatesKeptInAnswer` (`domain/answerCandidatePool.ts`) names both groups, and two
+steps keep them in the answer:
 
 - **Answer pool.** `candidatePreparationStage.ts` passes the final ranked order, after
-  temporal placement and before `mergedCandidateCap`, through `keepSemanticBest`: those
+  temporal placement and before `mergedCandidateCap`, through `keepWithinReach`: those
   candidates stay within the first `finalContextTopK` places, which every answer pool
   holds (`answerCandidatePoolSize` never goes below `finalContextTopK`). One ranked past
   them moves up to the end of that span; the candidates it displaces follow right after
@@ -271,7 +277,9 @@ ran several searches, the closest match of each comes before the next closest of
   budget spent on earlier passages could leave them out. The selected passages then
   keep the pool's order in the prompt.
 
-Every other shape keeps its own order, operator boost rules included. The candidate
+Every other shape keeps its own order, operator boost rules included, and a selection
+that already holds the kept candidates stands as it is. A requested-range answer has its
+own quotas (`temporal/rangeAnswerComposer.ts`) and reserves no such room. The candidate
 preparation trace stage reports `semanticBestLiftedCount`, the candidates moved up in
 the final order, and its span `retrieval.candidates.semantic_best_lifted.count`.
 

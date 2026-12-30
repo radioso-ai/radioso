@@ -7,13 +7,13 @@ import {
   fuseCandidateRanks,
 } from "./candidateScoring.js";
 
+const bySimilarity = (left: RetrievedChunk, right: RetrievedChunk): number => right.similarity - left.similarity;
+
 export class CandidatePreparationService {
   prepare(input: {
     original: RetrievedChunk[];
     rewritten: RetrievedChunk[];
     lexical: RetrievedChunk[];
-    /** The semantic hits of each search, when the turn ran more than one. */
-    semanticSearches?: RetrievedChunk[][];
   }): RetrievedCandidate[] {
     const byChunkId = new Map<string, RetrievedCandidate>();
 
@@ -21,14 +21,19 @@ export class CandidatePreparationService {
     this.addSource(byChunkId, input.rewritten, "semantic_rewritten");
     this.addSource(byChunkId, input.lexical, "lexical");
 
-    const semanticRanks = this.buildSemanticRanks(
-      input.semanticSearches ?? [[...input.original, ...input.rewritten]],
-    );
+    // The rewrite's hits rank by themselves. What only the visitor's own words found ranks after
+    // them: its similarity is to another query, so the two do not compare.
+    const rewrittenRanks = this.buildSourceRanks(input.rewritten, bySimilarity);
+    const originalRanks = this.buildSourceRanks(input.original, bySimilarity);
+    const semanticRankOf = (chunkId: string): number | undefined => {
+      const originalRank = originalRanks.get(chunkId);
+      return rewrittenRanks.get(chunkId) ?? (originalRank === undefined ? undefined : rewrittenRanks.size + originalRank);
+    };
     const lexicalRanks = this.buildSourceRanks(input.lexical, compareLexicalEvidence);
 
     return [...byChunkId.values()]
       .map((candidate) => {
-        const semanticRank = candidate.semanticScore > 0 ? semanticRanks.get(candidate.chunkId) : undefined;
+        const semanticRank = candidate.semanticScore > 0 ? semanticRankOf(candidate.chunkId) : undefined;
         const lexicalRank = (candidate.lexicalRankScore ?? 0) > 0 ? lexicalRanks.get(candidate.chunkId) : undefined;
         const fusedScore = fuseCandidateRanks({
           semanticRank,
@@ -39,6 +44,7 @@ export class CandidatePreparationService {
         return {
           ...candidate,
           semanticRank,
+          ...(rewrittenRanks.size > 0 ? { visitorQuestionRank: originalRanks.get(candidate.chunkId) } : {}),
           lexicalRank,
           fusedScore,
           similarity: fusedScore,
@@ -85,19 +91,6 @@ export class CandidatePreparationService {
         attributeMatchScore: 0,
       });
     }
-  }
-
-  // Similarities to different queries do not compare: a chunk that only loosely matches one
-  // query can score above the best match of another. Each search ranks its own hits, and a chunk
-  // takes its best rank, so every search contributes its closest matches.
-  private buildSemanticRanks(searches: RetrievedChunk[][]): Map<string, number> {
-    const bestRanks = new Map<string, number>();
-    for (const rows of searches) {
-      for (const [chunkId, rank] of this.buildSourceRanks(rows, (left, right) => right.similarity - left.similarity)) {
-        bestRanks.set(chunkId, Math.min(rank, bestRanks.get(chunkId) ?? rank));
-      }
-    }
-    return bestRanks;
   }
 
   // `compare` orders the stronger row first. A chunk found by several branches ranks

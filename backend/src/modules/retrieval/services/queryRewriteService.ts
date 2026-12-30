@@ -51,10 +51,11 @@ const MAX_REWRITE_LENGTH = 300;
 const MAX_RETRIEVAL_SUBQUERIES = 4;
 // How retrieval keeps the subject a turn took from an earlier turn. A reference back ("the
 // event") has no searchable term of its own, so the subject runs as a search alongside the
-// model's, and the visitor's own words as another in case the turn was misread. A narrowing follow-up asks the earlier question again with something added, so the
-// subject is joined to each of the model's searches and never searched alone. A fresh subject
-// or an explicit recenter names its subject in the turn itself, a comparison has no single
-// subject, and an ambiguous turn has none resolved.
+// model's, and the visitor's own words as another in case the turn was misread. A narrowing
+// follow-up asks the earlier question again with something added, so the subject is joined to
+// each of the model's searches and never searched alone. A fresh subject or an explicit
+// recenter names its subject in the turn itself, a comparison has no single subject, and an
+// ambiguous turn has none resolved.
 type SubjectAnchoring = "alongside" | "joined";
 const SUBJECT_ANCHORING: ReadonlyMap<RewriteTurnKind, SubjectAnchoring> = new Map([
   [REWRITE_TURN_KIND.REFERENTIAL_FOLLOWUP, "alongside"],
@@ -613,7 +614,13 @@ export class QueryRewriteService {
       return anchorNarrowingToSubject({ subject: earlierSubject.subject, ...searches, responseLanguagePolicy, labelFor });
     }
     return {
-      ...anchorRetrievalToSubject({ subject: earlierSubject.subject, visitorQuestion, ...searches, responseLanguagePolicy, labelFor }),
+      ...anchorRetrievalToSubject({
+        subject: earlierSubject.subject,
+        ...(visitorQuestion.length <= MAX_REWRITE_LENGTH ? { visitorQuestion } : {}),
+        ...searches,
+        responseLanguagePolicy,
+        labelFor,
+      }),
       lexicalQuery: searches.lexicalQuery,
     };
   }

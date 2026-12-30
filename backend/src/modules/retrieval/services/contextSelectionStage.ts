@@ -1,6 +1,6 @@
 import { RerankService } from "./rerankService.js";
 import { PromptContextSelectorService } from "./promptContextSelectorService.js";
-import { answerCandidatePoolSize, semanticBestOf } from "../domain/answerCandidatePool.js";
+import { answerCandidatePoolSize, candidatesKeptInAnswer } from "../domain/answerCandidatePool.js";
 import { RETRIEVAL_BEHAVIOR } from "../../../shared/domain/behaviorConfig.js";
 import { type Clock, formatIsoDate, systemClock } from "../../../shared/domain/clock.js";
 import { runTimeZone, type CandidatePreparationStageResult, type ContextSelectionStage as ContextSelectionStageContract } from "./retrievalPipelineStages.js";
@@ -62,19 +62,25 @@ export class ContextSelectionStageService implements ContextSelectionStageContra
     };
   }
 
-  // A lexical-preferred shape's term hits lead its order, and other documents' first passages
-  // are taken before any second one, so the question's closest semantic matches could lose
-  // their room. Their room is reserved first, out of the same token budget and document counts,
-  // and the selected passages then keep the shape's order in the prompt.
+  // A lexical-preferred shape's term hits lead its order, a follow-up's order is about the
+  // earlier subject, and other documents' first passages are taken before any second one, so the
+  // closest semantic matches could lose their room. Their room is reserved first, out of the same
+  // token budget and document counts, and the selected passages then keep the ranked order in the
+  // prompt. Outside a lexical-preferred shape, a selection that already holds them stands as it is.
   private selectForPrompt(
     input: CandidatePreparationStageResult,
     ordered: RerankedCandidate[],
     topK: number,
   ): FinalPromptContext[] {
-    if (!prefersLexicalMatches(input.shapeSelection?.resolvedRun)) {
-      return this.promptContextSelectorService.select({ contexts: ordered, topK });
+    const lexicalPreferred = prefersLexicalMatches(input.shapeSelection?.resolvedRun);
+    const reserved = candidatesKeptInAnswer(ordered, { lexicalPreferred });
+    if (!lexicalPreferred) {
+      const unreserved = this.promptContextSelectorService.select({ contexts: ordered, topK });
+      const selectedChunkIds = new Set(unreserved.map((context) => context.chunkId));
+      if (reserved.every((context) => selectedChunkIds.has(context.chunkId))) {
+        return unreserved;
+      }
     }
-    const reserved = semanticBestOf(ordered, RETRIEVAL_BEHAVIOR.hybrid.semanticBestKeptInAnswer);
     const selected = this.promptContextSelectorService.selectInStages([
       { contexts: reserved, until: Math.min(reserved.length, topK), fillPastDocumentCap: true },
       { contexts: ordered, until: topK, fillPastDocumentCap: true },

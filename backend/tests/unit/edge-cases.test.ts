@@ -22,7 +22,8 @@ const createSemanticTestPorts = (input: {
     minimumScore: number;
   }) => RetrievedChunk[] | Promise<RetrievedChunk[]>;
 }) => {
-  let rowsByChunkId = new Map<string, RetrievedChunk>();
+  // A turn can run several searches at once, so hydration reads the rows of all of them.
+  const rowsByChunkId = new Map<string, RetrievedChunk>();
   return {
     queryEmbeddings: {
       async embedQueries(request: { texts: readonly string[] }) {
@@ -32,7 +33,7 @@ const createSemanticTestPorts = (input: {
     vectorSearch: {
       async search(request: { queryVector: number[]; minimumScore: number }) {
         const rows = await input.search(request);
-        rowsByChunkId = new Map(rows.map((row) => [row.chunkId, row]));
+        rows.forEach((row) => rowsByChunkId.set(row.chunkId, row));
         return rows.map((row) => ({
           chunkId: row.chunkId,
           documentId: row.documentId,
@@ -426,7 +427,7 @@ describe("edge cases", () => {
     expect(result.diagnostics.materialDisagreement).toBe(false);
     expect(result.diagnostics.rejectionReason).toBeUndefined();
     expect(result.contexts[0]?.title).toBe("Freya");
-    expect(embeddedQueries).toEqual(["What did Tomas publish later?"]);
+    expect(embeddedQueries).toEqual(["What did Tomas publish later?", "What about her later work?"]);
   });
 
   it("rejects a subject switch when raw retrieval only mentions the rewritten subject incidentally", async () => {

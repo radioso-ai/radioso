@@ -41,15 +41,15 @@ export const dateRangeLookupDepth = (rerankTopK: number): number =>
     answerCandidatePoolSize(rerankTopK, RETRIEVAL_BEHAVIOR.temporal.dateRangeListingContextTopK),
   );
 
+interface SemanticallyRanked {
+  semanticScore: number;
+  semanticRank?: number;
+  visitorQuestionRank?: number;
+}
+
 const UNRANKED = Number.MAX_SAFE_INTEGER;
 
-type SemanticallyRanked = { semanticScore: number; semanticRank?: number };
-
-/**
- * The `count` candidates semantic search ranks closest to the question, closest first. A turn that
- * ran several searches takes the closest of each before the next closest of any: `semanticRank` is
- * a candidate's place within its own search, and scores against different queries do not compare.
- */
+/** The `count` candidates semantic search ranks closest to the question, closest first. */
 export const semanticBestOf = <T extends SemanticallyRanked>(
   candidates: readonly T[],
   count: number,
@@ -60,24 +60,46 @@ export const semanticBestOf = <T extends SemanticallyRanked>(
       (left.semanticRank ?? UNRANKED) - (right.semanticRank ?? UNRANKED) || right.semanticScore - left.semanticScore)
     .slice(0, count);
 
+const visitorQuestionBestOf = <T extends SemanticallyRanked>(candidates: readonly T[], count: number): T[] =>
+  candidates
+    .filter((candidate) => candidate.visitorQuestionRank !== undefined)
+    .sort((left, right) => (left.visitorQuestionRank ?? UNRANKED) - (right.visitorQuestionRank ?? UNRANKED))
+    .slice(0, count);
+
 /**
- * Keeps the `count` candidates semantic search ranks closest to the question within the first
- * `within` places of a ranked order. One ranked further down moves up to the end of that span,
- * after the candidates already there; the candidates it displaces move down just past it, and
- * every other candidate keeps its relative order. A lexical-preferred shape's term hits still
- * lead the answer pool, but they cannot push the question's closest semantic matches out of it.
+ * The candidates an answer keeps room for wherever the ranked order puts them: the closest
+ * matches to the visitor's own words when they were searched beside a rewrite, and, in a
+ * lexical-preferred shape, the closest matches of the turn's semantic search.
  */
-export const keepSemanticBest = <T extends SemanticallyRanked>(
+export const candidatesKeptInAnswer = <T extends SemanticallyRanked>(
   candidates: readonly T[],
-  options: { count: number; within: number },
+  options: { lexicalPreferred: boolean },
+): T[] => {
+  const { semanticBestKeptInAnswer, visitorQuestionBestKeptInAnswer } = RETRIEVAL_BEHAVIOR.hybrid;
+  return [...new Set([
+    ...(options.lexicalPreferred ? semanticBestOf(candidates, semanticBestKeptInAnswer) : []),
+    ...visitorQuestionBestOf(candidates, visitorQuestionBestKeptInAnswer),
+  ])];
+};
+
+/**
+ * Keeps the `kept` candidates within the first `within` places of a ranked order. One ranked
+ * further down moves up to the end of that span, after the candidates already there; the
+ * candidates it displaces move down just past it, and every other candidate keeps its relative
+ * order. A lexical-preferred shape's term hits still lead the answer pool, but they cannot push
+ * the question's closest semantic matches out of it.
+ */
+export const keepWithinReach = <T>(
+  candidates: readonly T[],
+  options: { kept: readonly T[]; within: number },
 ): { candidates: T[]; liftedCount: number } => {
-  const best = new Set(semanticBestOf(candidates, options.count));
-  const others = candidates.filter((candidate) => !best.has(candidate));
-  const othersWithin = new Set(others.slice(0, Math.max(0, options.within - best.size)));
-  const liftedCount = candidates.slice(options.within).filter((candidate) => best.has(candidate)).length;
+  const kept = new Set(options.kept);
+  const others = candidates.filter((candidate) => !kept.has(candidate));
+  const othersWithin = new Set(others.slice(0, Math.max(0, options.within - kept.size)));
+  const liftedCount = candidates.slice(options.within).filter((candidate) => kept.has(candidate)).length;
   return {
     candidates: [
-      ...candidates.filter((candidate) => best.has(candidate) || othersWithin.has(candidate)),
+      ...candidates.filter((candidate) => kept.has(candidate) || othersWithin.has(candidate)),
       ...others.filter((candidate) => !othersWithin.has(candidate)),
     ],
     liftedCount,

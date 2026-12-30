@@ -2195,16 +2195,17 @@ describe("retrieval pipeline stages", () => {
     const interpretation = await interpretationStage.execute(context);
     const result = await retrievalStage.execute(interpretation);
 
-    expect(result.originalContexts).toEqual([]);
-    // The rewrite and the visitor's own words each find the chunk; merging happens downstream.
-    expect(result.rewrittenContexts.map((context) => context.chunkId)).toEqual(["c1", "c1"]);
+    // The visitor's own words are a search of their own, kept apart from the rewrite's.
+    expect(result.originalContexts.map((context) => context.chunkId)).toEqual(["c1"]);
+    expect(result.rewrittenContexts.map((context) => context.chunkId)).toEqual(["c1"]);
+    expect(result.retrievalBranches.map((branch) => branch.source)).toEqual(["rewritten", "rewritten", "original"]);
     expect(result.lexicalContexts).toEqual([]);
     expect(result.activeQuery).toBe("summer retreat pricing");
     expect(result.activeParsedQuery.lexicalQuery).toBe("summer retreat price");
     expect(result.activeRetrievalSubqueries.map((subquery) => subquery.lexicalQuery)).toEqual([
       "summer retreat price",
       "summer retreat",
-      "Is it under 300 EUR?",
+      "",
     ]);
   });
 

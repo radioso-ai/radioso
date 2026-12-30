@@ -9,7 +9,6 @@ import {
 } from "./temporal/temporalCandidateMergeService.js";
 import { applyUpcomingEventBoost } from "./temporal/upcomingBoostService.js";
 import {
-  distinctSemanticSearches,
   runTimeZone,
   type CandidatePreparationStage as CandidatePreparationStageContract,
   type CandidatePreparationStageResult,
@@ -24,7 +23,7 @@ import {
   hasUsefulCandidateEvidence,
   holdsPrimaryEvidence,
 } from "./candidateScoring.js";
-import { keepSemanticBest } from "../domain/answerCandidatePool.js";
+import { candidatesKeptInAnswer, keepWithinReach } from "../domain/answerCandidatePool.js";
 
 export class CandidatePreparationStageService implements CandidatePreparationStageContract {
   constructor(
@@ -34,12 +33,10 @@ export class CandidatePreparationStageService implements CandidatePreparationSta
   ) {}
 
   async execute(input: CandidateRetrievalStageResult): Promise<CandidatePreparationStageResult> {
-    const semanticSearches = distinctSemanticSearches(input.retrievalBranches).map((branch) => branch.semanticContexts);
     const preparedCandidates = this.candidatePreparationService.prepare({
       original: input.originalContexts,
       rewritten: input.rewrittenContexts,
       lexical: input.lexicalContexts,
-      ...(semanticSearches.length > 1 ? { semanticSearches } : {}),
     });
     const documentScope = input.request.documentScope;
     const normalizedCandidates = documentScope && documentScope.length > 0
@@ -166,15 +163,16 @@ export class CandidatePreparationStageService implements CandidatePreparationSta
       temporalCandidates,
       rankedCandidates: orderedCandidates,
     });
-    // A lexical-preferred shape ranks its term hits first, so the question's closest semantic
-    // matches are kept within the answer pool on the final order, after temporal placement.
-    // Context selection then reserves their room in the prompt.
-    const semanticBest = prefersLexicalMatches(input.shapeSelection?.resolvedRun)
-      ? keepSemanticBest(temporallyMergedCandidates, {
-        count: RETRIEVAL_BEHAVIOR.hybrid.semanticBestKeptInAnswer,
-        within: RETRIEVAL_BEHAVIOR.finalContextTopK,
-      })
-      : { candidates: temporallyMergedCandidates, liftedCount: 0 };
+    // A lexical-preferred shape ranks its term hits first, and a follow-up's rewrite ranks the
+    // earlier subject's pages first, so the closest semantic matches are kept within the answer
+    // pool on the final order, after temporal placement. Context selection then reserves their
+    // room in the prompt.
+    const semanticBest = keepWithinReach(temporallyMergedCandidates, {
+      kept: candidatesKeptInAnswer(temporallyMergedCandidates, {
+        lexicalPreferred: prefersLexicalMatches(input.shapeSelection?.resolvedRun),
+      }),
+      within: RETRIEVAL_BEHAVIOR.finalContextTopK,
+    });
     // Some-terms lexical hits corroborate other evidence. A turn that found nothing else
     // keeps none of them, so it reaches the answer as a turn with no evidence.
     const supportedCandidates = semanticBest.candidates.some(holdsPrimaryEvidence)

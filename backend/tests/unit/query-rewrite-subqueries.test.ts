@@ -642,11 +642,11 @@ describe("query rewrite referential subject", () => {
   };
 
   const lexicalQueriesOf = (result: Awaited<ReturnType<typeof rewriteReferential>>) =>
-    result.retrievalSubqueries?.map((subquery) => subquery.lexicalQuery);
+    result.retrievalSubqueries?.map((subquery) => subquery.lexicalQuery).filter((lexicalQuery) => lexicalQuery !== "");
 
-  // Every turn anchored to an earlier subject also searches the visitor's message as written.
+  // The visitor's message as written, searched by meaning only.
   const visitorQuestionSearch = (query: string) =>
-    expect.objectContaining({ semanticQuery: query, lexicalQuery: query, reason: "visitor_question" });
+    expect.objectContaining({ id: "visitor_question", semanticQuery: query, lexicalQuery: "" });
 
   it("anchors the semantic query and adds a subject-only lexical search when the model left the reference generic", async () => {
     const result = await rewriteReferential({
@@ -678,7 +678,7 @@ describe("query rewrite referential subject", () => {
 
     expect(result.semanticQuery).toBe("Enterprise plan: SAML single sign-on support");
     expect(result.lexicalQuery).toBe("SAML");
-    expect(lexicalQueriesOf(result)).toEqual(["SAML", "Enterprise plan", "Does it support SAML?"]);
+    expect(lexicalQueriesOf(result)).toEqual(["SAML", "Enterprise plan"]);
   });
 
   it("still searches the subject alone when the model's lexical query adds terms to it", async () => {
@@ -689,7 +689,7 @@ describe("query rewrite referential subject", () => {
 
     expect(result.semanticQuery).toBe("Preventivo per Le soluzioni super coscienti con pernottamento");
     expect(result.lexicalQuery).toBe("Le soluzioni super coscienti pernottamento");
-    expect(lexicalQueriesOf(result)).toEqual(["Le soluzioni super coscienti pernottamento", SUBJECT, QUERY]);
+    expect(lexicalQueriesOf(result)).toEqual(["Le soluzioni super coscienti pernottamento", SUBJECT]);
   });
 
   it("adds no subject search when the model's lexical query is already the subject", async () => {
@@ -699,7 +699,7 @@ describe("query rewrite referential subject", () => {
     });
 
     expect(result.lexicalQuery).toBe("le Soluzioni Super Coscienti");
-    expect(lexicalQueriesOf(result)).toEqual(["le Soluzioni Super Coscienti", QUERY]);
+    expect(lexicalQueriesOf(result)).toEqual(["le Soluzioni Super Coscienti"]);
     expect(result.structuredResult?.anchoredSubject).toBeUndefined();
   });
 
@@ -730,6 +730,16 @@ describe("query rewrite referential subject", () => {
     expect(result.retrievalSubqueries).toBeUndefined();
   });
 
+  it("adds no search for a message too long to be a search query", async () => {
+    const result = await rewriteReferential({
+      query: `${QUERY}. ${"Siamo un gruppo di amici e viaggiamo insieme da anni. ".repeat(8)}`,
+      semanticQuery: "Preventivo completo per l'evento",
+      lexicalQuery: "preventivo evento",
+    });
+
+    expect(result.retrievalSubqueries?.map((subquery) => subquery.id)).toEqual(["subquery_1", "referential_subject"]);
+  });
+
   it("matches the subject by whole tokens, not substrings", async () => {
     const result = await rewriteReferential({
       subject: "Pro",
@@ -740,7 +750,7 @@ describe("query rewrite referential subject", () => {
     });
 
     expect(result.semanticQuery).toBe("Pro: Price of the programme");
-    expect(lexicalQueriesOf(result)).toEqual(["programme price", "Pro", "How much is it?"]);
+    expect(lexicalQueriesOf(result)).toEqual(["programme price", "Pro"]);
   });
 
   it("anchors every model subquery and adds the subject-only search beside them", async () => {
@@ -770,7 +780,7 @@ describe("query rewrite referential subject", () => {
     });
 
     expect(result.semanticQuery).toBe(`${SUBJECT}: Chi insegna l'evento`);
-    expect(lexicalQueriesOf(result)).toEqual(["insegnante", SUBJECT, QUERY]);
+    expect(lexicalQueriesOf(result)).toEqual(["insegnante", SUBJECT]);
   });
 
   describe("a narrowing follow-up", () => {
@@ -1054,7 +1064,7 @@ describe("query rewrite referential subject", () => {
       });
 
       expect(result.semanticQuery).toBe(`${subject}: Preventivo completo per l'evento`);
-      expect(lexicalQueriesOf(result)).toEqual(["preventivo evento", subject, QUERY]);
+      expect(lexicalQueriesOf(result)).toEqual(["preventivo evento", subject]);
       expect(result.structuredResult?.anchoredSubject).toBe(subject);
       // The classifier label the definition-lookup branch reads is unchanged.
       expect(result.structuredResult?.proposedActiveSubject).toBeUndefined();

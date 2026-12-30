@@ -185,6 +185,8 @@ export interface RetrievedCandidate extends RetrievedChunk {
   lexicalScore: number;
   fusedScore?: number;
   semanticRank?: number;
+  /** Its place among the hits of the visitor's own words, when a rewrite's search ran beside them. */
+  visitorQuestionRank?: number;
   lexicalRank?: number;
   attributeMatchScore?: number;
 }

@@ -36,7 +36,10 @@ margin), where leading with an arbitrary pick would be worse than asking.
 
 A retrieval plan can search several subqueries to cover one request. Radioso keeps
 their results together and composes one grounded answer from the combined
-evidence.
+evidence. A follow-up that points back to an earlier subject, such as "how much is
+it?", is one of these: Radioso searches for that subject and for the message as
+written, so the turn gets one answer, without a clarifying question or an offer
+about which document was meant.
 
 Clarification text is an ordinary assistant message. It is generated from
 candidate labels and descriptions, not from raw document content or hard-coded

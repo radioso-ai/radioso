@@ -1068,6 +1068,99 @@ describe("candidate preparation stage", () => {
     });
   });
 
+  // A turn read as a follow-up searches for the earlier subject, and for the visitor's message
+  // as written, whose hits arrive as the original query's.
+  describe("the closest matches to the visitor's own words", () => {
+    const stage = () => new CandidatePreparationStageService(
+      new CandidatePreparationService(),
+      new MetadataRuleScoringService(),
+    );
+    const answerOf = async (input: CandidateRetrievalStageResult) => {
+      const prepared = await stage().execute(input);
+      const answer = await new ContextSelectionStageService(new RerankService(), new PromptContextSelectorService(10_000))
+        .execute(prepared);
+      return answer.contexts.map((context) => context.chunkId);
+    };
+    const reach = RETRIEVAL_BEHAVIOR.finalContextTopK;
+    const reserved = RETRIEVAL_BEHAVIOR.hybrid.visitorQuestionBestKeptInAnswer;
+    const hits = (name: string, count: number, similarity: number): RetrievedChunk[] =>
+      Array.from({ length: count }, (_, index) => semanticChunk(index + 1, {
+        chunkId: `${name}-${index + 1}`,
+        documentId: `${name}-doc-${index + 1}`,
+        title: `${name} ${index + 1}`,
+        content: `A passage about ${name}, number ${index + 1}, long enough to be useful in the answer.`,
+        similarity: similarity - index / 100,
+      }));
+    const roomHits = hits("room", 20, 0.7);
+    const idsOf = (chunks: RetrievedChunk[]) => chunks.map((chunk) => chunk.chunkId);
+    const followUp = (visitorHits: RetrievedChunk[], rewriteHits = roomHits): CandidateRetrievalStageResult => ({
+      ...buildInput(rewriteHits),
+      settings: { ...buildInput([]).settings, rerankTopK: 5, metadataRules: [] },
+      originalContexts: visitorHits,
+    });
+    const allTerms = (chunks: RetrievedChunk[]): RetrievedChunk[] => chunks.map((chunk, index) => ({
+      ...chunk,
+      similarity: 1 - index / 50,
+      lexicalRankScore: 0.4 - index / 100,
+      lexicalTermCoverage: "all_terms" as const,
+    }));
+    const definitionLookup = (input: CandidateRetrievalStageResult): CandidateRetrievalStageResult => {
+      const rewrittenQuery = {
+        ...input.rewrittenQuery,
+        structuredResult: {
+          rewrittenQuery: "single room: breakfast time",
+          queryShape: "definition_lookup" as const,
+          turnKind: "referential_followup" as const,
+          relatedEntities: [],
+          unresolved: false,
+          confidence: 0.9,
+        },
+      };
+      return { ...input, rewrittenQuery, shapeSelection: selectRetrievalAnswerShape({ query: "single room", rewrittenQuery }) };
+    };
+
+    it("reach the answer to a question of its own, although the earlier subject's pages rank ahead", async () => {
+      // The subject's keyword search finds the same pages, which lifts them further (#2087).
+      const answer = await answerOf({
+        ...followUp(hits("breakfast", 1, 0.35)),
+        lexicalContexts: allTerms(roomHits),
+      });
+
+      expect(answer).toContain("breakfast-1");
+      expect(answer.filter((id) => id.startsWith("room"))).toEqual(idsOf(roomHits.slice(0, reach - 1)));
+    });
+
+    it("take no more than their two places from a follow-up that says nothing by itself", async () => {
+      // "Tell me more" resembles many pages a little, and here more closely than the rewrite does.
+      const answer = await answerOf(followUp(hits("unrelated", 20, 0.8)));
+
+      expect(answer).toEqual([...idsOf(roomHits.slice(0, reach - reserved)), "unrelated-1", "unrelated-2"]);
+    });
+
+    it("change nothing when the earlier subject's search already ranks them", async () => {
+      const visitorHits = [roomHits[4], roomHits[1], ...hits("unrelated", 5, 0.2)];
+
+      expect(await answerOf(followUp(visitorHits))).toEqual(await answerOf(followUp([])));
+    });
+
+    it("join the subject's closest matches in a lexical-preferred shape, without taking their places", async () => {
+      const contents = allTerms(hits("contents", 14, 1));
+      const answer = await answerOf(definitionLookup({
+        ...followUp(hits("breakfast", 4, 0.9)),
+        lexicalContexts: contents,
+      }));
+
+      expect(answer).toEqual([
+        ...idsOf(contents.slice(0, reach - 3 - reserved)),
+        "room-1", "room-2", "room-3", "breakfast-1", "breakfast-2",
+      ]);
+    });
+
+    it("are the answer when the earlier subject's search finds nothing", async () => {
+      expect(await answerOf(followUp(hits("breakfast", 3, 0.4), []))).toEqual(["breakfast-1", "breakfast-2", "breakfast-3"]);
+    });
+  });
+
   // A short subject term in a long manual holds on its contents pages as well as in the
   // section that answers the question, which semantic search ranks first.
   describe("the closest semantic matches", () => {
@@ -1148,45 +1241,6 @@ describe("candidate preparation stage", () => {
       const answer = await selection().execute(prepared);
       expect(answer.rerankStatus).toBe("skipped");
       expect(chunkIds(answer.contexts)).toContain("flow-limit");
-    });
-
-    // A question of its own read as a follow-up to a room request: the rewrite's search is about
-    // the room, and the visitor's own words find the page that answers.
-    const roomHits = Array.from({ length: 14 }, (_, index) =>
-      semanticChunk(index + 1, { chunkId: `room-${index + 1}`, documentId: `room-doc-${index + 1}`, similarity: 0.7 - index / 100 }));
-    const breakfastHit = semanticChunk(60, { chunkId: "breakfast", documentId: "house-rules", similarity: 0.35 });
-    const twoSearches = (): CandidateRetrievalStageResult => ({
-      ...buildInput([...roomHits, breakfastHit]),
-      settings: defaultSettings,
-      retrievalBranches: [
-        ["subquery_1", "breakfast time for the single room", roomHits] as const,
-        ["referential_subject", "breakfast time for the single room", roomHits] as const,
-        ["visitor_question", "what time is breakfast?", [breakfastHit]] as const,
-      ].map(([subqueryId, semanticQuery, semanticContexts]) => ({
-        subqueryId,
-        label: subqueryId,
-        semanticQuery,
-        lexicalQuery: semanticQuery,
-        source: "rewritten",
-        semanticSearched: true,
-        semanticContexts: [...semanticContexts],
-        lexicalContexts: [],
-      })),
-    });
-
-    it("come from each of the turn's searches, whose scores do not compare", async () => {
-      const prepared = await stage().execute(twoSearches());
-      const answer = await selection().execute(prepared);
-
-      expect(chunkIds(prepared.scoredCandidates.slice(0, 3))).toEqual(["room-1", "breakfast", "room-2"]);
-      expect(chunkIds(answer.contexts)).toContain("breakfast");
-    });
-
-    it("come from each of the turn's searches when a lexical-preferred shape ranks term hits first", async () => {
-      const prepared = await stage().execute({ ...definitionLookup(twoSearches()), lexicalContexts: contentsHits });
-      const answer = await selection().execute(prepared);
-
-      expect(chunkIds(answer.contexts)).toEqual(expect.arrayContaining(["room-1", "breakfast", "room-2"]));
     });
 
     it("keep their place even when the operator's rerank top K widens the pool past the answer", async () => {

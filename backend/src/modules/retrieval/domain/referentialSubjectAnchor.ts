@@ -6,6 +6,12 @@ import {
 } from "./lexicalQueryPlan.js";
 import type { LexicalSearchOption, ResponseLanguagePolicy, RetrievalSubquery } from "./retrievalPipelineTypes.js";
 
+const VISITOR_QUESTION_SEARCH_ID = "visitor_question";
+
+/** Whether the search is the visitor's message as written, added beside the model's own searches. */
+export const isVisitorQuestionSearch = (subquery: Pick<RetrievalSubquery, "id">): boolean =>
+  subquery.id === VISITOR_QUESTION_SEARCH_ID;
+
 /** Whether every token of the subject appears as a whole token of the query. */
 const namesSubject = (query: string, subject: string): boolean => {
   const subjectTokens = tokensOf(subject);
@@ -34,16 +40,17 @@ const anchorSemanticQuery = (semanticQuery: string, subject: string): string =>
  * Without model subqueries the model's single query becomes the first branch; the
  * subject search shares its semantic query, so it costs no extra embedding.
  *
- * The visitor's message runs last, as written. A question with a topic of its own ("What time
- * is breakfast?" after a room request) can be read as a follow-up to the earlier subject, and
- * then every other search is about that subject. Being a second search, it also keeps retrieval
- * sense clarification from scoping the answer to the documents closest to that subject
- * (`retrievalSenseClarification.ts`). When the model's subqueries already fill the per-turn
- * semantic cap, it is lexical only.
+ * The visitor's message runs last, as written and by meaning only. A question with a topic of
+ * its own ("What time is breakfast?" after a room request) can be read as a follow-up to the
+ * earlier subject, and then every other search is about that subject. Its hits never reorder the
+ * other searches' hits; its closest few keep a place in the answer (`candidatesKeptInAnswer`).
+ * Being a second search, it also keeps retrieval sense clarification from scoping the answer to
+ * the documents closest to the subject (`retrievalSenseClarification.ts`).
  */
 export const anchorRetrievalToSubject = (input: {
   subject: string;
-  visitorQuestion: string;
+  /** Absent when the message is too long to be a search query. */
+  visitorQuestion?: string;
   semanticQuery: string;
   lexicalQuery: string;
   retrievalSubqueries?: RetrievalSubquery[];
@@ -73,15 +80,17 @@ export const anchorRetrievalToSubject = (input: {
     reason: "referential_subject",
     responseLanguagePolicy: input.responseLanguagePolicy,
   }];
-  const questionSearched = anchoredBranches.some((branch) => branch.semanticQuery === input.visitorQuestion);
-  const questionSearch: RetrievalSubquery[] = questionSearched ? [] : [{
-    id: "visitor_question",
-    label: input.labelFor(input.visitorQuestion, anchoredBranches.length + subjectSearch.length + 1),
-    semanticQuery: input.visitorQuestion,
-    lexicalQuery: input.visitorQuestion,
-    reason: "visitor_question",
-    responseLanguagePolicy: input.responseLanguagePolicy,
-  }];
+  const questionSearch: RetrievalSubquery[] = !input.visitorQuestion
+    || anchoredBranches.some((branch) => branch.semanticQuery === input.visitorQuestion)
+    ? []
+    : [{
+        id: VISITOR_QUESTION_SEARCH_ID,
+        label: input.labelFor(input.visitorQuestion, anchoredBranches.length + subjectSearch.length + 1),
+        semanticQuery: input.visitorQuestion,
+        lexicalQuery: "",
+        reason: VISITOR_QUESTION_SEARCH_ID,
+        responseLanguagePolicy: input.responseLanguagePolicy,
+      }];
   const addedSearches = [...subjectSearch, ...questionSearch];
 
   return {

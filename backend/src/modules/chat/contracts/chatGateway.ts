@@ -49,6 +49,12 @@ export interface ChatGatewayInput {
    * reads first, such as a structured envelope.
    */
   writesVisitorText?: boolean;
+  /**
+   * The string property of a structured completion (`generation.responseFormat`) the visitor
+   * reads. A gateway that guards visitor text guards that property's value and leaves the rest
+   * of the object as written.
+   */
+  visitorTextField?: string;
 }
 
 export interface ChatGateway {

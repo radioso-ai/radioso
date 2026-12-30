@@ -1,4 +1,4 @@
-import { decodeJsonStringPrefix, findTopLevelStringFieldStart } from "@radioso/conversation-defaults";
+import { decodeJsonStringPrefix, findTopLevelStringFieldStart } from "../../../shared/infra/llm/structuredJsonFields.js";
 
 /** Incrementally decodes one top-level JSON string field without exposing the
  * surrounding structured response. The full raw object stays available for the

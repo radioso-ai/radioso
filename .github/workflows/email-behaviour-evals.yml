@@ -3,7 +3,7 @@ name: Email Behaviour Evals
 # Runs the live email channel behaviour suite (spec 1403) against a throwaway workspace: raw mail in
 # through the signed webhook, the coalesced review turn on a real model, the publication decision,
 # the `email.send` outbox, and the local provider's outbound spool. This is NOT a per-PR gate: it
-# needs provider credentials, spends tokens, and is nondeterministic, so it runs nightly (and on
+# needs provider credentials, spends tokens, and is nondeterministic, so it runs weekly (and on
 # demand). The deterministic halves run in normal CI: the outcome mapping over the spec's
 # Engagement Outcome Table in backend/tests/unit/eval-suite/, and the harness end to end over
 # Postgres with a scripted review turn in
@@ -18,7 +18,7 @@ name: Email Behaviour Evals
 
 on:
   schedule:
-    - cron: "0 6 * * *" # 06:00 UTC daily, alongside the conversation-quality suite
+    - cron: "0 6 * * 1" # 06:00 UTC every Monday, alongside the conversation-quality suite
   workflow_dispatch:
     inputs:
       case:

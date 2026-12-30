@@ -1,12 +1,12 @@
 ---
 title: "Agent Fix: Issues Into Draft Pull Requests"
-description: "How a failing main branch or nightly eval becomes an issue, how the agent:fix label hands an issue to Claude Code, and how to set the loop up."
-last_updated: 2026-12-09
+description: "How a failing main branch or weekly eval becomes an issue, how the agent:fix label hands an issue to Claude Code, and how to set the loop up."
+last_updated: 2026-12-30
 ---
 
 # Agent Fix: Issues Into Draft Pull Requests
 
-Two GitHub workflows turn problems into draft pull requests without anyone starting a session. **Failure Issues** files an issue when `main` breaks or a nightly eval suite regresses. **Agent Fix** gives an issue to Claude Code, which writes a test that reproduces the bug, fixes it, and opens a draft pull request. A maintainer still reviews and merges every change.
+Two GitHub workflows turn problems into draft pull requests without anyone starting a session. **Failure Issues** files an issue when `main` breaks or a weekly eval suite regresses. **Agent Fix** gives an issue to Claude Code, which writes a test that reproduces the bug, fixes it, and opens a draft pull request. A maintainer still reviews and merges every change.
 
 ## How a failure becomes an issue
 
@@ -15,12 +15,12 @@ Failure Issues watches three workflows and files only the failures that matter o
 | Workflow | Runs it reports | Before filing |
 |---|---|---|
 | CI | Pushes to `main` | Retries the failed jobs once and waits for the result. A job that passes on retry is a flake, and nothing is filed. |
-| Conversation Quality Evals | The nightly scheduled run | Files at once. Each case is already sampled several times against the committed baseline, and a rerun spends model tokens. |
-| Email Behaviour Evals | The nightly scheduled run | Files at once, for the same reason. |
+| Conversation Quality Evals | The weekly scheduled run | Files at once. Each case is already sampled several times against the committed baseline, and a rerun spends model tokens. |
+| Email Behaviour Evals | The weekly scheduled run | Files at once, for the same reason. |
 
 Each workflow gets one open issue, titled `Failing on main: <workflow>`, labeled `bug`, `ci-failure` and `agent:fix`. The body links the run, the commit and each failed job with its failed step. A later failure of the same workflow adds a comment to that issue rather than opening another, and it does not start a second agent run. If a later run of the same workflow on `main` has already passed by the time a failure is ready to file, the failure is dropped: someone fixed it while the retry ran. Close the issue when the fix merges (a `Fixes #N` line in the pull request does it), and the next failure opens a fresh one.
 
-A nightly eval run whose model provider is out of credit ends on a step named `Infrastructure failure: model provider quota exhausted`, because the eval runners exit with code 75 for that case. Failure Issues files such a run under its own title, `Infrastructure failure on main: <workflow>`, as `bug` and `ci-failure` without `agent:fix`, and starts no agent: the fix is adding credit, not a code change. A code failure on a later night still opens or joins `Failing on main: <workflow>` and starts the agent as usual. If the same run also failed a step of its own, it is filed as any other failure.
+A weekly eval run whose model provider is out of credit ends on a step named `Infrastructure failure: model provider quota exhausted`, because the eval runners exit with code 75 for that case. Failure Issues files such a run under its own title, `Infrastructure failure on main: <workflow>`, as `bug` and `ci-failure` without `agent:fix`, and starts no agent: the fix is adding credit, not a code change. A code failure in a later run still opens or joins `Failing on main: <workflow>` and starts the agent as usual. If the same run also failed a step of its own, it is filed as any other failure.
 
 To report a run by hand, for example one that failed before these workflows existed, run **Failure Issues** from the Actions tab with the run's id. It files the run as it stands, without a retry and even if `main` has passed since, because you asked for it. The other rules still apply, so a pull request run or a manual eval run is ignored.
 
@@ -67,7 +67,7 @@ The agent runs `claude-sonnet-5-5`. To use another model, change `--model` in `.
 - **The run comments that no credential is set.** Add one of the two secrets, then add `agent:fix` again.
 - **The agent pushed a branch but CI never ran on the pull request.** The Claude GitHub App is not installed on the repository, so the push came from a token that starts no workflows.
 - **A flaky CI job still produced an issue.** It failed on the first run and again on the retry, on the same commit. A flake that fails twice in a row is worth fixing, and the agent works from the retry's failed logs.
-- **An eval issue keeps collecting comments.** Each nightly run that stays below the baseline adds one. The issue closes when a pull request carrying `Fixes #<number>` merges.
+- **An eval issue keeps collecting comments.** Each weekly run that stays below the baseline adds one. The issue closes when a pull request carrying `Fixes #<number>` merges.
 
 ## Read next
 

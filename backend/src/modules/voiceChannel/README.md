@@ -1324,6 +1324,6 @@ secret id or a URL.
   outcome derivation, driven through a real `VoiceTurnService` — the searching and
   quick-reply cases on a test composition's own planner and composer over a scripted model, the
   others over a scripted chat backend — `tests/fixtures/voice-eval/`; `pnpm run
-  evals`/`evals:ci` run the searching and hand-off cases nightly against the real brain,
+  evals`/`evals:ci` run the searching and hand-off cases weekly against the real brain,
   gating on behaviour and reporting first-speech latency without gating on it; the
   turn-limit and quick-reply cases are deterministic-only)

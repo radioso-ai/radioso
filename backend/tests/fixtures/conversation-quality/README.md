@@ -45,7 +45,7 @@ Two layers (see `src/modules/eval/suite/`):
   refusal, precision, and the quick-reply "no factual proposition" checks. The live runner
   drops them unless a case carries a tag passed with `--judge-tag`; those are graded on the
   cheapest text model the configuration resolves (the rerank tier, or `--judge-model`).
-  `evals`, `evals:ci`, `evals:update-baseline`, and the nightly workflow all pass
+  `evals`, `evals:ci`, `evals:update-baseline`, and the weekly workflow all pass
   `--judge-tag quick-reply --judge-tag unavailable --judge-tag offer-scope --judge-tag photo-turn --judge-tag disputed-claim`,
   so the quick-reply judge assertions, the judges of the three `unavailable` cases, the judges of
   the three `offer-scope` cases, the judges of the five `photo-turn` cases, and the judges of the
@@ -729,7 +729,7 @@ It makes no baseline comparison, reports no regressions, and exits with code 75 
 a classification call, and all three runners (`evals:email` included) stop when a corpus document
 fails to ingest for it, through `tests/support/evalInfrastructureFailure.ts`. The runners read a
 failed document's job error code (`provider_quota_exhausted`), never its text. In GitHub Actions the line is also
-added to the step summary, and the nightly workflows turn the exit code into a final step named
+added to the step summary, and the weekly workflows turn the exit code into a final step named
 `Infrastructure failure: model provider quota exhausted`. Failure Issues files that run without
 starting Agent Fix (see `docs/agent-fix.md`).
 
@@ -763,7 +763,7 @@ kept for evals:
   the voice cases' lines and no vendor runtime, so no caller can reach the agent; when the run
   ends, its own block, runtime binding included, is written back.
 
-A disposable agent (no `RADIOSO_EVAL_*`) keeps all of it, which is what the nightly workflow
+A disposable agent (no `RADIOSO_EVAL_*`) keeps all of it, which is what the weekly workflow
 uses.
 
 `baseline.json` must cover every case selected for a normal run. The runner fails when a
@@ -817,7 +817,7 @@ baseline therefore produces false regressions. Sampling fixes this:
 
 ```bash
 pnpm run evals                                 # run each case 5×, reduce to a stable status
-pnpm run evals:ci                              # same five-sample gated shape as the nightly workflow
+pnpm run evals:ci                              # same five-sample gated shape as the weekly workflow
 pnpm run evals -- --samples 5 --pass-threshold 0.8  # tolerate one flaky sample in five
 pnpm run evals:update-baseline                 # record a gate-worthy five-sample baseline
 ```

@@ -35,7 +35,7 @@ name: Ray Copilot Evals
 #
 #   on:
 #     schedule:
-#       - cron: "30 6 * * *" # 06:30 UTC daily, after the conversation-quality suite
+#       - cron: "30 6 * * 1" # 06:30 UTC every Monday, after the conversation-quality suite
 #
 # Requires the OPENAI_API_KEY secret on the `staging` environment, which the job names below.
 
